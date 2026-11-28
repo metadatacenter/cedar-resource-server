@@ -318,9 +318,11 @@ public class ResourceStateRoundTripIT {
     Assertions.assertFalse(categorized(category.getId(), template));
 
     for (boolean attached : new boolean[]{true, false, true}) {
-      HttpResponse<String> response = send("POST",
-          attached ? "/command/attach-category" : "/command/detach-category",
-          json(Map.of("artifactId", template, "categoryId", category.getId())), user1Auth, null);
+      HttpResponse<String> response = attached
+          ? send("POST", "/command/attach-categories",
+              json(Map.of("artifactId", template, "categoryIds", List.of(category.getId()))), user1Auth, null)
+          : send("POST", "/command/detach-category",
+              json(Map.of("artifactId", template, "categoryId", category.getId())), user1Auth, null);
       Assertions.assertTrue(response.statusCode() < 300, response.body());
       Assertions.assertEquals(attached, categorized(category.getId(), template),
           "search by category must follow the attachment");
@@ -338,9 +340,8 @@ public class ResourceStateRoundTripIT {
 
     for (boolean open : new boolean[]{true, false}) {
       String etag = etag(send("GET", "/folders/" + enc(parent), null, user1Auth, null));
-      HttpResponse<String> changed = send("POST",
-          open ? "/command/make-folder-open" : "/command/make-folder-not-open",
-          json(Map.of("@id", parent)), user1Auth, etag);
+      HttpResponse<String> changed = send("PATCH", "/folders/" + enc(parent),
+          json(Map.of("isOpen", open)), user1Auth, etag);
       Assertions.assertEquals(200, changed.statusCode(), changed.body());
       assertImplicitlyOpen(template, parent, open);
       // The child's own flag is unchanged. The child itself would still have to be made open.
@@ -597,8 +598,8 @@ public class ResourceStateRoundTripIT {
   }
 
   private static void transferOwnership(String id, CedarUser newOwner, String auth) throws Exception {
-    HttpResponse<String> response = send("POST", "/command/transfer-resource-ownership",
-        json(Map.of("@id", id, "newOwnerId", newOwner.getId())), auth, "*");
+    HttpResponse<String> response = send("PATCH", "/" + org.metadatacenter.id.CedarResourceAddress.selector(id) + "/permissions",
+        json(Map.of("newOwnerId", newOwner.getId())), auth, "*");
     Assertions.assertEquals(200, response.statusCode(), response.body());
     relay.drain();
   }
@@ -642,8 +643,8 @@ public class ResourceStateRoundTripIT {
   }
 
   private static void publish(String id, String version) throws Exception {
-    HttpResponse<String> response = send("POST", "/command/publish-artifact",
-        json(Map.of("@id", id, "newVersion", version)), user1Auth, null);
+    HttpResponse<String> response = send("PATCH", "/" + org.metadatacenter.id.CedarResourceAddress.selector(id) + "/publication",
+        json(Map.of("newVersion", version)), user1Auth, null);
     Assertions.assertEquals(200, response.statusCode(), response.body());
   }
 

@@ -1,5 +1,20 @@
 package org.metadatacenter.cedar.resource.resources;
 
+import jakarta.ws.rs.PATCH;
+import static org.metadatacenter.rest.assertion.GenericAssertions.NonEmpty;
+import static org.metadatacenter.rest.assertion.GenericAssertions.LoggedIn;
+import java.util.ArrayList;
+import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.POST;
+import org.metadatacenter.server.security.model.auth.CedarResourceBatchAttachCategoryRequest;
+import org.metadatacenter.server.FolderServiceSession;
+import org.metadatacenter.rest.assertion.noun.CedarInPlaceParameter;
+import org.metadatacenter.model.folderserver.currentuserpermissions.FolderServerArtifactCurrentUserReport;
+import org.metadatacenter.model.folderserver.basic.FolderServerArtifact;
+import org.metadatacenter.id.CedarUntypedArtifactId;
+import org.metadatacenter.id.CedarUserId;
+import org.metadatacenter.constant.LinkedData;
 import java.util.Locale;
 
 import com.codahale.metrics.annotation.Timed;
@@ -18,6 +33,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import org.metadatacenter.util.http.CedarError;
 import org.metadatacenter.bridge.CedarDataServices;
 import org.metadatacenter.config.CedarConfig;
+import org.metadatacenter.model.CedarResourceType;
 import org.metadatacenter.error.CedarErrorKey;
 import org.metadatacenter.error.CedarErrorPack;
 import org.metadatacenter.error.CedarErrorReasonKey;
@@ -69,7 +85,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
-import static org.metadatacenter.constant.CedarPathParameters.PP_CATEGORY_ID;
+import static org.metadatacenter.constant.CedarPathParameters.PP_ID;
 import static org.metadatacenter.constant.CedarQueryParameters.QP_LIMIT;
 import static org.metadatacenter.constant.CedarQueryParameters.QP_OFFSET;
 import static org.metadatacenter.id.CedarCategoryId.CATEGORY_ID_ROOT;
@@ -100,9 +116,9 @@ public class CategoriesResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   public Response getAllCategories(
-      @Parameter(description = "Paging limit")
+      @Parameter(description = "How many categories to return, from 1 to 500. Defaults to 100.")
       @QueryParam(QP_LIMIT) Optional<Integer> limitParam,
-      @Parameter(description = "Paging offset")
+      @Parameter(description = "How many categories to skip. Defaults to 0.")
       @QueryParam(QP_OFFSET) Optional<Integer> offsetParam) throws CedarException {
 
     CedarRequestContext c = buildRequestContext();
@@ -111,7 +127,8 @@ public class CategoriesResource extends AbstractResourceServerResource {
 
     PagedQuery pagedQuery = new PagedQuery(cedarConfig.getCategoryRESTAPI().getPagination())
         .limit(limitParam)
-        .offset(offsetParam);
+        .offset(offsetParam)
+        .queryParameters(uriInfo.getQueryParameters());
     pagedQuery.validate();
 
     int limit = pagedQuery.getLimit();
@@ -260,7 +277,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
 
   @GET
   @Timed
-  @Path("/{category_id}")
+  @Path("/{id}")
   @Operation(summary = "Get a category", description = "Get a category.")
   @ApiResponses({
       @ApiResponse(responseCode = "200", description = "A category and what the current user may do with it",
@@ -273,12 +290,12 @@ public class CategoriesResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   public Response findCategory(
-      @Parameter(description = "Category identifier. Example: https://repo.metadatacenter.org/categories/"
-          + "8bc64ab5-df6b-48c8-8c61-6c016245918e", required = true)
-      @PathParam(PP_CATEGORY_ID) String id) throws CedarException {
+      @Parameter(description = "Category UUID, categories/UUID selector, or full stored IRI encoded as one path segment.", required = true)
+      @PathParam(PP_ID) String id) throws CedarException {
     CedarRequestContext c = buildRequestContext();
 
     c.must(c.user()).be(LoggedIn);
+    id = linkedDataUtil.resolveResourceId(CedarResourceType.CATEGORY, id);
 
     CategoryServiceSession categorySession = dataServices.getCategoryServiceSession(c);
 
@@ -311,10 +328,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
-  public Response findCategoryTree(
-      @Parameter(description = "Category identifier. Example: https://repo.metadatacenter.org/categories/"
-          + "8bc64ab5-df6b-48c8-8c61-6c016245918e", required = true)
-      @PathParam(PP_CATEGORY_ID) String id) throws CedarException {
+  public Response findCategoryTree() throws CedarException {
     CedarRequestContext c = buildRequestContext();
 
     c.must(c.user()).be(LoggedIn);
@@ -334,7 +348,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
 
   @PUT
   @Timed
-  @Path("/{category_id}")
+  @Path("/{id}")
   @Operation(summary = "Update a category", description = "Update a category.",
       parameters = @Parameter(ref = "#/components/parameters/IfMatch"))
   @RequestBody(description = "The category to be updated", required = true, content = @Content(schema = @Schema(implementation = org.metadatacenter.cedar.resource.resources.swaggermodel.CategoryUpdateRequest.class)))
@@ -352,12 +366,12 @@ public class CategoriesResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   public Response updateCategory(
-      @Parameter(description = "Category identifier. Example: https://repo.metadatacenter.org/categories/"
-          + "8bc64ab5-df6b-48c8-8c61-6c016245918e", required = true)
-      @PathParam(PP_CATEGORY_ID) String id) throws CedarException {
+      @Parameter(description = "Category UUID, categories/UUID selector, or full stored IRI encoded as one path segment.", required = true)
+      @PathParam(PP_ID) String id) throws CedarException {
     CedarRequestContext c = buildRequestContext();
 
     c.must(c.user()).be(LoggedIn);
+    id = linkedDataUtil.resolveResourceId(CedarResourceType.CATEGORY, id);
     CedarCategoryId ccid = CedarCategoryId.build(id);
 
     CedarRequestBody requestBody = c.request().getRequestBody()
@@ -445,7 +459,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
 
   @DELETE
   @Timed
-  @Path("/{category_id}")
+  @Path("/{id}")
   @Operation(summary = "Delete a category", description = "Delete a category.",
       parameters = @Parameter(ref = "#/components/parameters/IfMatch"))
   @ApiResponses({
@@ -460,12 +474,12 @@ public class CategoriesResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   public Response deleteCategory(
-      @Parameter(description = "Category identifier. Example: https://repo.metadatacenter.org/categories/"
-          + "8bc64ab5-df6b-48c8-8c61-6c016245918e", required = true)
-      @PathParam(PP_CATEGORY_ID) String id) throws CedarException {
+      @Parameter(description = "Category UUID, categories/UUID selector, or full stored IRI encoded as one path segment.", required = true)
+      @PathParam(PP_ID) String id) throws CedarException {
     CedarRequestContext c = buildRequestContext();
 
     c.must(c.user()).be(LoggedIn);
+    id = linkedDataUtil.resolveResourceId(CedarResourceType.CATEGORY, id);
     CedarCategoryId ccid = CedarCategoryId.build(id);
 
     CategoryServiceSession categorySession = dataServices.getCategoryServiceSession(c);
@@ -529,7 +543,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
 
   @GET
   @Timed
-  @Path("/{category_id}/permissions")
+  @Path("/{id}/permissions")
   @Operation(summary = "Get category permissions",
       description = "Get the category owner, direct user grants and direct group grants. Any user with the readCategory capability may read this response.",
       tags = {"Categories", "Permissions"})
@@ -544,11 +558,11 @@ public class CategoriesResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   public Response getCategoryPermissions(
-      @Parameter(description = "Category identifier. Example: https://repo.metadatacenter.org/categories/"
-          + "8bc64ab5-df6b-48c8-8c61-6c016245918e", required = true)
-      @PathParam(PP_CATEGORY_ID) String id) throws CedarException {
+      @Parameter(description = "Category UUID, categories/UUID selector, or full stored IRI encoded as one path segment.", required = true)
+      @PathParam(PP_ID) String id) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
+    id = linkedDataUtil.resolveResourceId(CedarResourceType.CATEGORY, id);
 
     CategoryPermissionServiceSession categoryPermissionSession =
         dataServices.getCategoryPermissionServiceSession(c);
@@ -566,7 +580,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
 
   @PUT
   @Timed
-  @Path("/{category_id}/permissions")
+  @Path("/{id}/permissions")
   @Operation(summary = "Replace category grants",
       description = "Atomically replace the direct user and group role grants. This operation does not change ownership or inherited roles. The caller must have the manageGrants capability.",
       tags = {"Categories", "Permissions"},
@@ -586,11 +600,11 @@ public class CategoriesResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   public Response updateCategoryPermissions(
-      @Parameter(description = "Category identifier. Example: https://repo.metadatacenter.org/categories/"
-          + "8bc64ab5-df6b-48c8-8c61-6c016245918e", required = true)
-      @PathParam(PP_CATEGORY_ID) String id) throws CedarException {
+      @Parameter(description = "Category UUID, categories/UUID selector, or full stored IRI encoded as one path segment.", required = true)
+      @PathParam(PP_ID) String id) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
+    id = linkedDataUtil.resolveResourceId(CedarResourceType.CATEGORY, id);
 
     c.must(c.request().getRequestBody()).be(NonEmpty);
     JsonNode permissionUpdateRequest = c.request().getRequestBody().asJson();
@@ -642,5 +656,68 @@ public class CategoriesResource extends AbstractResourceServerResource {
         .entity(permissions.content()).build();
   }
 
+  @PATCH
+  @Timed
+  @Path("/{id}/permissions")
+  @Operation(summary = "Transfer category ownership",
+      description = "Replace the owner of a category with another user. Only the current owner may perform this operation. "
+          + "Send the ETag returned by the category permissions endpoint in If-Match.",
+      tags = {"Command", "Categories", "Permissions"},
+      parameters = @Parameter(ref = "#/components/parameters/IfMatch"))
+  @RequestBody(description = "The category and new owner.", required = true,
+      content = @Content(schema = @Schema(
+          implementation = org.metadatacenter.cedar.resource.resources.swaggermodel.TransferOwnershipRequest.class)))
+  @ApiResponses({
+      @ApiResponse(responseCode = "200", description = "Ownership transferred",
+          content = @Content(schema = @Schema(ref = "#/components/schemas/CategoryPermissions")),
+          headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
+      @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
+      @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
+      @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
+      @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "412", ref = "#/components/responses/PreconditionFailed"),
+      @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired")
+  })
+  public Response transferCategoryOwnership(
+      @Parameter(description = "Category UUID, categories/UUID selector, or full stored IRI encoded as one path segment.", required = true)
+      @PathParam(PP_ID) String id) throws CedarException {
+    CedarRequestContext c = buildRequestContext();
+    c.must(c.user()).be(LoggedIn);
+    id = linkedDataUtil.resolveResourceId(CedarResourceType.CATEGORY, id);
+    c.request().getRequestBody().mustHaveOnly("newOwnerId");
+    CedarParameter newOwnerIdParam = c.request().getRequestBody().get("newOwnerId");
+    c.must(newOwnerIdParam).be(NonEmpty);
 
+    CedarCategoryId categoryId = CedarCategoryId.build(id);
+    userMustHaveCategoryCapability(c, categoryId, CategoryCapability.TRANSFER_OWNERSHIP);
+
+    String ifMatch = c.getIfMatchHeader();
+    if (RevisionPreconditionParser.isAbsent(ifMatch)) {
+      return CedarResponse.preconditionRequired()
+          .id(categoryId)
+          .message("Transferring category ownership requires the permissions ETag in If-Match")
+          .build();
+    }
+
+    CategoryPermissionServiceSession permissions = dataServices.getCategoryPermissionServiceSession(c);
+    BackendCallResult<VersionedCategoryPermissions> result;
+    try {
+      result = permissions.transferCategoryOwnership(categoryId,
+          CedarUserId.build(newOwnerIdParam.stringValue()), RevisionPreconditionParser.parse(ifMatch));
+    } catch (RevisionConflictException e) {
+      return CedarResponse.status(CedarResponseStatus.PRECONDITION_FAILED)
+          .id(categoryId)
+          .message("The category permissions have changed since they were read")
+          .parameter("currentETag", RevisionPreconditionParser.format(e.getCurrentRevision()))
+          .build();
+    }
+    if (result.isError()) {
+      throw new CedarBackendException(result);
+    }
+
+    VersionedCategoryPermissions transferred = result.getPayload();
+    return Response.ok(transferred.content())
+        .header(HttpHeaders.ETAG, RevisionPreconditionParser.format(transferred.revision()))
+        .build();
+  }
 }

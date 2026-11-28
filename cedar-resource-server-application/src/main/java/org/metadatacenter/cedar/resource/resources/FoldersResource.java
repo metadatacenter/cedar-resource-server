@@ -45,7 +45,7 @@ import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.UriBuilder;
 import java.net.URI;
 
-import static org.metadatacenter.constant.CedarPathParameters.PP_FOLDER_ID;
+import static org.metadatacenter.constant.CedarPathParameters.PP_ID;
 import static org.metadatacenter.model.ModelNodeNames.SCHEMA_ORG_DESCRIPTION;
 import static org.metadatacenter.model.ModelNodeNames.SCHEMA_ORG_NAME;
 import static org.metadatacenter.rest.assertion.GenericAssertions.*;
@@ -83,7 +83,7 @@ public class FoldersResource extends AbstractResourceServerResource {
 
   @GET
   @Timed
-  @Path("/{folder_id}")
+  @Path("/{id}")
   @Operation(summary = "Get a folder", description = "Get a folder.")
   @ApiResponses({
       @ApiResponse(responseCode = "200", description = "A folder and what the current user may do with it",
@@ -98,7 +98,7 @@ public class FoldersResource extends AbstractResourceServerResource {
   public Response findFolder(
       @Parameter(description = "Folder identifier. Example: https://repo.metadatacenter.org/folders/"
           + "8bc64ab5-df6b-48c8-8c61-6c016245918e", required = true)
-      @PathParam(PP_FOLDER_ID) String id) throws CedarException {
+      @PathParam(PP_ID) String id) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
     id = linkedDataUtil.resolveResourceId(org.metadatacenter.model.CedarResourceType.FOLDER, id);
@@ -123,7 +123,7 @@ public class FoldersResource extends AbstractResourceServerResource {
 
   @GET
   @Timed
-  @Path("/{folder_id}/details")
+  @Path("/{id}/details")
   @Operation(summary = "Get the details of a folder", description = "Get the details of a folder.")
   @ApiResponses({
       @ApiResponse(responseCode = "200", description = "A folder and what the current user may do with it",
@@ -138,13 +138,13 @@ public class FoldersResource extends AbstractResourceServerResource {
   public Response findFolderDetails(
       @Parameter(description = "Folder identifier. Example: https://repo.metadatacenter.org/folders/"
           + "8bc64ab5-df6b-48c8-8c61-6c016245918e", required = true)
-      @PathParam(PP_FOLDER_ID) String id) throws CedarException {
+      @PathParam(PP_ID) String id) throws CedarException {
     return findFolder(id);
   }
 
   @PUT
   @Timed
-  @Path("/{folder_id}")
+  @Path("/{id}")
   @Operation(summary = "Update a folder", description = "Update a folder, or create one under the supplied "
       + "identifier. An existing folder is updated only with the ETag returned by GET in If-Match. Without "
       + "If-Match the request can only create, so on an existing folder it answers 428 whatever its body, and "
@@ -170,7 +170,7 @@ public class FoldersResource extends AbstractResourceServerResource {
   public Response createOrUpdateFolder(
       @Parameter(description = "Folder identifier. Example: https://repo.metadatacenter.org/folders/"
           + "8bc64ab5-df6b-48c8-8c61-6c016245918e", required = true)
-      @PathParam(PP_FOLDER_ID) String id) throws CedarException {
+      @PathParam(PP_ID) String id) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
     id = linkedDataUtil.resolveResourceId(org.metadatacenter.model.CedarResourceType.FOLDER, id);
@@ -225,9 +225,42 @@ public class FoldersResource extends AbstractResourceServerResource {
     }
   }
 
+  @PATCH
+  @Timed
+  @Path("/{id}")
+  @Consumes({jakarta.ws.rs.core.MediaType.APPLICATION_JSON, org.metadatacenter.constant.HttpConstants.CONTENT_TYPE_APPLICATION_MERGE_PATCH_JSON})
+  @Produces(jakarta.ws.rs.core.MediaType.APPLICATION_JSON)
+  @Operation(summary = "Change the name, description or open state of a folder", description = "Set schema:name and/or schema:description, or expose the folder through OpenView, or "
+      + "withdraw it, with {\"isOpen\": true} or {\"isOpen\": false}. Use the ETag returned by GET /folders/{id}.",
+      tags = {"Folders", "OpenView"},
+      parameters = @Parameter(ref = "#/components/parameters/IfMatch"))
+  @RequestBody(description = "The new name and/or description, or the OpenView state", required = true,
+      content = @Content(schema = @Schema(ref = "#/components/schemas/ResourceStatePatch")))
+  @ApiResponses({
+      @ApiResponse(responseCode = "200", description = "The folder, with its new OpenView state",
+          content = @Content(schema = @Schema(ref = "#/components/schemas/Folder")),
+          headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
+      @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "The body is not {\"isOpen\": true} or {\"isOpen\": false}"),
+      @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
+      @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
+      @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "412", ref = "#/components/responses/PreconditionFailed"),
+      @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
+      @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
+  })
+  public Response patchFolder(
+      @Parameter(description = "Folder identifier.", required = true) @PathParam(PP_ID) String id) throws CedarException {
+    CedarRequestContext c = buildRequestContext();
+    if (c.request().getRequestBody().asJson() == null
+        || !c.request().getRequestBody().asJson().has("isOpen")) {
+      return renameResource(CedarResourceType.FOLDER, id, c);
+    }
+    return patchFolderOpenState(id, c);
+  }
+
   @DELETE
   @Timed
-  @Path("/{folder_id}")
+  @Path("/{id}")
   @Operation(summary = "Delete a folder", description = "Delete a folder.",
       parameters = @Parameter(ref = "#/components/parameters/IfMatch"))
   @ApiResponses({
@@ -243,7 +276,7 @@ public class FoldersResource extends AbstractResourceServerResource {
   public Response deleteFolder(
       @Parameter(description = "Folder identifier. Example: https://repo.metadatacenter.org/folders/"
           + "8bc64ab5-df6b-48c8-8c61-6c016245918e", required = true)
-      @PathParam(PP_FOLDER_ID) String id) throws CedarException {
+      @PathParam(PP_ID) String id) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
     id = linkedDataUtil.resolveResourceId(org.metadatacenter.model.CedarResourceType.FOLDER, id);
@@ -325,7 +358,7 @@ public class FoldersResource extends AbstractResourceServerResource {
 
   @GET
   @Timed
-  @Path("/{folder_id}/permissions")
+  @Path("/{id}/permissions")
   @Operation(summary = "Get permissions of a folder", description = "Get permissions of a folder.", tags = {"Folders", "Permissions"})
   @ApiResponses({
       @ApiResponse(responseCode = "200", description = "The folder's permissions",
@@ -340,7 +373,7 @@ public class FoldersResource extends AbstractResourceServerResource {
   public Response getFolderPermissions(
       @Parameter(description = "Folder identifier. Example: https://repo.metadatacenter.org/folders/"
           + "8bc64ab5-df6b-48c8-8c61-6c016245918e", required = true)
-      @PathParam(PP_FOLDER_ID) String id) throws CedarException {
+      @PathParam(PP_ID) String id) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
     id = linkedDataUtil.resolveResourceId(org.metadatacenter.model.CedarResourceType.FOLDER, id);
@@ -353,7 +386,7 @@ public class FoldersResource extends AbstractResourceServerResource {
 
   @PUT
   @Timed
-  @Path("/{folder_id}/permissions")
+  @Path("/{id}/permissions")
   @Operation(summary = "Update permissions of a folder", description = "Update permissions of a folder.", tags = {"Folders", "Permissions"},
       parameters = @Parameter(ref = "#/components/parameters/IfMatch"))
   @RequestBody(description = "Complete replacement for the folder's direct grants.", required = true,
@@ -373,7 +406,7 @@ public class FoldersResource extends AbstractResourceServerResource {
   public Response updateFolderPermissions(
       @Parameter(description = "Folder identifier. Example: https://repo.metadatacenter.org/folders/"
           + "8bc64ab5-df6b-48c8-8c61-6c016245918e", required = true)
-      @PathParam(PP_FOLDER_ID) String id) throws CedarException {
+      @PathParam(PP_ID) String id) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
     id = linkedDataUtil.resolveResourceId(org.metadatacenter.model.CedarResourceType.FOLDER, id);
@@ -509,4 +542,27 @@ public class FoldersResource extends AbstractResourceServerResource {
     return Response.created(uri).header(HttpHeaders.ETAG, RevisionPreconditionParser.format(1L))
         .entity(newFolder).build();
   }
+  @PATCH
+  @Timed
+  @Path("/{id}/permissions")
+  @Consumes(jakarta.ws.rs.core.MediaType.APPLICATION_JSON)
+  @Operation(summary = "Transfer ownership", description = "Change the owner using the permissions ETag in If-Match.",
+      parameters = @Parameter(ref = "#/components/parameters/IfMatch"))
+  @RequestBody(required = true, content = @Content(schema = @Schema(implementation = org.metadatacenter.cedar.resource.resources.swaggermodel.TransferOwnershipRequest.class)))
+  @ApiResponses({
+      @ApiResponse(responseCode = "200", description = "Updated permissions",
+          content = @Content(schema = @Schema(implementation = CedarNodePermissionsWithExtract.class)),
+          headers = @io.swagger.v3.oas.annotations.headers.Header(name = "ETag", ref = "#/components/headers/ETag")),
+      @ApiResponse(responseCode = "400", description = "Invalid owner or request body", content = @Content(schema = @Schema(implementation = CedarError.class))),
+      @ApiResponse(responseCode = "401", description = "Unauthorized", content = @Content(schema = @Schema(implementation = CedarError.class))),
+      @ApiResponse(responseCode = "403", description = "Forbidden", content = @Content(schema = @Schema(implementation = CedarError.class))),
+      @ApiResponse(responseCode = "404", description = "Resource not found", content = @Content(schema = @Schema(implementation = CedarError.class))),
+      @ApiResponse(responseCode = "412", ref = "#/components/responses/PreconditionFailed"),
+      @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
+      @ApiResponse(responseCode = "500", description = "Internal server error", content = @Content(schema = @Schema(implementation = CedarError.class)))
+  })
+  public Response transferOwnership(@PathParam(PP_ID) String id) throws CedarException {
+    return transferResourceOwnership(CedarResourceType.FOLDER, id);
+  }
+
 }

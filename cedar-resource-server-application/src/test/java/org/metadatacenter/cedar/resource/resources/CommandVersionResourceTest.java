@@ -126,7 +126,11 @@ public class CommandVersionResourceTest {
   private static final AtomicInteger COMPENSATING_RESTORES = new AtomicInteger();
   private static final AtomicInteger COMPENSATING_PUBLISH_RESTORES = new AtomicInteger();
   private static final AtomicInteger COMPENSATING_DRAFT_DELETES = new AtomicInteger();
-  private static final AtomicInteger DELETE_RETRY_ARTIFACT_CALLS = new AtomicInteger();
+  /**
+   * The global request id of every artifact DELETE the retried deletion's stub received. A relay resuming a
+   * deletion another class left behind sends one with no id, so only the test's own command is counted.
+   */
+  private static final List<String> DELETE_RETRY_ARTIFACT_DELETES = new CopyOnWriteArrayList<>();
   private static final AtomicInteger VERSION_RETRY_PUBLISH_WRITES = new AtomicInteger();
   private static final AtomicInteger VERSION_RETRY_DRAFT_WRITES = new AtomicInteger();
   private static final AtomicInteger DRAFT_STATUS_GUARD_POSTS = new AtomicInteger();
@@ -356,7 +360,7 @@ public class CommandVersionResourceTest {
     COMPENSATING_RESTORES.set(0);
     COMPENSATING_PUBLISH_RESTORES.set(0);
     COMPENSATING_DRAFT_DELETES.set(0);
-    DELETE_RETRY_ARTIFACT_CALLS.set(0);
+    DELETE_RETRY_ARTIFACT_DELETES.clear();
     VERSION_RETRY_PUBLISH_WRITES.set(0);
     VERSION_RETRY_DRAFT_WRITES.set(0);
     DRAFT_STATUS_GUARD_POSTS.set(0);
@@ -442,7 +446,7 @@ public class CommandVersionResourceTest {
     String body = "{\"@id\":\"" + publishTemplateId.getId() + "\",\"newVersion\":\"1.0.1\"}";
     int sent = SENT_REQUESTS.size();
 
-    HttpResponse<String> response = postVersionCommand("publish-artifact", body);
+    HttpResponse<String> response = patchPublication( body);
 
     Assertions.assertEquals(200, response.statusCode(), response.body());
     // The refusal tests expect no traced writes. This shows that the count sees the write a command makes
@@ -510,10 +514,10 @@ public class CommandVersionResourceTest {
         "bibo:published");
     int sent = SENT_REQUESTS.size();
 
-    HttpResponse<String> manager = postVersionCommand("publish-artifact",
+    HttpResponse<String> manager = patchPublication(
         "{\"@id\":\"" + draft.getId() + "\",\"newVersion\":\"1.0.0\"}",
         TestAuthUtil.getTestUser2AuthHeader(cedarConfig));
-    HttpResponse<String> owner = postVersionCommand("publish-artifact",
+    HttpResponse<String> owner = patchPublication(
         "{\"@id\":\"" + published.getId() + "\",\"newVersion\":\"1.0.1\"}");
 
     assertRefusal(manager, 403, "versioningOnlyByOwner");
@@ -554,9 +558,9 @@ public class CommandVersionResourceTest {
         "1.0.0", "bibo:published");
     int sent = SENT_REQUESTS.size();
 
-    assertRefusal(postVersionCommand("publish-artifact", "{\"@id\":\"" + draft.getId() + "\"}"), 400, "invalidData");
+    assertRefusal(patchPublication( "{\"@id\":\"" + draft.getId() + "\"}"), 400, "invalidData");
     for (String version : List.of("", "1.0", "v1.0.1", "1.0.1-rc1", "0.0.0")) {
-      assertRefusal(postVersionCommand("publish-artifact",
+      assertRefusal(patchPublication(
           "{\"@id\":\"" + draft.getId() + "\",\"newVersion\":\"" + version + "\"}"), 400, "invalidData");
       assertRefusal(postVersionCommand("create-draft-artifact", draftRequest(published, version)), 400,
           "invalidData");
@@ -595,7 +599,7 @@ public class CommandVersionResourceTest {
       });
       AbstractResourceServerResource.injectArtifactRestoreCompletionService(completion);
 
-      HttpResponse<String> response = postVersionCommand("publish-artifact",
+      HttpResponse<String> response = patchPublication(
           "{\"@id\":\"" + draft.getId() + "\",\"newVersion\":\"1.0.0\"}");
 
       Assertions.assertEquals(200, response.statusCode(), response.body());
@@ -624,7 +628,7 @@ public class CommandVersionResourceTest {
     scriptedDocument = documentOf(draft, "2.0.0", "bibo:draft");
     ObjectNode before = scriptedDocument.deepCopy();
 
-    HttpResponse<String> response = postVersionCommand("publish-artifact",
+    HttpResponse<String> response = patchPublication(
         "{\"@id\":\"" + draft.getId() + "\",\"newVersion\":\"1.9.9\"}");
 
     assertRefusal(response, 400, "invalidData");
@@ -648,7 +652,7 @@ public class CommandVersionResourceTest {
     CedarTemplateId draft = ownedTemplate("Draft whose document is published", "1.0.0", "bibo:draft");
     scriptedDocument = documentOf(draft, "1.0.0", "bibo:published");
 
-    HttpResponse<String> response = postVersionCommand("publish-artifact",
+    HttpResponse<String> response = patchPublication(
         "{\"@id\":\"" + draft.getId() + "\",\"newVersion\":\"1.0.1\"}");
 
     assertRefusal(response, 400, "publishOnlyDraft");
@@ -670,7 +674,7 @@ public class CommandVersionResourceTest {
     ObjectNode draftDocument = documentOf(draft, "1.0.0", "bibo:draft");
     scriptedDocument = draftDocument.deepCopy();
 
-    HttpResponse<String> response = postVersionCommand("publish-artifact",
+    HttpResponse<String> response = patchPublication(
         "{\"@id\":\"" + draft.getId() + "\",\"newVersion\":\"2.0.0\"}");
 
     assertRefusal(response, 409, "versioningOnlyOnLatest");
@@ -779,8 +783,8 @@ public class CommandVersionResourceTest {
     String publishBody = "{\"@id\":\"" + versionRetrySourceId.getId()
         + "\",\"newVersion\":\"1.0.1\"}";
 
-    HttpResponse<String> firstPublish = postVersionCommand("publish-artifact", publishBody);
-    HttpResponse<String> repeatedPublish = postVersionCommand("publish-artifact", publishBody);
+    HttpResponse<String> firstPublish = patchPublication( publishBody);
+    HttpResponse<String> repeatedPublish = patchPublication( publishBody);
 
     Assertions.assertEquals(200, firstPublish.statusCode(), firstPublish.body());
     Assertions.assertEquals(400, repeatedPublish.statusCode(), repeatedPublish.body());
@@ -825,10 +829,12 @@ public class CommandVersionResourceTest {
   @Order(Integer.MAX_VALUE - 4)
   public void deleteRetryFinishesTheGraphDeleteWhenTheArtifactIsAlreadyAbsent() throws Exception {
     retryingDelete = true;
+    String requestId = nextRequestId();
     HttpRequest request = HttpRequest.newBuilder()
         .uri(URI.create("http://localhost:" + SERVER.getLocalPort() + "/templates/"
             + URLEncoder.encode(deleteRetryTemplateId.getId(), StandardCharsets.UTF_8)))
         .header("Authorization", authHeader)
+        .header(CedarHeaderParameters.GLOBAL_REQUEST_ID_KEY, requestId)
         .header("If-Match", "*")
         .DELETE()
         .build();
@@ -846,7 +852,7 @@ public class CommandVersionResourceTest {
     Assertions.assertEquals(Boolean.TRUE, job.get("artifactDeleted"), "the job should record the document as gone");
     Assertions.assertEquals(Boolean.TRUE, job.get("graphDeleted"), "the job should record the graph node as gone");
     Assertions.assertNotEquals(Boolean.TRUE, job.get("parked"), "the job should wait for the relay, not a person");
-    Assertions.assertEquals(0, DELETE_RETRY_ARTIFACT_CALLS.get(),
+    Assertions.assertEquals(0, DELETE_RETRY_ARTIFACT_DELETES.stream().filter(requestId::equals).count(),
         "a preflight 404 should skip the redundant artifact DELETE");
   }
 
@@ -882,14 +888,7 @@ public class CommandVersionResourceTest {
     failingPublish = true;
     String body = "{\"@id\":\"" + failedPublishTemplateId.getId()
         + "\",\"newVersion\":\"1.0.1\"}";
-    HttpRequest request = HttpRequest.newBuilder()
-        .uri(URI.create("http://localhost:" + SERVER.getLocalPort() + "/command/publish-artifact"))
-        .header("Authorization", authHeader)
-        .header("Content-Type", "application/json")
-        .POST(HttpRequest.BodyPublishers.ofString(body))
-        .build();
-
-    HttpResponse<String> response = CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+    HttpResponse<String> response = patchPublication(body);
 
     Assertions.assertEquals(500, response.statusCode(), response.body());
     Assertions.assertEquals(failedPublishTemplateDocument, currentFailedPublishArtifact,
@@ -962,13 +961,29 @@ public class CommandVersionResourceTest {
 
   private static HttpResponse<String> checkUpdateTemplate(String body) throws Exception {
     HttpRequest request = HttpRequest.newBuilder()
-        .uri(URI.create("http://localhost:" + SERVER.getLocalPort() + "/command/check-update-template/"
+        .uri(URI.create("http://localhost:" + SERVER.getLocalPort() + "/template-update-checks/"
             + URLEncoder.encode(templateId.getId(), StandardCharsets.UTF_8)))
         .header("Authorization", authHeader)
         .header(CedarHeaderParameters.GLOBAL_REQUEST_ID_KEY, nextRequestId())
         .header("Content-Type", "application/json")
         .POST(HttpRequest.BodyPublishers.ofString(body))
         .build();
+    return CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+  }
+
+  private static HttpResponse<String> patchPublication(String body) throws Exception {
+    return patchPublication(body, authHeader);
+  }
+
+  private static HttpResponse<String> patchPublication(String body, String authorization) throws Exception {
+    var patch = (ObjectNode) JsonMapper.STRICT_MAPPER.readTree(body);
+    String id = patch.path("@id").asText();
+    patch.remove("@id");
+    var request = HttpRequest.newBuilder().uri(URI.create("http://localhost:" + SERVER.getLocalPort() + "/"
+        + org.metadatacenter.id.CedarResourceAddress.selector(id) + "/publication"))
+        .header("Authorization", authorization).header("Content-Type", "application/json")
+        .header(CedarHeaderParameters.GLOBAL_REQUEST_ID_KEY, nextRequestId())
+        .method("PATCH", HttpRequest.BodyPublishers.ofString(patch.toString())).build();
     return CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
   }
 
@@ -1070,7 +1085,8 @@ public class CommandVersionResourceTest {
     }
     if (retryingDelete) {
       if ("DELETE".equals(exchange.getRequestMethod())) {
-        DELETE_RETRY_ARTIFACT_CALLS.incrementAndGet();
+        String requestId = exchange.getRequestHeaders().getFirst(CedarHeaderParameters.GLOBAL_REQUEST_ID_KEY);
+        DELETE_RETRY_ARTIFACT_DELETES.add(requestId == null ? "" : requestId);
       }
       exchange.sendResponseHeaders(404, -1);
       exchange.close();

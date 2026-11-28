@@ -1,5 +1,8 @@
 package org.metadatacenter.cedar.resource.resources;
 
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.PathParam;
+import jakarta.ws.rs.PATCH;
 import com.codahale.metrics.annotation.Timed;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -28,7 +31,8 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import java.util.Optional;
 
-import static org.metadatacenter.constant.CedarPathParameters.PP_TEMPLATE_ELEMENT_ID;
+import static org.metadatacenter.constant.CedarQueryParameters.QP_COMPACT;
+import static org.metadatacenter.constant.CedarPathParameters.PP_ID;
 import static org.metadatacenter.constant.CedarQueryParameters.QP_VERBATIM;
 import static org.metadatacenter.constant.CedarQueryParameters.QP_FOLDER_ID;
 import static org.metadatacenter.rest.assertion.GenericAssertions.LoggedIn;
@@ -65,7 +69,7 @@ public class TemplateElementsResource extends AbstractResourceServerResource {
           + "createInFolder capability on the folder. If not provided, the artifact will be created in the user's home folder.")
       @QueryParam(QP_FOLDER_ID) Optional<String> folderId,
       @Parameter(description = "Not supported on write operations; write responses always render the full form.")
-      @QueryParam("compact") Optional<Boolean> compactParam,
+      @QueryParam(QP_COMPACT) Optional<Boolean> compactParam,
       @Parameter(hidden = true) String requestBody) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
@@ -78,7 +82,11 @@ public class TemplateElementsResource extends AbstractResourceServerResource {
 
   @GET
   @Timed
-  @Path("/{template_element_id}")
+  @Path("/{id}")
+  @Parameter(name = "format", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+      description = "Output representation; overrides Accept. Unknown or repeated values return 400. "
+          + "RDF N-Quads is supported for instances only; schema artifacts return 406.",
+      schema = @Schema(type = "string", allowableValues = {"jsonld", "json", "yaml", "rdf-nquad"}))
   @Produces({MediaType.APPLICATION_JSON, HttpConstants.CONTENT_TYPE_APPLICATION_YAML, "application/yaml"})
   @Operation(summary = "Get a template element", description = "Get a template element as JSON or YAML, selected via the "
       + "Accept header.")
@@ -89,14 +97,16 @@ public class TemplateElementsResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
       @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "406", content = @Content(schema = @Schema(implementation = CedarError.class)),
+          description = "The requested representation is not supported for this artifact"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   public Response findTemplateElement(
       @Parameter(description = "Template Element identifier. Example: https://repo.metadatacenter.org/template-elements/"
           + "8bc64ab5-df6b-48c8-8c61-6c016245918e", required = true)
-      @PathParam(PP_TEMPLATE_ELEMENT_ID) String id,
+      @PathParam(PP_ID) String id,
       @Parameter(description = "When requesting YAML, produce a compact representation.")
-      @QueryParam("compact") Optional<Boolean> compactParam) throws CedarException {
+      @QueryParam(QP_COMPACT) Optional<Boolean> compactParam) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
     id = linkedDataUtil.resolveResourceId(org.metadatacenter.model.CedarResourceType.ELEMENT, id);
@@ -110,11 +120,14 @@ public class TemplateElementsResource extends AbstractResourceServerResource {
 
   @GET
   @Timed
-  @Path("/{template_element_id}/download")
+  @Path("/{id}/download")
+  @Parameter(name = "format", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+      description = "Output representation; overrides Accept. Unknown or repeated values return 400. "
+          + "RDF N-Quads is supported for instances only; schema artifacts return 406.",
+      schema = @Schema(type = "string", allowableValues = {"jsonld", "json", "yaml", "rdf-nquad"}))
   @Produces({MediaType.APPLICATION_JSON, HttpConstants.CONTENT_TYPE_APPLICATION_YAML, "application/yaml"})
   @Operation(summary = "Download a template element", description = "Download a template element as JSON or YAML, selected via the Accept "
-      + "header. This reads and returns the template element and changes nothing, which is what GET is for; the POST on "
-      + "the same path does the same thing and remains for existing callers.")
+      + "header.")
   @ApiResponses({
       @ApiResponse(responseCode = "200", description = "The template element content as an attachment",
           content = @Content(schema = @Schema(implementation = SchemaArtifactDocument.class)),
@@ -124,40 +137,16 @@ public class TemplateElementsResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
       @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "406", content = @Content(schema = @Schema(implementation = CedarError.class)),
+          description = "The requested representation is not supported for this artifact"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   public Response getTemplateElementDownload(
-      @Parameter(description = "Template Element identifier.", required = true) @PathParam(PP_TEMPLATE_ELEMENT_ID) String id,
+      @Parameter(description = "Template Element identifier.", required = true) @PathParam(PP_ID) String id,
       @Parameter(description = "Desired output format: 'application/json' or 'application/yaml'.")
       @HeaderParam("Accept") String acceptHeader,
       @Parameter(description = "When downloading YAML, produce a compact representation.")
-      @QueryParam("compact") Optional<Boolean> compactParam) throws CedarException {
-    return downloadTemplateElement(id, acceptHeader, compactParam);
-  }
-
-  @POST
-  @Timed
-  @Path("/{template_element_id}/download")
-  @Produces({MediaType.APPLICATION_JSON, HttpConstants.CONTENT_TYPE_APPLICATION_YAML, "application/yaml"})
-  @Operation(summary = "Download a template element", description = "Download a template element as JSON or YAML, selected "
-      + "via the Accept header.")
-  @ApiResponses({
-      @ApiResponse(responseCode = "200", description = "The template element content as an attachment",
-          content = @Content(schema = @Schema(implementation = SchemaArtifactDocument.class)),
-          headers = @Header(name = "Content-Disposition", description = "The response is an attachment named after the template element's identifier.",
-              schema = @Schema(type = "string"))),
-      @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
-      @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
-      @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
-      @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
-      @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
-  })
-  public Response downloadTemplateElement(
-      @Parameter(description = "Template Element identifier.", required = true) @PathParam(PP_TEMPLATE_ELEMENT_ID) String id,
-      @Parameter(description = "Desired output format: 'application/json' or 'application/yaml'.")
-      @HeaderParam("Accept") String acceptHeader,
-      @Parameter(description = "When downloading YAML, produce a compact representation.")
-      @QueryParam("compact") Optional<Boolean> compactParam) throws CedarException {
+      @QueryParam(QP_COMPACT) Optional<Boolean> compactParam) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
     id = linkedDataUtil.resolveResourceId(org.metadatacenter.model.CedarResourceType.ELEMENT, id);
@@ -172,7 +161,7 @@ public class TemplateElementsResource extends AbstractResourceServerResource {
 
   @GET
   @Timed
-  @Path("/{template_element_id}/details")
+  @Path("/{id}/details")
   @Operation(summary = "Get details of a template element", description = "Get details of a template element.", tags = {"Template Elements", "Resource Details"})
   @ApiResponses({
       @ApiResponse(responseCode = "200", description = "The template element's details",
@@ -185,7 +174,7 @@ public class TemplateElementsResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   public Response findTemplateElementDetails(
-      @Parameter(description = "Template Element identifier.", required = true) @PathParam(PP_TEMPLATE_ELEMENT_ID) String id) throws CedarException {
+      @Parameter(description = "Template Element identifier.", required = true) @PathParam(PP_ID) String id) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
     id = linkedDataUtil.resolveResourceId(org.metadatacenter.model.CedarResourceType.ELEMENT, id);
@@ -198,7 +187,7 @@ public class TemplateElementsResource extends AbstractResourceServerResource {
 
   @PUT
   @Timed
-  @Path("/{template_element_id}")
+  @Path("/{id}")
   @Produces({MediaType.APPLICATION_JSON, HttpConstants.CONTENT_TYPE_APPLICATION_YAML, "application/yaml"})
   @Consumes({MediaType.APPLICATION_JSON, HttpConstants.CONTENT_TYPE_APPLICATION_YAML, "application/yaml"})
   @Operation(summary = "Update a template element", description = "Update a template element. The body can be JSON or "
@@ -222,10 +211,10 @@ public class TemplateElementsResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   public Response updateTemplateElement(
-      @Parameter(description = "Template Element identifier.", required = true) @PathParam(PP_TEMPLATE_ELEMENT_ID) String id,
+      @Parameter(description = "Template Element identifier.", required = true) @PathParam(PP_ID) String id,
       @Parameter(description = "Folder identifier.") @QueryParam(QP_FOLDER_ID) Optional<String> folderId,
       @Parameter(description = "Not supported on write operations; write responses always render the full form.")
-      @QueryParam("compact") Optional<Boolean> compactParam,
+      @QueryParam(QP_COMPACT) Optional<Boolean> compactParam,
       @Parameter(description = "Admin only. Replace the artifact with exactly the document supplied: no provenance stamped, no child identifier minted. The artifact must exist and the body must be JSON. A published artifact may be replaced this way, since a verbatim write states the whole document rather than editing it.")
       @QueryParam(QP_VERBATIM) Optional<Boolean> verbatimParam,
       @Parameter(hidden = true) String requestBody) throws CedarException {
@@ -246,9 +235,42 @@ public class TemplateElementsResource extends AbstractResourceServerResource {
     return negotiateArtifactResponse(artifactResponse, CedarResourceType.ELEMENT);
   }
 
+  @PATCH
+  @Timed
+  @Path("/{id}")
+  @Consumes({jakarta.ws.rs.core.MediaType.APPLICATION_JSON, org.metadatacenter.constant.HttpConstants.CONTENT_TYPE_APPLICATION_MERGE_PATCH_JSON})
+  @Produces(jakarta.ws.rs.core.MediaType.APPLICATION_JSON)
+  @Operation(summary = "Change the name, description or open state of a template element", description = "Set schema:name and/or schema:description, or expose the template element through OpenView, or "
+      + "withdraw it, with {\"isOpen\": true} or {\"isOpen\": false}. Use the ETag returned by GET /template-elements/{id}/details.",
+      tags = {"Template Elements", "OpenView"},
+      parameters = @Parameter(ref = "#/components/parameters/IfMatch"))
+  @RequestBody(description = "The new name and/or description, or the OpenView state", required = true,
+      content = @Content(schema = @Schema(ref = "#/components/schemas/ResourceStatePatch")))
+  @ApiResponses({
+      @ApiResponse(responseCode = "200", description = "The template element, with its new OpenView state",
+          content = @Content(schema = @Schema(ref = "#/components/schemas/ArtifactRecord")),
+          headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
+      @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "The body is not {\"isOpen\": true} or {\"isOpen\": false}"),
+      @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
+      @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
+      @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "412", ref = "#/components/responses/PreconditionFailed"),
+      @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
+      @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
+  })
+  public Response patchTemplateElement(
+      @Parameter(description = "Template element identifier.", required = true) @PathParam(PP_ID) String id) throws CedarException {
+    CedarRequestContext c = buildRequestContext();
+    if (c.request().getRequestBody().asJson() == null
+        || !c.request().getRequestBody().asJson().has("isOpen")) {
+      return renameResource(CedarResourceType.ELEMENT, id, c);
+    }
+    return patchArtifactOpenState(CedarResourceType.ELEMENT, id, c);
+  }
+
   @DELETE
   @Timed
-  @Path("/{template_element_id}")
+  @Path("/{id}")
   @Operation(summary = "Delete a template element", description = "Conditionally delete a template element using its current ETag. "
       + "CEDAR durably records an accepted deletion before removing content and automatically resumes any interrupted "
       + "workspace-graph or search-index cleanup.",
@@ -269,7 +291,7 @@ public class TemplateElementsResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   public Response deleteTemplateElement(
-      @Parameter(description = "Template Element identifier.", required = true) @PathParam(PP_TEMPLATE_ELEMENT_ID) String id) throws CedarException {
+      @Parameter(description = "Template Element identifier.", required = true) @PathParam(PP_ID) String id) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
     id = linkedDataUtil.resolveResourceId(org.metadatacenter.model.CedarResourceType.ELEMENT, id);
@@ -282,7 +304,7 @@ public class TemplateElementsResource extends AbstractResourceServerResource {
 
   @GET
   @Timed
-  @Path("/{template_element_id}/permissions")
+  @Path("/{id}/permissions")
   @Operation(summary = "Get permissions of a template element", description = "Get permissions of a template element.", tags = {"Template Elements", "Permissions"})
   @ApiResponses({
       @ApiResponse(responseCode = "200", description = "The template element's permissions",
@@ -295,7 +317,7 @@ public class TemplateElementsResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   public Response getTemplateElementPermissions(
-      @Parameter(description = "Template Element identifier.", required = true) @PathParam(PP_TEMPLATE_ELEMENT_ID) String id) throws CedarException {
+      @Parameter(description = "Template Element identifier.", required = true) @PathParam(PP_ID) String id) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
     id = linkedDataUtil.resolveResourceId(org.metadatacenter.model.CedarResourceType.ELEMENT, id);
@@ -308,7 +330,7 @@ public class TemplateElementsResource extends AbstractResourceServerResource {
 
   @PUT
   @Timed
-  @Path("/{template_element_id}/permissions")
+  @Path("/{id}/permissions")
   @Operation(summary = "Update permissions of a template element", description = "Update permissions of a template element.", tags = {"Template Elements", "Permissions"},
       parameters = @Parameter(ref = "#/components/parameters/IfMatch"))
   @RequestBody(description = "Complete replacement for the template element's direct grants.", required = true,
@@ -326,7 +348,7 @@ public class TemplateElementsResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   public Response updateTemplateElementPermissions(
-      @Parameter(description = "Template Element identifier.", required = true) @PathParam(PP_TEMPLATE_ELEMENT_ID) String id) throws CedarException {
+      @Parameter(description = "Template Element identifier.", required = true) @PathParam(PP_ID) String id) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
     id = linkedDataUtil.resolveResourceId(org.metadatacenter.model.CedarResourceType.ELEMENT, id);
@@ -339,7 +361,7 @@ public class TemplateElementsResource extends AbstractResourceServerResource {
 
   @GET
   @Timed
-  @Path("/{template_element_id}/report")
+  @Path("/{id}/report")
   @Operation(summary = "Get report of a template element", description = "Get report of a template element.", tags = {"Template Elements", "Resource Report", "Versioning"})
   @ApiResponses({
       @ApiResponse(responseCode = "200", description = "The template element's report",
@@ -351,7 +373,7 @@ public class TemplateElementsResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   public Response getTemplateElementInstanceReport(
-      @Parameter(description = "Template Element identifier.", required = true) @PathParam(PP_TEMPLATE_ELEMENT_ID) String id) throws CedarException {
+      @Parameter(description = "Template Element identifier.", required = true) @PathParam(PP_ID) String id) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
     id = linkedDataUtil.resolveResourceId(org.metadatacenter.model.CedarResourceType.ELEMENT, id);
@@ -364,7 +386,7 @@ public class TemplateElementsResource extends AbstractResourceServerResource {
 
   @GET
   @Timed
-  @Path("/{template_element_id}/versions")
+  @Path("/{id}/versions")
   @Operation(summary = "Get a list of versions of a template element", description = "Get a list of versions of a template element.", tags = {"Template Elements", "Resource Report", "Versioning"})
   @ApiResponses({
       @ApiResponse(responseCode = "200", description = "The template element's versions, newest first",
@@ -376,7 +398,7 @@ public class TemplateElementsResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   public Response getTemplateElementVersions(
-      @Parameter(description = "Template Element identifier.", required = true) @PathParam(PP_TEMPLATE_ELEMENT_ID) String id) throws CedarException {
+      @Parameter(description = "Template Element identifier.", required = true) @PathParam(PP_ID) String id) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
     id = linkedDataUtil.resolveResourceId(org.metadatacenter.model.CedarResourceType.ELEMENT, id);
@@ -387,4 +409,67 @@ public class TemplateElementsResource extends AbstractResourceServerResource {
     return generateNodeVersionsResponse(c, eid);
   }
 
+  @PATCH
+  @Timed
+  @Path("/{id}/permissions")
+  @Consumes(MediaType.APPLICATION_JSON)
+  @Operation(summary = "Transfer ownership", description = "Change the owner using the permissions ETag in If-Match.",
+      parameters = @Parameter(ref = "#/components/parameters/IfMatch"))
+  @RequestBody(required = true, content = @Content(schema = @Schema(implementation = org.metadatacenter.cedar.resource.resources.swaggermodel.TransferOwnershipRequest.class)))
+  @ApiResponses({
+      @ApiResponse(responseCode = "200", description = "Updated permissions",
+          content = @Content(schema = @Schema(implementation = CedarNodePermissionsWithExtract.class)),
+          headers = @io.swagger.v3.oas.annotations.headers.Header(name = "ETag", ref = "#/components/headers/ETag")),
+      @ApiResponse(responseCode = "400", description = "Invalid owner or request body", content = @Content(schema = @Schema(implementation = CedarError.class))),
+      @ApiResponse(responseCode = "401", description = "Unauthorized", content = @Content(schema = @Schema(implementation = CedarError.class))),
+      @ApiResponse(responseCode = "403", description = "Forbidden", content = @Content(schema = @Schema(implementation = CedarError.class))),
+      @ApiResponse(responseCode = "404", description = "Resource not found", content = @Content(schema = @Schema(implementation = CedarError.class))),
+      @ApiResponse(responseCode = "412", ref = "#/components/responses/PreconditionFailed"),
+      @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
+      @ApiResponse(responseCode = "500", description = "Internal server error", content = @Content(schema = @Schema(implementation = CedarError.class)))
+  })
+  public Response transferOwnership(@PathParam(PP_ID) String id) throws CedarException {
+    return transferResourceOwnership(CedarResourceType.ELEMENT, id);
+  }
+
+  @jakarta.ws.rs.PATCH
+  @Timed
+  @Path("/{id}/publication")
+  @Operation(summary = "Publish artifact.", description = "Publish artifact. The 'bibo:status' of the artifact will be changed from 'bibo:draft' to "
+          + "'bibo:published'. The 'pav:version' will be also set.", tags = {"Validation", "Command", "Versioning"})
+  @RequestBody(description = "Info about the publishing process", required = true, content = @Content(schema = @Schema(implementation = org.metadatacenter.cedar.resource.resources.swaggermodel.PublishArtifactRequest.class)))
+  @ApiResponses({
+      @ApiResponse(responseCode = "200", description = "The published artifact",
+          content = @Content(schema = @Schema(ref = "#/components/schemas/ArtifactRecord"))),
+      @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
+      @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
+      @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)),
+          description = "Only the artifact's owner may publish it, whatever role another user holds "
+              + "(versioningOnlyByOwner). A caller who cannot read the artifact, or lacks the permission to "
+              + "update artifacts of its type, is also refused."),
+      @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
+  })
+  public Response publishArtifact(@PathParam(PP_ID) String id) throws CedarException {
+    return operationResource(new CommandVersionResource(cedarConfig)).publishArtifact("template-elements", id);
+  }
+  @PATCH
+  @Timed
+  @Path("/{id}/annotations")
+  @Operation(summary = "Set the DOI of an artifact", description = "Set the DOI annotation of an artifact. The user must have the updateResource capability on the artifact. The "
+          + "resource type must support DOIs, and an existing DOI can not be altered.")
+  @RequestBody(description = "The artifact and the DOI to record", required = true,
+      content = @Content(schema = @Schema(implementation = org.metadatacenter.cedar.resource.resources.swaggermodel.SetDoiRequest.class)))
+  @ApiResponses({
+      @ApiResponse(responseCode = "200", description = "The artifact, carrying its DOI",
+          content = @Content(schema = @Schema(ref = "#/components/schemas/ArtifactRecord"))),
+      @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
+      @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
+      @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
+      @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
+  })
+  public Response setDOI(@PathParam(PP_ID) String id) throws CedarException {
+    return operationResource(new CommandAnnotationsResource(cedarConfig)).setDOI("template-elements", id);
+  }
 }
