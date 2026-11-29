@@ -1,8 +1,7 @@
 package org.metadatacenter.cedar.resource.resources;
 
-import org.metadatacenter.model.request.ModifiedDateRange;
-import org.metadatacenter.model.request.SearchSharingFilter;
-import org.metadatacenter.util.http.ModifiedDateQuery;
+import jakarta.ws.rs.QueryParam;
+import jakarta.ws.rs.core.Response;
 import org.metadatacenter.bridge.CedarDataServices;
 import org.metadatacenter.bridge.PathInfoBuilder;
 import org.metadatacenter.config.CedarConfig;
@@ -15,27 +14,32 @@ import org.metadatacenter.model.CedarResourceType;
 import org.metadatacenter.model.folderserver.basic.FolderServerArtifact;
 import org.metadatacenter.model.folderserver.basic.FolderServerFolder;
 import org.metadatacenter.model.folderserver.extract.FolderServerResourceExtract;
+import org.metadatacenter.model.request.ModifiedDateRange;
 import org.metadatacenter.model.request.NodeListQueryType;
 import org.metadatacenter.model.request.NodeListQueryTypeDetector;
 import org.metadatacenter.model.request.NodeListRequest;
+import org.metadatacenter.model.request.SearchSharingFilter;
 import org.metadatacenter.model.response.FolderServerNodeListResponse;
 import org.metadatacenter.rest.context.CedarRequestContext;
 import org.metadatacenter.rest.exception.CedarAssertionException;
-import org.metadatacenter.server.search.elasticsearch.service.DeepSearchPageResponse;
 import org.metadatacenter.server.FolderServiceSession;
 import org.metadatacenter.server.ResourcePermissionServiceSession;
 import org.metadatacenter.server.cache.user.ProvenanceNameUtil;
+import org.metadatacenter.server.search.elasticsearch.service.DeepSearchPageResponse;
+import org.metadatacenter.server.search.util.SearchPhaseEvent;
 import org.metadatacenter.server.security.model.auth.CedarPermission;
+import org.metadatacenter.server.security.model.permission.resource.ResourceAuthority;
+import org.metadatacenter.server.security.model.permission.resource.ResourceCapability;
+import org.metadatacenter.server.security.model.permission.resource.ResourceCapabilityPolicy;
 import org.metadatacenter.server.security.model.user.ResourcePublicationStatusFilter;
 import org.metadatacenter.server.security.model.user.ResourceVersionFilter;
 import org.metadatacenter.util.TrustedByUtil;
 import org.metadatacenter.util.http.CedarURIBuilder;
 import org.metadatacenter.util.http.LinkHeaderUtil;
+import org.metadatacenter.util.http.ModifiedDateQuery;
 import org.metadatacenter.util.http.PagedSortedTypedSearchQuery;
 import org.metadatacenter.util.http.SearchContinuation;
 
-import jakarta.ws.rs.QueryParam;
-import jakarta.ws.rs.core.Response;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -243,32 +247,34 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
    * An index projection can outlive a grant even without a retained search snapshot, and a document
    * can outlive its resource. A hit whose resource the graph no longer holds is removed from the
    * index rather than only hidden, so the next search neither counts nor pages over it. Answers
-   * whether any was removed. A readable hit needs no extra graph read, since only an existing
-   * resource grants a capability; an unreadable one, or any hit for a user who reads everything, is
-   * checked for existence.
+   * whether any was removed. One graph read resolves existence, effective authority and the resource
+   * facts needed for capability evaluation for the entire page, including administrative readers.
    */
   private boolean authorizeIndexedHits(CedarRequestContext c, FolderServerNodeListResponse r)
       throws CedarProcessingException {
-    ResourcePermissionServiceSession permissions = dataServices.getResourcePermissionServiceSession(c);
-    FolderServiceSession folders = dataServices.getFolderServiceSession(c);
-    boolean readsEverything = c.getCedarUser().has(CedarPermission.READ_NOT_READABLE_NODE);
-    List<FolderServerResourceExtract> authorized = new ArrayList<>();
-    boolean removedOrphans = false;
-    for (FolderServerResourceExtract resource : r.getResources()) {
-      boolean readable = readsEverything || permissions.userHasCapability(resource.getResourceId(),
-          org.metadatacenter.server.security.model.permission.resource.ResourceCapability.READ_RESOURCE);
-      if ((readsEverything || !readable) && folders.findResourceById(resource.getResourceId()) == null) {
-        removeIndexDocument(resource.getResourceId());
-        removedOrphans = true;
-        continue;
+    try (var phase = SearchPhaseEvent.start("authorize", r.getResources().size())) {
+      ResourcePermissionServiceSession permissions = dataServices.getResourcePermissionServiceSession(c);
+      var accessById = permissions.getResourceAccess(r.getResources().stream()
+          .map(FolderServerResourceExtract::getResourceId).toList());
+      List<FolderServerResourceExtract> authorized = new ArrayList<>();
+      boolean removedOrphans = false;
+      for (FolderServerResourceExtract resource : r.getResources()) {
+        var access = accessById.get(resource.getId());
+        if (access == null) {
+          removeIndexDocument(resource.getResourceId());
+          removedOrphans = true;
+          continue;
+        }
+        if (ResourceCapabilityPolicy
+            .evaluate(access.authority(), access.context(), c.getCedarUser())
+            .contains(ResourceCapability.READ_RESOURCE)) {
+          PathInfoBuilder.addCurrentUserPermissions(access.authority(), resource);
+          authorized.add(resource);
+        }
       }
-      if (readable) {
-        PathInfoBuilder.addCurrentUserPermissions(permissions, resource);
-        authorized.add(resource);
-      }
+      r.setResources(authorized);
+      return removedOrphans;
     }
-    r.setResources(authorized);
-    return removedOrphans;
   }
 
   /**
@@ -278,13 +284,15 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
    * alone, because the answer would say something about where it is.
    */
   private void addOpenThroughAFolder(CedarRequestContext c, FolderServerNodeListResponse r) {
-    List<? extends FolderServerResourceExtract> readable = r.getResources().stream()
-        .filter(FolderServerResourceExtract::isActiveUserCanRead)
-        .toList();
-    Set<String> open = dataServices.getFolderServiceSession(c).findResourcesOpenThroughAFolder(
-        readable.stream().map(FolderServerResourceExtract::getId).toList());
-    for (FolderServerResourceExtract resource : readable) {
-      resource.setIsOpenImplicitly(open.contains(resource.getId()));
+    try (var phase = SearchPhaseEvent.start("open-folders", r.getResources().size())) {
+      List<? extends FolderServerResourceExtract> readable = r.getResources().stream()
+          .filter(FolderServerResourceExtract::isActiveUserCanRead)
+          .toList();
+      Set<String> open = dataServices.getFolderServiceSession(c).findResourcesOpenThroughAFolder(
+          readable.stream().map(FolderServerResourceExtract::getId).toList());
+      for (FolderServerResourceExtract resource : readable) {
+        resource.setIsOpenImplicitly(open.contains(resource.getId()));
+      }
     }
   }
 
@@ -376,6 +384,9 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
     // TODO Try to optimize more. In case of a folder (VIEW_SPECIAL_FOLDERS) the parent can be retrieved directly
     // Maybe - just maybe - storing the parent folderId on the Neo4j node and in the search index doc is not a bad idea?
     // Then it could be checked directly, without reading in the parent
+    var accessById = permissionSession.getResourceAccess(resources.stream()
+        .filter(FolderServerResourceExtract::isActiveUserCanRead)
+        .map(FolderServerResourceExtract::getResourceId).toList());
     for (FolderServerResourceExtract resourceExtract : resources) {
       // A redacted entry carries its identifier and its type and nothing else. Reading its parent folder
       // to label it would report which folder holds a resource the caller may not read.
@@ -386,7 +397,9 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
       // What the user may do with each entry, as a folder listing and the details report it. Without it
       // a shared-with-me view offered no action at all, not even opening the resource.
       if (resourceExtract.isActiveUserCanRead()) {
-        PathInfoBuilder.addCurrentUserPermissions(permissionSession, resourceExtract);
+        var access = accessById.get(resourceExtract.getId());
+        PathInfoBuilder.addCurrentUserPermissions(
+            access == null ? new ResourceAuthority(null, false) : access.authority(), resourceExtract);
       }
     }
 
@@ -419,7 +432,7 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
       return extract;
     }
     if (permissionSession.userHasCapability(extract.getResourceId(),
-        org.metadatacenter.server.security.model.permission.resource.ResourceCapability.READ_RESOURCE)) {
+        ResourceCapability.READ_RESOURCE)) {
       return extract;
     }
     return FolderServerResourceExtract.anonymous(extract);
