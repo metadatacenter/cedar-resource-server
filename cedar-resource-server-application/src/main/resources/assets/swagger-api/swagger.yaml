@@ -9852,7 +9852,7 @@ components:
           type: string
           format: uri
           nullable: true
-        is_based_on:
+        isBasedOn:
           type: string
           format: uri
           nullable: true
@@ -9871,7 +9871,7 @@ components:
         q:
           type: string
           nullable: true
-        resource_types:
+        resourceTypes:
           type: array
           items:
             type: string

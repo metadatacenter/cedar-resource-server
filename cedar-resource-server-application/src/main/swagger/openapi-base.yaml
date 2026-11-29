@@ -82,7 +82,7 @@ components:
       type: object
       description: The normalized search and paging criteria used for this response.
       properties:
-        resource_types:
+        resourceTypes:
           type: array
           items:
             type: string
@@ -117,7 +117,7 @@ components:
         mode:
           type: string
           nullable: true
-        is_based_on:
+        isBasedOn:
           type: string
           format: uri
           nullable: true
