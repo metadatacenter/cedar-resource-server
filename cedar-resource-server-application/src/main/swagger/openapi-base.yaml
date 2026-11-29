@@ -598,16 +598,14 @@ components:
     FolderReplaceRequest:
       type: object
       description: |
-        The keys a PUT reads, which differ by whether the folder already exists. Replacing an
-        existing folder reads `schema:name` and `schema:description`, and at least one of the two
-        must be present. Creating a folder under a caller-supplied identifier reads `@id`, which
-        must equal the identifier in the path, together with the parent folder and the `name` and
-        `description` a POST would read.
+        Create or replace a folder's name and description using the same keys as POST. Both
+        properties are required; partial changes use PATCH. An empty description clears it.
+        Creation requires folderId or path. On replacement, a supplied parent must be the current
+        parent: moving is a separate command. Optional @id must equal the resolved path identity.
+      required:
+        - name
+        - description
       properties:
-        'schema:name':
-          type: string
-        'schema:description':
-          type: string
         '@id':
           type: string
           format: uri
@@ -619,6 +617,7 @@ components:
           type: string
         name:
           type: string
+          minLength: 1
         description:
           type: string
       additionalProperties: false

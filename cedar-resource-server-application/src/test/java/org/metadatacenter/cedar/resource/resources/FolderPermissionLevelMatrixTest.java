@@ -159,7 +159,7 @@ public class FolderPermissionLevelMatrixTest {
 
     // The boundary. Each of these gets its own folder so an unexpected success cannot invalidate the
     // rows around it.
-    matrix.when("PUT", path(renameable), renameBody("Viewer Rename Must Fail"))
+    matrix.when("PATCH", path(renameable), renameBody("Viewer Rename Must Fail"))
         .header("If-Match", "*")
         .expect(ANONYMOUS, 401).expect(OTHER_USER, 403);
     matrix.when("DELETE", path(deletable))
@@ -187,7 +187,7 @@ public class FolderPermissionLevelMatrixTest {
     }
 
     PermissionMatrix matrix = matrix();
-    matrix.when("PUT", path(renameable), renameBody("Renamed By Editor"))
+    matrix.when("PATCH", path(renameable), renameBody("Renamed By Editor"))
         .header("If-Match", "*")
         .expect(ANONYMOUS, 401).expect(OTHER_USER, 200);
     matrix.when("DELETE", path(deletable))
@@ -223,7 +223,7 @@ public class FolderPermissionLevelMatrixTest {
     matrix.when("GET", path(readable) + "/contents")
         .expect(ANONYMOUS, 401).expect(OWNER, 200).expect(OTHER_USER, 200);
 
-    matrix.when("PUT", path(renameable), renameBody("Renamed By Manager"))
+    matrix.when("PATCH", path(renameable), renameBody("Renamed By Manager"))
         .header("If-Match", "*")
         .expect(ANONYMOUS, 401).expect(OTHER_USER, 200);
 
@@ -325,7 +325,7 @@ public class FolderPermissionLevelMatrixTest {
         .expect(ANONYMOUS, 401).expect(OWNER, 200).expect(OTHER_USER, 200);
     matrix.when("GET", path(readable) + "/contents")
         .expect(ANONYMOUS, 401).expect(OWNER, 200).expect(OTHER_USER, 200);
-    matrix.when("PUT", path(renameable), renameBody("Group Viewer Rename Must Fail"))
+    matrix.when("PATCH", path(renameable), renameBody("Group Viewer Rename Must Fail"))
         .header("If-Match", "*")
         .expect(ANONYMOUS, 401).expect(OTHER_USER, 403);
 

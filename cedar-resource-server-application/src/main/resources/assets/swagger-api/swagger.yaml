@@ -1765,11 +1765,11 @@ paths:
       - Folders
       - OpenView
     put:
-      description: "Update a folder, or create one under the supplied identifier.\
-        \ An existing folder is updated only with the ETag returned by GET in If-Match.\
-        \ Without If-Match the request can only create, so on an existing folder it\
-        \ answers 428 whatever its body, and a create repeated after its answer was\
-        \ lost cannot make a second folder."
+      description: "Replace the name and description, or create a folder under the\
+        \ supplied identifier. An existing folder is updated only with the ETag returned\
+        \ by GET in If-Match. Without If-Match the request can only create, so on\
+        \ an existing folder it answers 428 whatever its body, and a create repeated\
+        \ after its answer was lost cannot make a second folder."
       operationId: createOrUpdateFolder
       parameters:
       - $ref: "#/components/parameters/IfMatchForCreateOrReplace"
@@ -1844,7 +1844,7 @@ paths:
           description: Internal server error
       security:
       - api_key: []
-      summary: Update a folder
+      summary: Replace a folder
       tags:
       - Folders
   /folders/{id}/contents:
@@ -9320,11 +9320,10 @@ components:
       type: object
       additionalProperties: false
       description: |
-        The keys a PUT reads, which differ by whether the folder already exists. Replacing an
-        existing folder reads `schema:name` and `schema:description`, and at least one of the two
-        must be present. Creating a folder under a caller-supplied identifier reads `@id`, which
-        must equal the identifier in the path, together with the parent folder and the `name` and
-        `description` a POST would read.
+        Create or replace a folder's name and description using the same keys as POST. Both
+        properties are required; partial changes use PATCH. An empty description clears it.
+        Creation requires folderId or path. On replacement, a supplied parent must be the current
+        parent: moving is a separate command. Optional @id must equal the resolved path identity.
       properties:
         '@id':
           type: string
@@ -9337,12 +9336,12 @@ components:
           description: Parent selector folders/<uuid> or its full IRI.
         name:
           type: string
+          minLength: 1
         path:
           type: string
-        schema:description:
-          type: string
-        schema:name:
-          type: string
+      required:
+      - description
+      - name
     ForceRequest:
       type: object
       additionalProperties: false

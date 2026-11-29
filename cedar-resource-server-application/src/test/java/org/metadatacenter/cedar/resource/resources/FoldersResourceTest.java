@@ -495,20 +495,20 @@ public class FoldersResourceTest {
     Assertions.assertEquals("Integration Test Folder",
         JsonMapper.STRICT_MAPPER.readTree(found.body()).get("schema:name").asText());
 
-    // Unlike create, the update endpoint reads the schema:name / schema:description keys
+    // Replacement uses the same name and description keys as creation.
     HttpResponse<String> missingPrecondition = request("PUT", "/folders/" + encode(folderId),
-        "{\"schema:name\": \"Renamed Test Folder\", \"schema:description\": \"Updated description\"}",
+        "{\"name\": \"Renamed Test Folder\", \"description\": \"Updated description\"}",
         authHeaderUser1);
     Assertions.assertEquals(428, missingPrecondition.statusCode(), missingPrecondition.body());
 
     HttpResponse<String> updated = request("PUT", "/folders/" + encode(folderId),
-        "{\"schema:name\": \"Renamed Test Folder\", \"schema:description\": \"Updated description\"}",
+        "{\"name\": \"Renamed Test Folder\", \"description\": \"Updated description\"}",
         authHeaderUser1, "\"1\"");
     Assertions.assertEquals(200, updated.statusCode());
     Assertions.assertEquals("\"2\"", updated.headers().firstValue("ETag").orElse(null));
 
     HttpResponse<String> staleUpdate = request("PUT", "/folders/" + encode(folderId),
-        "{\"schema:name\": \"Stale Folder Name\", \"schema:description\": \"stale\"}",
+        "{\"name\": \"Stale Folder Name\", \"description\": \"stale\"}",
         authHeaderUser1, "\"1\"");
     Assertions.assertEquals(412, staleUpdate.statusCode(), staleUpdate.body());
 
@@ -720,21 +720,41 @@ public class FoldersResourceTest {
         "description", "d")), authHeaderUser2), 403, "noWriteAccessToFolder", null, null);
   }
 
-  /** A folder created under an identifier its creator chose carries that identifier in the body as well. */
   @Test
-  public void aFolderCreatedUnderAChosenIdentifierNamesItInTheBodyToo() throws Exception {
+  public void folderPutUsesOneRepresentationAndRefusesPartialReplacement() throws Exception {
     String chosen = chosenFolderId();
-    String body = json(Map.of("folderId", homeFolderId, "name", "Chosen " + UUID.randomUUID(), "description", "d"));
-    assertRefusal(request("PUT", "/folders/" + encode(chosen), body, authHeaderUser1), 400, "missingData", null,
-        null);
-    String otherId = chosenFolderId();
-    assertRefusal(request("PUT", "/folders/" + encode(chosen), json(Map.of("@id", otherId, "folderId", homeFolderId,
-        "name", "Chosen " + UUID.randomUUID(), "description", "d")), authHeaderUser1), 400, "invalidData", null, null);
-
-    HttpResponse<String> created = request("PUT", "/folders/" + encode(chosen), json(Map.of("@id", chosen,
-        "folderId", homeFolderId, "name", "Chosen " + UUID.randomUUID(), "description", "d")), authHeaderUser1);
+    String url = "/folders/" + encode(chosen);
+    String name = "Replacement " + UUID.randomUUID();
+    String body = json(Map.of("folderId", homeFolderId, "name", name, "description", "original"));
+    HttpResponse<String> created = request("PUT", url, body, authHeaderUser1);
     Assertions.assertEquals(201, created.statusCode(), created.body());
-    Assertions.assertEquals(chosen, JsonMapper.STRICT_MAPPER.readTree(created.body()).get("@id").asText());
+    Assertions.assertEquals(chosen, JsonMapper.STRICT_MAPPER.readTree(created.body()).path("@id").asText());
+    String location = URI.create(created.headers().firstValue("Location").orElseThrow()).getRawPath();
+    HttpResponse<String> located = request("GET", location, null, authHeaderUser1);
+    Assertions.assertEquals(200, located.statusCode(), location + ": " + located.body());
+    Assertions.assertEquals(chosen, JsonMapper.STRICT_MAPPER.readTree(located.body()).path("@id").asText());
+    for (String invalid : List.of("{}", "[]", "null", json(Map.of("name", "partial")),
+        json(Map.of("description", "partial")), json(Map.of("name", 42, "description", "d")),
+        json(Map.of("schema:name", name, "schema:description", "legacy")))) {
+      Assertions.assertEquals(400, request("PUT", url, invalid, authHeaderUser1, "\"1\"").statusCode(), invalid);
+    }
+    HttpResponse<String> unchanged = request("GET", url, null, authHeaderUser1);
+    Assertions.assertEquals("\"1\"", unchanged.headers().firstValue("ETag").orElseThrow());
+    String otherId = chosenFolderId();
+    assertRefusal(request("PUT", url, json(Map.of("@id", otherId, "name", name, "description", "d")),
+        authHeaderUser1, "\"1\""), 400, "invalidData", null, null);
+    String otherParent = createRecursiveTestFolder(homeFolderId);
+    Assertions.assertEquals(400, request("PUT", url,
+        json(Map.of("folderId", otherParent, "name", name, "description", "d")),
+        authHeaderUser1, "\"1\"").statusCode());
+    HttpResponse<String> replaced = request("PUT", url,
+        json(Map.of("folderId", homeFolderId, "name", name + " replaced", "description", "")),
+        authHeaderUser1, "\"1\"");
+    Assertions.assertEquals(200, replaced.statusCode(), replaced.body());
+    JsonNode result = JsonMapper.STRICT_MAPPER.readTree(replaced.body());
+    Assertions.assertEquals(name + " replaced", result.path("schema:name").asText());
+    Assertions.assertEquals("", result.path("schema:description").asText());
+    Assertions.assertEquals(412, request("PUT", url, body, authHeaderUser1, "\"1\"").statusCode());
   }
 
   @Test
@@ -758,15 +778,15 @@ public class FoldersResourceTest {
     String secondName = JsonMapper.STRICT_MAPPER.readTree(
         request("GET", "/folders/" + encode(second), null, authHeaderUser1).body()).get("schema:name").asText();
 
-    assertRefusal(request("PUT", "/folders/" + encode(first), json(Map.of("schema:name", "a/b",
+    assertRefusal(request("PATCH", "/folders/" + encode(first), json(Map.of("schema:name", "a/b",
         "schema:description", "d")), authHeaderUser1, "\"1\""), 400, "updateInvalidFolderName", null, null);
-    assertRefusal(request("PUT", "/folders/" + encode(first), json(Map.of("schema:name", " ",
+    assertRefusal(request("PATCH", "/folders/" + encode(first), json(Map.of("schema:name", " ",
         "schema:description", " ")), authHeaderUser1, "\"1\""), 400, "missingNameAndDescription", null, null);
-    assertRefusal(request("PUT", "/folders/" + encode(first), json(Map.of("schema:name", secondName,
+    assertRefusal(request("PATCH", "/folders/" + encode(first), json(Map.of("schema:name", secondName,
         "schema:description", "d")), authHeaderUser1, "\"1\""), 409, "uniqueConstraintCollision", null, null);
     String homeETag = request("GET", "/folders/" + encode(homeFolderId), null, authHeaderUser1).headers()
         .firstValue("ETag").orElseThrow();
-    assertRefusal(request("PUT", "/folders/" + encode(homeFolderId), json(Map.of("schema:name", "Renamed home",
+    assertRefusal(request("PATCH", "/folders/" + encode(homeFolderId), json(Map.of("schema:name", "Renamed home",
         "schema:description", "d")), authHeaderUser1, homeETag), 400, "folderCanNotBeChanged", "userHomeFolder", null);
 
     String rename = json(Map.of("schema:name", "Renamed " + UUID.randomUUID()));
@@ -781,7 +801,7 @@ public class FoldersResourceTest {
     return homeFolderId.substring(0, homeFolderId.lastIndexOf('/') + 1) + UUID.randomUUID();
   }
 
-  private static String json(Map<String, String> fields) throws Exception {
+  private static String json(Map<String, ?> fields) throws Exception {
     return JsonMapper.STRICT_MAPPER.writeValueAsString(fields);
   }
 }

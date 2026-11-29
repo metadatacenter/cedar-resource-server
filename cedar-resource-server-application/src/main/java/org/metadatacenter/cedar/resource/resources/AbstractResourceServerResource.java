@@ -2153,6 +2153,13 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
   }
 
   protected Response updateFolderNameAndDescriptionInGraphDb(CedarRequestContext c, CedarFolderId folderId) throws CedarException {
+    return updateFolderNameAndDescriptionInGraphDb(c, folderId,
+        c.request().getRequestBody().get(SCHEMA_ORG_NAME),
+        c.request().getRequestBody().get(SCHEMA_ORG_DESCRIPTION), false);
+  }
+
+  protected Response updateFolderNameAndDescriptionInGraphDb(CedarRequestContext c, CedarFolderId folderId,
+      CedarParameter name, CedarParameter description, boolean replace) throws CedarException {
     String ifMatch = c.getIfMatchHeader();
     if (RevisionPreconditionParser.isAbsent(ifMatch)) {
       return CedarResponse.preconditionRequired()
@@ -2167,7 +2174,6 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
 
     String oldName = folderServerFolder.getName();
 
-    CedarParameter name = c.request().getRequestBody().get(SCHEMA_ORG_NAME);
     name.trim();
 
     String nameV = null;
@@ -2197,11 +2203,10 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       }
     }
 
-    CedarParameter description = c.request().getRequestBody().get(SCHEMA_ORG_DESCRIPTION);
     description.trim();
 
     String descriptionV = null;
-    if (!description.isEmpty()) {
+    if (replace || !description.isEmpty()) {
       descriptionV = description.stringValue();
     }
 

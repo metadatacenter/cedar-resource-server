@@ -1,6 +1,7 @@
 package org.metadatacenter.cedar.resource.resources;
 
 import com.codahale.metrics.annotation.Timed;
+import com.fasterxml.jackson.databind.JsonNode;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.headers.Header;
@@ -145,7 +146,7 @@ public class FoldersResource extends AbstractResourceServerResource {
   @PUT
   @Timed
   @Path("/{id}")
-  @Operation(summary = "Update a folder", description = "Update a folder, or create one under the supplied "
+  @Operation(summary = "Replace a folder", description = "Replace the name and description, or create a folder under the supplied "
       + "identifier. An existing folder is updated only with the ETag returned by GET in If-Match. Without "
       + "If-Match the request can only create, so on an existing folder it answers 428 whatever its body, and "
       + "a create repeated after its answer was lost cannot make a second folder.",
@@ -193,8 +194,24 @@ public class FoldersResource extends AbstractResourceServerResource {
             .message("The folder already exists; updating it requires the ETag returned by GET in If-Match")
             .build();
       }
-      c.request().getRequestBody().mustHaveOnly(SCHEMA_ORG_NAME, SCHEMA_ORG_DESCRIPTION);
-      return updateFolderNameAndDescriptionInGraphDb(c, folderId);
+      userMustHaveCapabilityOnFolder(c, folderId,
+          org.metadatacenter.server.security.model.permission.resource.ResourceCapability.UPDATE_RESOURCE);
+      Response invalid = validateFolderReplacement(c, id);
+      if (invalid != null) return invalid;
+      JsonNode body = c.request().getRequestBody().asJson();
+      if (body.has("folderId") || body.has("path")) {
+        folderSession.addPathAndParentId(folder);
+        String parentId = body.has("folderId")
+            ? linkedDataUtil.resolveResourceId(CedarResourceType.FOLDER, body.get("folderId").asText()) : null;
+        FolderServerFolder parent = body.has("path") ? folderSession.findFolderByPath(body.get("path").asText()) : null;
+        if (body.has("path")) parentId = parent == null ? null : parent.getId();
+        FolderServerFolder currentParent = folderSession.findFolderByPath(folder.getParentPath());
+        if (currentParent == null || !java.util.Objects.equals(currentParent.getId(), parentId)) {
+          return CedarResponse.badRequest().message("PUT cannot move a folder; use the move command").build();
+        }
+      }
+      return updateFolderNameAndDescriptionInGraphDb(c, folderId,
+          c.request().getRequestBody().get("name"), c.request().getRequestBody().get("description"), true);
     } else {
       if (c.getIfMatchHeader() != null && !c.getIfMatchHeader().isBlank()) {
         return CedarResponse.status(org.metadatacenter.http.CedarResponseStatus.PRECONDITION_FAILED)
@@ -202,27 +219,35 @@ public class FoldersResource extends AbstractResourceServerResource {
             .message("The folder no longer exists")
             .build();
       }
-      c.request().getRequestBody()
-          .mustHaveOnly(LinkedData.ID, "folderId", "path", "name", "description");
-      CedarParameter atIdParameter = c.request().getRequestBody().get(LinkedData.ID);
-      if (atIdParameter.isEmpty()) {
-        return CedarResponse.badRequest()
-            .errorKey(CedarErrorKey.MISSING_DATA)
-            .message("For 'create-with-id' the new folder @id should be present in the body as well!")
-            .parameter("@id", id)
-            .operation(CedarOperations.createWithId(FolderServerFolder.class, "id", id))
-            .build();
-      } else if (!atIdParameter.stringValue().equals(id)) {
-        return CedarResponse.badRequest()
-            .errorKey(CedarErrorKey.INVALID_DATA)
-            .message("For 'create-with-id' the same folder @id should be present in the URL and the body.")
-            .parameter("@idURL", id)
-            .parameter("@idBody", atIdParameter.stringValue())
-            .operation(CedarOperations.createWithId(FolderServerFolder.class, "id", id))
-            .build();
-      }
+      Response invalid = validateFolderReplacement(c, id);
+      if (invalid != null) return invalid;
       return createFolderWithId(c, folderId);
     }
+  }
+
+  private Response validateFolderReplacement(CedarRequestContext c, String id) throws CedarException {
+    JsonNode body = c.request().getRequestBody()
+        .mustHaveOnly(LinkedData.ID, "folderId", "path", "name", "description").asJson();
+    if (body == null || !body.isObject() || !body.path("name").isTextual()
+        || body.path("name").asText().isBlank() || !body.path("description").isTextual()) {
+      return CedarResponse.badRequest().errorKey(CedarErrorKey.INVALID_INPUT)
+          .message("PUT requires name (a nonempty string) and description (a string); use PATCH for partial changes")
+          .build();
+    }
+    for (String key : java.util.List.of("folderId", "path", LinkedData.ID)) {
+      if (body.has(key) && (!body.get(key).isTextual() || body.get(key).asText().isBlank())) {
+        return CedarResponse.badRequest().message(key + " must be a nonempty string").build();
+      }
+    }
+    if (body.has("folderId") && body.has("path")) {
+      return CedarResponse.badRequest().errorKey(CedarErrorKey.PARENT_FOLDER_SPECIFIED_TWICE)
+          .message("Supply folderId or path, not both").build();
+    }
+    if (body.has(LinkedData.ID) && !id.equals(body.get(LinkedData.ID).asText())) {
+      return CedarResponse.badRequest().errorKey(CedarErrorKey.INVALID_DATA)
+          .message("The folder @id must match the identifier in the path").build();
+    }
+    return null;
   }
 
   @PATCH
@@ -499,7 +524,7 @@ public class FoldersResource extends AbstractResourceServerResource {
 
     CedarParameter description = c.request().getRequestBody().get("description");
     description.trim();
-    c.must(description).be(NonEmpty);
+    c.must(description).be(NonNull);
 
     // check existence of parent folder
     FolderServerFolder newFolder = null;
@@ -536,7 +561,7 @@ public class FoldersResource extends AbstractResourceServerResource {
           .build();
     }
 
-    UriBuilder builder = uriInfo.getAbsolutePathBuilder();
+    UriBuilder builder = uriInfo.getBaseUriBuilder().path("folders");
     URI uri = builder.path(CedarUrlUtil.urlEncode(linkedDataUtil.resourcePathId(CedarResourceType.FOLDER, newFolder.getId()))).build();
     createIndexFolder(newFolder, c);
     return Response.created(uri).header(HttpHeaders.ETAG, RevisionPreconditionParser.format(1L))
