@@ -159,6 +159,25 @@ public class FoldersResourceTest {
    * deleted account — into a 500.
    */
   @Test
+  public void usersUseBoundedStablePages() throws Exception {
+    HttpResponse<String> response = request("GET", "/users?limit=1", null, authHeaderUser1);
+    Assertions.assertEquals(200, response.statusCode(), response.body());
+    JsonNode first = JsonMapper.STRICT_MAPPER.readTree(response.body());
+    Assertions.assertEquals(1, first.path("users").size());
+    Assertions.assertTrue(first.path("totalCount").asInt() > 1);
+    Assertions.assertEquals(1, first.path("request").path("limit").asInt());
+    String next = URI.create(first.path("paging").path("next").asText()).getRawQuery();
+    JsonNode second = JsonMapper.STRICT_MAPPER.readTree(request("GET", "/users?" + next, null, authHeaderUser1).body());
+    Assertions.assertNotEquals(first.path("users").get(0).path("@id"), second.path("users").get(0).path("@id"));
+    Assertions.assertEquals(1, second.path("currentOffset").asInt());
+    JsonNode beyond = JsonMapper.STRICT_MAPPER.readTree(request("GET", "/users?offset=2147483647", null, authHeaderUser1).body());
+    Assertions.assertEquals(0, beyond.path("users").size());
+    for (String query : java.util.List.of("limit=0", "limit=501", "offset=-1", "page=2", "page_size=2")) {
+      Assertions.assertEquals(400, request("GET", "/users?" + query, null, authHeaderUser1).statusCode(), query);
+    }
+  }
+
+  @Test
   public void homeFolderIsServedToItsOwner() throws Exception {
     HttpResponse<String> response = request("GET", "/folders/" + encode(homeFolderId), null, authHeaderUser1);
     Assertions.assertEquals(200, response.statusCode());

@@ -10,10 +10,10 @@ import java.util.List;
  * <p>The endpoint returns an envelope with the users under a single key rather than a bare array,
  * so this bean names that key and points at the user description. It has no runtime role.</p>
  */
-@Schema(name = "UserListResponse", description = "Every user of the system, under a single key.")
-public class UserListResponse {
+@Schema(name = "UserListResponse", description = "One page of users, ordered by identifier.")
+public class UserListResponse extends org.metadatacenter.util.http.PagedListResponse {
 
-  @Schema(name = "users", description = "The users, in the order the workspace graph returns them.")
+  @Schema(name = "users", description = "The users, ordered by identifier.")
   private List<User> users;
 
   public List<User> getUsers() {

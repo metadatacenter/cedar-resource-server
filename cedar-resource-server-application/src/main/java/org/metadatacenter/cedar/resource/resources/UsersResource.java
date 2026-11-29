@@ -2,6 +2,7 @@ package org.metadatacenter.cedar.resource.resources;
 
 import com.codahale.metrics.annotation.Timed;
 import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -20,12 +21,19 @@ import org.metadatacenter.server.UserServiceSession;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import java.util.List;
+import java.util.Optional;
+import java.util.Comparator;
+import org.metadatacenter.util.http.PagedQuery;
+import org.metadatacenter.util.http.PagedListResponse;
+import static org.metadatacenter.constant.CedarQueryParameters.QP_LIMIT;
+import static org.metadatacenter.constant.CedarQueryParameters.QP_OFFSET;
 
 import static org.metadatacenter.rest.assertion.GenericAssertions.LoggedIn;
 
@@ -43,9 +51,9 @@ public class UsersResource extends AbstractResourceServerResource {
 
   @GET
   @Timed
-  @Operation(summary = "Users", description = "The Users endpoint returns information about the users of the system.")
+  @Operation(summary = "Users", description = "The Users endpoint returns one page of users, ordered by identifier.")
   @ApiResponses({
-      @ApiResponse(responseCode = "200", description = "Every user of the system",
+      @ApiResponse(responseCode = "200", description = "One page of users, ordered by identifier",
           content = @Content(schema = @Schema(implementation = UserListResponse.class))),
       @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
@@ -53,18 +61,40 @@ public class UsersResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
-  public Response findUsers() throws CedarException {
+  public Response findUsers(
+      @Parameter(description = "Page size, from 1 to 500; defaults to 100")
+      @QueryParam(QP_LIMIT) Optional<Integer> limit,
+      @Parameter(description = "Rows to skip; defaults to 0")
+      @QueryParam(QP_OFFSET) Optional<Integer> offset) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
 
     UserServiceSession userSession = dataServices.getUserServiceSession(c);
 
-    List<FolderServerUser> users = userSession.findUsers();
-
-    FolderServerUserListResponse r = new FolderServerUserListResponse();
-
-    r.setUsers(users);
-
-    return Response.ok().entity(r).build();
+    PagedQuery page = new PagedQuery(100, 500).limit(limit).offset(offset)
+        .queryParameters(uriInfo.getQueryParameters());
+    page.validate();
+    List<FolderServerUser> users = userSession.findUsers().stream()
+        .sorted(Comparator.comparing(FolderServerUser::getId)).toList();
+    int start = Math.min(page.getOffset(), users.size());
+    int end = start + Math.min(page.getLimit(), users.size() - start);
+    FolderServerUserListResponse rows = new FolderServerUserListResponse();
+    rows.setUsers(users.subList(start, end));
+    UserPage result = new UserPage(rows, uriInfo.getRequestUri().toString(), users.size(),
+        page.getLimit(), page.getOffset());
+    return Response.ok(result).build();
   }
+  public static final class UserPage extends PagedListResponse {
+    private final FolderServerUserListResponse rows;
+
+    UserPage(FolderServerUserListResponse rows, String url, long total, int limit, int offset) {
+      this.rows = rows;
+      page(url, total, limit, offset, false);
+    }
+
+    public List<org.metadatacenter.model.folderserver.extract.FolderServerUserExtract> getUsers() {
+      return rows.getUsers();
+    }
+  }
+
 }

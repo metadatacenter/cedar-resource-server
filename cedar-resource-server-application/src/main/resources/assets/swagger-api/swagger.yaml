@@ -8152,15 +8152,28 @@ paths:
       - Versioning
   /users:
     get:
-      description: The Users endpoint returns information about the users of the system.
+      description: "The Users endpoint returns one page of users, ordered by identifier."
       operationId: findUsers
+      parameters:
+      - description: "Page size, from 1 to 500; defaults to 100"
+        in: query
+        name: limit
+        schema:
+          type: integer
+          format: int32
+      - description: Rows to skip; defaults to 0
+        in: query
+        name: offset
+        schema:
+          type: integer
+          format: int32
       responses:
         "200":
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/UserListResponse"
-          description: Every user of the system
+          description: "One page of users, ordered by identifier"
         "400":
           content:
             application/json:
@@ -9990,6 +10003,16 @@ components:
           format: int64
         status:
           type: string
+    PageRequest:
+      type: object
+      description: "The page that was asked for, after defaults were applied"
+      properties:
+        limit:
+          type: integer
+          format: int32
+        offset:
+          type: integer
+          format: int32
     Plan:
       type: object
       properties:
@@ -10478,11 +10501,33 @@ components:
           description: Reserved for further use. Currently null.
     UserListResponse:
       type: object
-      description: "Every user of the system, under a single key."
+      description: "One page of users, ordered by identifier."
       properties:
+        countCapped:
+          type: boolean
+          description: "Present and true when counting stopped at a ceiling, so totalCount\
+            \ is a lower bound and no last link is given"
+        currentOffset:
+          type: integer
+          format: int64
+          description: The offset of the first item on this page
+        paging:
+          type: object
+          additionalProperties:
+            type: string
+            description: "Links to the first, previous, next and last pages, keyed\
+              \ by relation. A relation with no page is absent"
+          description: "Links to the first, previous, next and last pages, keyed by\
+            \ relation. A relation with no page is absent"
+        request:
+          $ref: "#/components/schemas/PageRequest"
+        totalCount:
+          type: integer
+          format: int64
+          description: How many items match. A lower bound when countCapped is true
         users:
           type: array
-          description: "The users, in the order the workspace graph returns them."
+          description: "The users, ordered by identifier."
           items:
             $ref: "#/components/schemas/User"
     ValidationFinding:
