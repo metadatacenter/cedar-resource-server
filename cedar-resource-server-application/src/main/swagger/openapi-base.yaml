@@ -629,6 +629,8 @@ components:
           type: string
         schema:description:
           type: string
+          nullable: true
+          description: Null removes the property; an empty string clears its text. Artifact model validation still applies.
       additionalProperties: false
     ResourceStatePatch:
       type: object
@@ -637,6 +639,8 @@ components:
           type: string
         schema:description:
           type: string
+          nullable: true
+          description: Null removes the property; an empty string clears its text. Artifact model validation still applies.
         isOpen:
           type: boolean
       additionalProperties: false

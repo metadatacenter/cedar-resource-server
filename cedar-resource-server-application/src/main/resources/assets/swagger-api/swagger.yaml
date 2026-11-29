@@ -10058,6 +10058,9 @@ components:
       properties:
         schema:description:
           type: string
+          description: Null removes the property; an empty string clears its text.
+            Artifact model validation still applies.
+          nullable: true
         schema:name:
           type: string
     ResourceAclUpdateRequest:
@@ -10221,6 +10224,9 @@ components:
           type: boolean
         schema:description:
           type: string
+          description: Null removes the property; an empty string clears its text.
+            Artifact model validation still applies.
+          nullable: true
         schema:name:
           type: string
     ResourceSummary:

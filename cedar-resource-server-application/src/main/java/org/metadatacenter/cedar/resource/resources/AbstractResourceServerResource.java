@@ -225,7 +225,11 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
   }
 
   protected static void updateDescriptionInObject(JsonNode jsonNode, String description) {
-    ((ObjectNode) jsonNode).put(ModelNodeNames.SCHEMA_ORG_DESCRIPTION, description);
+    if (description == null) {
+      ((ObjectNode) jsonNode).remove(ModelNodeNames.SCHEMA_ORG_DESCRIPTION);
+    } else {
+      ((ObjectNode) jsonNode).put(ModelNodeNames.SCHEMA_ORG_DESCRIPTION, description);
+    }
   }
 
   /**
@@ -2205,12 +2209,10 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
 
     description.trim();
 
-    String descriptionV = null;
-    if (replace || !description.isEmpty()) {
-      descriptionV = description.stringValue();
-    }
+    boolean descriptionPresent = replace || !description.isMissing();
+    String descriptionV = description.stringValue();
 
-    if (name.isEmpty() && description.isEmpty()) {
+    if (name.isEmpty() && !descriptionPresent) {
       return CedarResponse.badRequest()
           .errorKey(CedarErrorKey.MISSING_NAME_AND_DESCRIPTION)
           .message("You must supply the new description or the new name of the folder!")
@@ -2230,7 +2232,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
           .build();
     } else {
       Map<NodeProperty, String> updateFields = new HashMap<>();
-      if (descriptionV != null) {
+      if (descriptionPresent) {
         updateFields.put(NodeProperty.DESCRIPTION, descriptionV);
       }
       if (nameV != null) {
@@ -2404,8 +2406,9 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     JsonNode patch = c.request().getRequestBody().asJson();
     if (patch == null || !patch.isObject() || patch.isEmpty()
         || patch.has(SCHEMA_ORG_NAME) && !patch.get(SCHEMA_ORG_NAME).isTextual()
-        || patch.has(SCHEMA_ORG_DESCRIPTION) && !patch.get(SCHEMA_ORG_DESCRIPTION).isTextual()) {
-      return CedarResponse.badRequest().message("Provide schema:name and/or schema:description as strings").build();
+        || patch.has(SCHEMA_ORG_DESCRIPTION) && !patch.get(SCHEMA_ORG_DESCRIPTION).isTextual()
+            && !patch.get(SCHEMA_ORG_DESCRIPTION).isNull()) {
+      return CedarResponse.badRequest().message("Provide schema:name as a string and/or schema:description as a string or null").build();
     }
     CedarParameter nameParam = c.request().getRequestBody().get(SCHEMA_ORG_NAME);
     CedarParameter descriptionParam = c.request().getRequestBody().get(SCHEMA_ORG_DESCRIPTION);
@@ -2430,10 +2433,8 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     if (!nameParam.isEmpty()) {
       name = nameParam.stringValue();
     }
-    String description = null;
-    if (!descriptionParam.isEmpty()) {
-      description = descriptionParam.stringValue();
-    }
+    boolean descriptionPresent = !descriptionParam.isMissing();
+    String description = descriptionParam.stringValue();
 
     boolean isFolder = false;
 
@@ -2513,7 +2514,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
             if (name != null && !name.equals(currentName)) {
               changeName = true;
             }
-            if (description != null && !description.equals(currentDescription)) {
+            if (descriptionPresent && !java.util.Objects.equals(description, currentDescription)) {
               changeDescription = true;
             }
             if (changeName || changeDescription) {

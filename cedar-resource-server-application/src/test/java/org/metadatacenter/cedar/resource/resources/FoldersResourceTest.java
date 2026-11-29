@@ -758,6 +758,33 @@ public class FoldersResourceTest {
   }
 
   @Test
+  public void folderPatchDistinguishesMissingNullAndEmptyDescriptions() throws Exception {
+    String id = createRecursiveTestFolder(homeFolderId);
+    String url = "/folders/" + encode(id);
+    for (String description : List.of("\"\"", "\"restored\"", "null")) {
+      String etag = request("GET", url, null, authHeaderUser1).headers().firstValue("ETag").orElseThrow();
+      HttpResponse<String> result = request("PATCH", url,
+          "{\"schema:description\":" + description + "}", authHeaderUser1, etag);
+      Assertions.assertEquals(200, result.statusCode(), result.body());
+      JsonNode stored = JsonMapper.STRICT_MAPPER.readTree(request("GET", url, null, authHeaderUser1).body());
+      if (description.equals("null")) {
+        Assertions.assertTrue(stored.path("schema:description").isMissingNode()
+            || stored.path("schema:description").isNull(), stored.toString());
+      } else {
+        Assertions.assertEquals(JsonMapper.STRICT_MAPPER.readTree(description).asText(),
+            stored.path("schema:description").asText());
+      }
+      Assertions.assertEquals(412, request("PATCH", url, "{\"schema:description\":\"stale\"}",
+          authHeaderUser1, etag).statusCode());
+    }
+    String etag = request("GET", url, null, authHeaderUser1).headers().firstValue("ETag").orElseThrow();
+    HttpResponse<String> renamed = request("PATCH", url,
+        json(Map.of("schema:name", "Cleared description " + UUID.randomUUID())), authHeaderUser1, etag);
+    Assertions.assertEquals(200, renamed.statusCode(), renamed.body());
+    Assertions.assertFalse(JsonMapper.STRICT_MAPPER.readTree(renamed.body()).hasNonNull("schema:description"));
+  }
+
+  @Test
   public void aFolderWithContentsIsNotDeleted() throws Exception {
     String parent = createRecursiveTestFolder(homeFolderId);
     createRecursiveTestFolder(parent);
@@ -780,8 +807,7 @@ public class FoldersResourceTest {
 
     assertRefusal(request("PATCH", "/folders/" + encode(first), json(Map.of("schema:name", "a/b",
         "schema:description", "d")), authHeaderUser1, "\"1\""), 400, "updateInvalidFolderName", null, null);
-    assertRefusal(request("PATCH", "/folders/" + encode(first), json(Map.of("schema:name", " ",
-        "schema:description", " ")), authHeaderUser1, "\"1\""), 400, "missingNameAndDescription", null, null);
+    assertRefusal(request("PATCH", "/folders/" + encode(first), json(Map.of("schema:name", " ")), authHeaderUser1, "\"1\""), 400, "missingNameAndDescription", null, null);
     assertRefusal(request("PATCH", "/folders/" + encode(first), json(Map.of("schema:name", secondName,
         "schema:description", "d")), authHeaderUser1, "\"1\""), 409, "uniqueConstraintCollision", null, null);
     String homeETag = request("GET", "/folders/" + encode(homeFolderId), null, authHeaderUser1).headers()
