@@ -30,7 +30,7 @@ class TerminologyVersionResolverTest {
 
     Optional<VersionSpec> result = resolver.currentVersionByAcronym("MY ONT/1");
 
-    assertEquals("https://terms.example/api/bioportal/ontologies/MY+ONT%2F1/versions/current",
+    assertEquals("https://terms.example/api/versions/current?source_acronym=MY+ONT%2F1",
         seen.get().uri().toString());
     assertEquals(Optional.of("Bearer abc"), seen.get().headers().firstValue("Authorization"));
     assertEquals(Optional.of(new VersionSpec("hash-1", Optional.of("2026-07-01"), Optional.of("v3"))), result);
@@ -43,7 +43,7 @@ class TerminologyVersionResolverTest {
 
     resolver.currentVersionByClassUri(URI.create("http://example.org/C-1?x=y&z=a"));
 
-    assertEquals("https://terms.example/bioportal/classes/version-current?term_iri=http%3A%2F%2Fexample.org%2FC-1%3Fx%3Dy%26z%3Da",
+    assertEquals("https://terms.example/versions/current?term_iri=http%3A%2F%2Fexample.org%2FC-1%3Fx%3Dy%26z%3Da",
         seen.get().uri().toString());
     assertTrue(seen.get().headers().firstValue("Authorization").isEmpty());
   }
@@ -55,7 +55,7 @@ class TerminologyVersionResolverTest {
 
     resolver.currentVersionByValueSetCollection("collection/a b");
 
-    assertEquals("https://terms.example/root/bioportal/vs-collections/version-current?collection=collection%2Fa+b",
+    assertEquals("https://terms.example/root/versions/current?collection=collection%2Fa+b",
         seen.get().uri().toString());
   }
 

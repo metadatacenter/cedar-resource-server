@@ -1251,7 +1251,8 @@ public class CommandVersionResourceTest {
   private static void handleTerminologyRequest(HttpExchange exchange) throws IOException {
     exchange.getRequestBody().readAllBytes();
     terminologyRequests++;
-    if (exchange.getRequestURI().getPath().contains("/" + UNRESOLVED_ONTOLOGY + "/")) {
+    if (!exchange.getRequestURI().getPath().equals("/versions/current")
+        || ("source_acronym=" + UNRESOLVED_ONTOLOGY).equals(exchange.getRequestURI().getQuery())) {
       exchange.sendResponseHeaders(404, -1);
       exchange.close();
       return;
