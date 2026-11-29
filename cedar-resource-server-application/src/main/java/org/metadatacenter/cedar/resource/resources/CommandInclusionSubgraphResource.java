@@ -45,6 +45,7 @@ import org.metadatacenter.util.json.JsonMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
@@ -86,6 +87,7 @@ public class CommandInclusionSubgraphResource extends AbstractResourceServerReso
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
+  @Consumes(MediaType.APPLICATION_JSON)
   public Response previewInclusionSubgraph() throws CedarException, IOException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
@@ -113,6 +115,7 @@ public class CommandInclusionSubgraphResource extends AbstractResourceServerReso
     return Response.ok(treeResponse).build();
   }
 
+  @Consumes(MediaType.APPLICATION_JSON)
   public Response updateInclusionSubgraph() throws CedarException, IOException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);

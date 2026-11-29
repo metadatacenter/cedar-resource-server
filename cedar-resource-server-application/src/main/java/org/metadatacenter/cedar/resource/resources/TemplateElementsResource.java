@@ -347,6 +347,7 @@ public class TemplateElementsResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
+  @Consumes(MediaType.APPLICATION_JSON)
   public Response updateTemplateElementPermissions(
       @Parameter(description = "Template Element identifier.", required = true) @PathParam(PP_ID) String id) throws CedarException {
     CedarRequestContext c = buildRequestContext();
@@ -450,6 +451,7 @@ public class TemplateElementsResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
+  @Consumes(MediaType.APPLICATION_JSON)
   public Response publishArtifact(@PathParam(PP_ID) String id) throws CedarException {
     return operationResource(new CommandVersionResource(cedarConfig)).publishArtifact("template-elements", id);
   }
@@ -469,6 +471,7 @@ public class TemplateElementsResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
+  @Consumes(MediaType.APPLICATION_JSON)
   public Response setDOI(@PathParam(PP_ID) String id) throws CedarException {
     return operationResource(new CommandAnnotationsResource(cedarConfig)).setDOI("template-elements", id);
   }

@@ -68,7 +68,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/ArtifactDocument"
         description: The artifact to convert
@@ -266,7 +266,7 @@ paths:
       operationId: createCategory
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/CategoryCreateRequest"
         description: The category to be created
@@ -547,7 +547,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/CategoryUpdateRequest"
         description: The category to be updated
@@ -685,7 +685,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/TransferOwnershipRequest"
         description: The category and new owner.
@@ -752,7 +752,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/CategoryAclUpdateRequest"
         description: Complete replacement for the category's direct grants.
@@ -817,7 +817,7 @@ paths:
       operationId: attachCategoriesToArtifact
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/CategoryAttachListRequest"
         description: Parameters of the attach operation
@@ -876,7 +876,7 @@ paths:
       operationId: authUserCallback
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/AuthUserCallbackRequest"
         description: The authentication event and the user it concerns
@@ -931,7 +931,7 @@ paths:
       operationId: copyResourceToFolder
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/CopyRequest"
         description: Parameters of the copy operation
@@ -1013,7 +1013,7 @@ paths:
       operationId: createDraftArtifact
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/CreateDraftArtifactRequest"
         description: Info about the creation process
@@ -1089,7 +1089,7 @@ paths:
       operationId: detachCategoryFromArtifact
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/CategoryAttachRequest"
         description: Parameters of the detach operation
@@ -1291,7 +1291,7 @@ paths:
       - $ref: "#/components/parameters/IfMatch"
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/MoveRequest"
         description: Parameters of the move operation
@@ -1362,7 +1362,7 @@ paths:
       operationId: regenerateSearchIndex
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/ForceRequest"
         description: Force or not
@@ -1441,7 +1441,7 @@ paths:
       operationId: updateInclusionSubgraph
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/InclusionSubgraphRequest"
         description: "The artifact that changed, and the elements and templates to\
@@ -1529,7 +1529,7 @@ paths:
       operationId: createFolder
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/FolderCreateRequest"
         description: The folder to be created
@@ -1781,7 +1781,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/FolderReplaceRequest"
         description: "The new name and description of the folder, or the folder to\
@@ -2451,7 +2451,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/ResourceAclUpdateRequest"
         description: Complete replacement for the folder's direct grants.
@@ -2547,7 +2547,7 @@ paths:
       operationId: previewInclusionSubgraph
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/InclusionSubgraphRequest"
         description: "The artifact that changed, and the elements and templates to\
@@ -3548,7 +3548,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/PublishCreateDraftTemplateRequest"
         description: "The template definition to apply to the new draft, and how to\
@@ -4154,7 +4154,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/SetDoiRequest"
         description: The artifact and the DOI to record
@@ -4527,7 +4527,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/ResourceAclUpdateRequest"
         description: Complete replacement for the template element's direct grants.
@@ -4596,7 +4596,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/PublishArtifactRequest"
         description: Info about the publishing process
@@ -5290,7 +5290,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/SetDoiRequest"
         description: The artifact and the DOI to record
@@ -5663,7 +5663,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/ResourceAclUpdateRequest"
         description: Complete replacement for the template field's direct grants.
@@ -5732,7 +5732,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/PublishArtifactRequest"
         description: Info about the publishing process
@@ -6446,7 +6446,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/SetDoiRequest"
         description: The artifact and the DOI to record
@@ -6840,7 +6840,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/ResourceAclUpdateRequest"
         description: Complete replacement for the template instance's direct grants.
@@ -6966,7 +6966,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/SchemaArtifactDocument"
         description: The template definition the stored template would be replaced
@@ -7547,7 +7547,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/SetDoiRequest"
         description: The artifact and the DOI to record
@@ -7919,7 +7919,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/ResourceAclUpdateRequest"
         description: Complete replacement for the template's direct grants.
@@ -7988,7 +7988,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/PublishArtifactRequest"
         description: Info about the publishing process

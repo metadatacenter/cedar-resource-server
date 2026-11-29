@@ -42,6 +42,7 @@ import org.metadatacenter.util.http.ArtifactServiceClient;
 import org.metadatacenter.util.json.JsonMapper;
 import org.metadatacenter.util.ModelUtil;
 
+import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.PATCH;
 import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.Path;
@@ -67,6 +68,7 @@ public class CommandAnnotationsResource extends AbstractResourceServerResource {
     super(cedarConfig);
   }
 
+  @Consumes(MediaType.APPLICATION_JSON)
   public Response setDOI(@PathParam(PP_KIND) String kind, @PathParam(PP_ID) String id) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);

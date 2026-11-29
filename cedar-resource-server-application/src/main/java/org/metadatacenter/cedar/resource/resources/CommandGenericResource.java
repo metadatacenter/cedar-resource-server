@@ -100,6 +100,7 @@ public class CommandGenericResource extends AbstractResourceServerResource {
   }
 
   // This is the endpoint called by the Keycloak Event Listener
+  @Consumes(MediaType.APPLICATION_JSON)
   public Response authUserCallback() throws CedarException {
     CedarRequestContext adminContext = buildRequestContext();
     AdminCommand.AUTH_USER_CALLBACK.enforce(adminContext);
@@ -182,6 +183,7 @@ public class CommandGenericResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
+  @Consumes(MediaType.APPLICATION_JSON)
   public Response convertResource(
       @Parameter(description = "Output format type to display the content of the template instance. The allowed values "
           + "are: 'jsonld', 'json', 'rdf-nquad'")

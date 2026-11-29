@@ -128,6 +128,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
     cloneInstanceEnqueueService = cies;
   }
 
+  @Consumes(MediaType.APPLICATION_JSON)
   public Response publishArtifact(@PathParam(PP_KIND) String kind, @PathParam(PP_ID) String id) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
@@ -385,6 +386,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
     }
   }
 
+  @Consumes(MediaType.APPLICATION_JSON)
   public Response createDraftArtifact() throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
@@ -626,6 +628,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
+  @Consumes(MediaType.APPLICATION_JSON)
   public Response checkUpdateTemplate(
       @Parameter(description = "Template identifier.", required = true) @PathParam(PP_ID) String id) throws CedarException {
     CedarRequestContext c = buildRequestContext();
@@ -733,6 +736,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "503", content = @Content(schema = @Schema(implementation = CedarError.class)),
           description = "A step received no answer from the artifact server; whatever the command had done was undone")
   })
+  @Consumes(MediaType.APPLICATION_JSON)
   public Response publishCreateDraftTemplate(
       @Parameter(description = "Template identifier.", required = true) @PathParam(PP_ID) String id)
       throws CedarException {

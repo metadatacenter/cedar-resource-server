@@ -159,6 +159,15 @@ public class FoldersResourceTest {
    * deleted account — into a 500.
    */
   @Test
+  public void jsonWritesRefuseAnUnrelatedMediaType() throws Exception {
+    HttpResponse<String> response = CLIENT.send(HttpRequest.newBuilder()
+        .uri(URI.create("http://localhost:" + SERVER.getLocalPort() + "/folders"))
+        .header("Authorization", authHeaderUser1).header("Content-Type", "text/plain")
+        .POST(HttpRequest.BodyPublishers.ofString("{}")) .build(), HttpResponse.BodyHandlers.ofString());
+    Assertions.assertEquals(415, response.statusCode(), response.body());
+  }
+
+  @Test
   public void usersUseBoundedStablePages() throws Exception {
     HttpResponse<String> response = request("GET", "/users?limit=1", null, authHeaderUser1);
     Assertions.assertEquals(200, response.statusCode(), response.body());
