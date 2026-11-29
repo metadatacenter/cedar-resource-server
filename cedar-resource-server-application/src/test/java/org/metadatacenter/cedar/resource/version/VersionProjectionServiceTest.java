@@ -11,6 +11,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
@@ -20,6 +22,27 @@ import static org.mockito.Mockito.*;
 @Tag("integration")
 class VersionProjectionServiceTest {
   @BeforeAll static void blank() { ScratchNeo4j.blank(); }
+
+  /**
+   * Every caller a test starts runs on a thread of its own. The common fork-join pool is sized by
+   * the core count, so on a four-core runner it ran only some of a test's callers at once, and a
+   * test that waits for all of them to queue at the lock never saw the last one arrive.
+   */
+  private ExecutorService threads;
+
+  // Each test starts from an empty graph, so a job a failed test left behind is not completed by
+  // the next test's completePending against that test's mock.
+  @BeforeEach void isolate() {
+    ScratchNeo4j.clear();
+    threads=Executors.newCachedThreadPool();
+  }
+
+  // A test that failed while its callers were still running leaves them behind. They are stopped
+  // here, before the next test starts, so none of them reaches that test's graph or mocks.
+  @AfterEach void stopCallers() throws InterruptedException {
+    threads.shutdownNow();
+    assertTrue(threads.awaitTermination(30,TimeUnit.SECONDS),"every caller a test started has stopped");
+  }
   @Test void failedDocumentAndIndexProjectionsSurviveRestartAndReadCurrentGraphState() throws Exception {
     try(var reader=GraphDatabase.driver(ScratchNeo4j.boltURI(),AuthTokens.none())) {
       var index=mock(NodeIndexingService.class);
@@ -82,13 +105,13 @@ class VersionProjectionServiceTest {
     });
     try(var reader=driver(); var service=new VersionProjectionService(driver(),index,(artifact,previous) -> {}); var s=reader.session()) {
       recorded(s,id);
-      var projection=CompletableFuture.supplyAsync(() -> service.complete(id,index,null));
+      var projection=CompletableFuture.supplyAsync(() -> service.complete(id,index,null),threads);
       assertTrue(writing.await(20,TimeUnit.SECONDS));
       // Every graph mutation takes this lock first. Held across the index write, it made each of
       // them wait for that write, and this transaction would not return until the latch opened.
       CompletableFuture.runAsync(() -> {
         try(var other=reader.session()) { other.writeTransaction(tx -> { VersionChainTransaction.lock(tx); return null; }); }
-      }).get(10,TimeUnit.SECONDS);
+      },threads).get(10,TimeUnit.SECONDS);
       // A second writer of the same artifact leaves it to the one that holds the claim.
       assertTrue(service.complete(id,index,null));
       verify(index,times(1)).indexDocumentForProjection(any(),isNull());
@@ -166,7 +189,7 @@ class VersionProjectionServiceTest {
       // Something else holds the lock, as a save does, while five callers arrive to claim their jobs.
       try(var holder=reader.session(); var held=holder.beginTransaction()) {
         VersionChainTransaction.lock(held);
-        for (String id : ids) completions.add(CompletableFuture.supplyAsync(() -> service.complete(id,index,null)));
+        for (String id : ids) completions.add(CompletableFuture.supplyAsync(() -> service.complete(id,index,null),threads));
         long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(20);
         while (service.waitingForATurn()<callers && System.nanoTime()<deadline) Thread.sleep(10);
         assertEquals(callers,service.waitingForATurn(),"every caller is waiting behind the held lock");
@@ -199,10 +222,10 @@ class VersionProjectionServiceTest {
           try { release.await(30,TimeUnit.SECONDS); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
         }
       };
-      var first=CompletableFuture.supplyAsync(() -> service.complete(stuck,index,null));
+      var first=CompletableFuture.supplyAsync(() -> service.complete(stuck,index,null),threads);
       assertTrue(holding.await(10,TimeUnit.SECONDS));
       // The caller behind it waits a moment, then takes a turn of its own and finishes.
-      assertTrue(CompletableFuture.supplyAsync(() -> service.complete(behind,index,null)).get(20,TimeUnit.SECONDS));
+      assertTrue(CompletableFuture.supplyAsync(() -> service.complete(behind,index,null),threads).get(20,TimeUnit.SECONDS));
       assertEquals(0,jobs(s,behind));
       assertEquals(1,jobs(s,stuck));
       release.countDown();
@@ -219,7 +242,7 @@ class VersionProjectionServiceTest {
       s.run("MATCH (n:CedarVersionLock {id:'lifecycle'}) DELETE n").consume();
       try {
         // The projection is reported as pending, promptly, and its job is still there to retry.
-        assertFalse(CompletableFuture.supplyAsync(() -> service.complete(id,index,null)).get(20,TimeUnit.SECONDS));
+        assertFalse(CompletableFuture.supplyAsync(() -> service.complete(id,index,null),threads).get(20,TimeUnit.SECONDS));
         verifyNoInteractions(index);
         assertEquals(1,jobs(s,id));
       } finally {
