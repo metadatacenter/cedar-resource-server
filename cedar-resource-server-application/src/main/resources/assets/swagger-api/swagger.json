@@ -3,7 +3,7 @@
   "info" : {
     "description" : "Better Metadata - Better Science\n\nFolders and artifacts use type-qualified selectors: `folders/<uuid>`, `templates/<uuid>`,\n`template-elements/<uuid>`, `template-fields/<uuid>`, or `template-instances/<uuid>`.\nTyped routes include the type once, for example `/templates/<uuid>`. Query parameters and\ncommand-body selectors retain the type, including folder parameters. Percent-encoded full\nIRIs remain accepted for compatibility. Stored document identities and references remain\nfull IRIs; legacy repository hosts must remain absolute until their data is migrated.\n\nMutable resources use strong ETags for optimistic concurrency. Read the resource (or its\npermissions) and send the returned ETag in `If-Match` when replacing or deleting it. A missing\nrequired precondition returns 428; a stale or malformed validator returns 412. `If-Match: *`\naccepts whichever revision currently exists and therefore deliberately gives up lost-update\nprotection. Comma-separated strong validators are also accepted. Representation suffixes such\nas `\"7-json\"`, `\"7-yaml\"`, and `\"7-resource-record\"` identify different bytes of the same\nstored revision and are valid write preconditions.\n\nListings page by `limit` and `offset`. The limit defaults to 100 and may be at most 500; a\nlarger one is refused with 400. Each page carries `totalCount`, `currentOffset` and `paging`,\nthe links to the first, previous, next and last pages, keyed by relation. A relation with no\npage is absent.\n\n`/search-deep` with `continuation` is the exception. It is a walk through one snapshot of the\nsearch index rather than an offset-paged listing. Pass `continuation=start` for the first page,\nthen the `continuation` each answer carries, until an answer carries none. Its `paging` holds\nonly `first` and `next`, and the `next` link carries the continuation rather than an offset.\n\nSee the [CEDAR REST APIs guide](https://metadatacenter.readthedocs.io/en/latest/developer-guide/cedar-rest-apis/)\nfor authentication, request examples, and complete ETag guidance.\n",
     "title" : "CEDAR Resource Server API",
-    "version" : "2.9.38"
+    "version" : "2.9.39"
   },
   "tags" : [ {
     "name" : "Templates"
@@ -54,7 +54,7 @@
         } ],
         "requestBody" : {
           "content" : {
-            "*/*" : {
+            "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/ArtifactDocument"
               }
@@ -336,7 +336,7 @@
         "operationId" : "createCategory",
         "requestBody" : {
           "content" : {
-            "*/*" : {
+            "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/CategoryCreateRequest"
               }
@@ -770,7 +770,7 @@
         } ],
         "requestBody" : {
           "content" : {
-            "*/*" : {
+            "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/CategoryUpdateRequest"
               }
@@ -973,7 +973,7 @@
         } ],
         "requestBody" : {
           "content" : {
-            "*/*" : {
+            "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/TransferOwnershipRequest"
               }
@@ -1068,7 +1068,7 @@
         } ],
         "requestBody" : {
           "content" : {
-            "*/*" : {
+            "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/CategoryAclUpdateRequest"
               }
@@ -1164,7 +1164,7 @@
         "operationId" : "attachCategoriesToArtifact",
         "requestBody" : {
           "content" : {
-            "*/*" : {
+            "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/CategoryAttachListRequest"
               }
@@ -1248,7 +1248,7 @@
         "operationId" : "authUserCallback",
         "requestBody" : {
           "content" : {
-            "*/*" : {
+            "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/AuthUserCallbackRequest"
               }
@@ -1325,7 +1325,7 @@
         "operationId" : "copyResourceToFolder",
         "requestBody" : {
           "content" : {
-            "*/*" : {
+            "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/CopyRequest"
               }
@@ -1441,7 +1441,7 @@
         "operationId" : "createDraftArtifact",
         "requestBody" : {
           "content" : {
-            "*/*" : {
+            "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/CreateDraftArtifactRequest"
               }
@@ -1547,7 +1547,7 @@
         "operationId" : "detachCategoryFromArtifact",
         "requestBody" : {
           "content" : {
-            "*/*" : {
+            "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/CategoryAttachRequest"
               }
@@ -1836,7 +1836,7 @@
         } ],
         "requestBody" : {
           "content" : {
-            "*/*" : {
+            "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/MoveRequest"
               }
@@ -1932,7 +1932,7 @@
         "operationId" : "regenerateSearchIndex",
         "requestBody" : {
           "content" : {
-            "*/*" : {
+            "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/ForceRequest"
               }
@@ -2044,7 +2044,7 @@
         "operationId" : "updateInclusionSubgraph",
         "requestBody" : {
           "content" : {
-            "*/*" : {
+            "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/InclusionSubgraphRequest"
               }
@@ -2168,7 +2168,7 @@
         "operationId" : "createFolder",
         "requestBody" : {
           "content" : {
-            "*/*" : {
+            "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/FolderCreateRequest"
               }
@@ -2531,7 +2531,7 @@
         "tags" : [ "Folders", "OpenView" ]
       },
       "put" : {
-        "description" : "Update a folder, or create one under the supplied identifier. An existing folder is updated only with the ETag returned by GET in If-Match. Without If-Match the request can only create, so on an existing folder it answers 428 whatever its body, and a create repeated after its answer was lost cannot make a second folder.",
+        "description" : "Replace the name and description, or create a folder under the supplied identifier. An existing folder is updated only with the ETag returned by GET in If-Match. Without If-Match the request can only create, so on an existing folder it answers 428 whatever its body, and a create repeated after its answer was lost cannot make a second folder.",
         "operationId" : "createOrUpdateFolder",
         "parameters" : [ {
           "$ref" : "#/components/parameters/IfMatchForCreateOrReplace"
@@ -2546,7 +2546,7 @@
         } ],
         "requestBody" : {
           "content" : {
-            "*/*" : {
+            "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/FolderReplaceRequest"
               }
@@ -2648,7 +2648,7 @@
         "security" : [ {
           "api_key" : [ ]
         } ],
-        "summary" : "Update a folder",
+        "summary" : "Replace a folder",
         "tags" : [ "Folders" ]
       }
     },
@@ -3494,7 +3494,7 @@
         } ],
         "requestBody" : {
           "content" : {
-            "*/*" : {
+            "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/ResourceAclUpdateRequest"
               }
@@ -3642,7 +3642,7 @@
         "operationId" : "previewInclusionSubgraph",
         "requestBody" : {
           "content" : {
-            "*/*" : {
+            "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/InclusionSubgraphRequest"
               }
@@ -4974,7 +4974,7 @@
         } ],
         "requestBody" : {
           "content" : {
-            "*/*" : {
+            "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/PublishCreateDraftTemplateRequest"
               }
@@ -5867,7 +5867,7 @@
         } ],
         "requestBody" : {
           "content" : {
-            "*/*" : {
+            "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/SetDoiRequest"
               }
@@ -6432,7 +6432,7 @@
         } ],
         "requestBody" : {
           "content" : {
-            "*/*" : {
+            "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/ResourceAclUpdateRequest"
               }
@@ -6536,7 +6536,7 @@
         } ],
         "requestBody" : {
           "content" : {
-            "*/*" : {
+            "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/PublishArtifactRequest"
               }
@@ -7563,7 +7563,7 @@
         } ],
         "requestBody" : {
           "content" : {
-            "*/*" : {
+            "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/SetDoiRequest"
               }
@@ -8128,7 +8128,7 @@
         } ],
         "requestBody" : {
           "content" : {
-            "*/*" : {
+            "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/ResourceAclUpdateRequest"
               }
@@ -8232,7 +8232,7 @@
         } ],
         "requestBody" : {
           "content" : {
-            "*/*" : {
+            "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/PublishArtifactRequest"
               }
@@ -9294,7 +9294,7 @@
         } ],
         "requestBody" : {
           "content" : {
-            "*/*" : {
+            "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/SetDoiRequest"
               }
@@ -9894,7 +9894,7 @@
         } ],
         "requestBody" : {
           "content" : {
-            "*/*" : {
+            "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/ResourceAclUpdateRequest"
               }
@@ -10081,7 +10081,7 @@
         } ],
         "requestBody" : {
           "content" : {
-            "*/*" : {
+            "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/SchemaArtifactDocument"
               }
@@ -10944,7 +10944,7 @@
         } ],
         "requestBody" : {
           "content" : {
-            "*/*" : {
+            "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/SetDoiRequest"
               }
@@ -11509,7 +11509,7 @@
         } ],
         "requestBody" : {
           "content" : {
-            "*/*" : {
+            "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/ResourceAclUpdateRequest"
               }
@@ -11613,7 +11613,7 @@
         } ],
         "requestBody" : {
           "content" : {
-            "*/*" : {
+            "application/json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/PublishArtifactRequest"
               }
@@ -11857,8 +11857,25 @@
     },
     "/users" : {
       "get" : {
-        "description" : "The Users endpoint returns information about the users of the system.",
+        "description" : "The Users endpoint returns one page of users, ordered by identifier.",
         "operationId" : "findUsers",
+        "parameters" : [ {
+          "description" : "Page size, from 1 to 500; defaults to 100",
+          "in" : "query",
+          "name" : "limit",
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }, {
+          "description" : "Rows to skip; defaults to 0",
+          "in" : "query",
+          "name" : "offset",
+          "schema" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        } ],
         "responses" : {
           "200" : {
             "content" : {
@@ -11868,7 +11885,7 @@
                 }
               }
             },
-            "description" : "Every user of the system"
+            "description" : "One page of users, ordered by identifier"
           },
           "400" : {
             "content" : {
@@ -13065,7 +13082,7 @@
       "FolderReplaceRequest" : {
         "type" : "object",
         "additionalProperties" : false,
-        "description" : "The keys a PUT reads, which differ by whether the folder already exists. Replacing an\nexisting folder reads `schema:name` and `schema:description`, and at least one of the two\nmust be present. Creating a folder under a caller-supplied identifier reads `@id`, which\nmust equal the identifier in the path, together with the parent folder and the `name` and\n`description` a POST would read.\n",
+        "description" : "Create or replace a folder's name and description using the same keys as POST. Both\nproperties are required; partial changes use PATCH. An empty description clears it.\nCreation requires folderId or path. On replacement, a supplied parent must be the current\nparent: moving is a separate command. Optional @id must equal the resolved path identity.\n",
         "properties" : {
           "@id" : {
             "type" : "string",
@@ -13080,18 +13097,14 @@
             "description" : "Parent selector folders/<uuid> or its full IRI."
           },
           "name" : {
-            "type" : "string"
+            "type" : "string",
+            "minLength" : 1
           },
           "path" : {
             "type" : "string"
-          },
-          "schema:description" : {
-            "type" : "string"
-          },
-          "schema:name" : {
-            "type" : "string"
           }
-        }
+        },
+        "required" : [ "description", "name" ]
       },
       "ForceRequest" : {
         "type" : "object",
@@ -13645,7 +13658,7 @@
             "format" : "uri",
             "nullable" : true
           },
-          "is_based_on" : {
+          "isBasedOn" : {
             "type" : "string",
             "format" : "uri",
             "nullable" : true
@@ -13670,7 +13683,7 @@
             "type" : "string",
             "nullable" : true
           },
-          "resource_types" : {
+          "resourceTypes" : {
             "type" : "array",
             "items" : {
               "type" : "string"
@@ -13813,6 +13826,20 @@
           }
         }
       },
+      "PageRequest" : {
+        "type" : "object",
+        "description" : "The page that was asked for, after defaults were applied",
+        "properties" : {
+          "limit" : {
+            "type" : "integer",
+            "format" : "int32"
+          },
+          "offset" : {
+            "type" : "integer",
+            "format" : "int32"
+          }
+        }
+      },
       "Plan" : {
         "type" : "object",
         "properties" : {
@@ -13893,7 +13920,9 @@
         "minProperties" : 1,
         "properties" : {
           "schema:description" : {
-            "type" : "string"
+            "type" : "string",
+            "description" : "Null removes the property; an empty string clears its text. Artifact model validation still applies.",
+            "nullable" : true
           },
           "schema:name" : {
             "type" : "string"
@@ -14057,7 +14086,9 @@
             "type" : "boolean"
           },
           "schema:description" : {
-            "type" : "string"
+            "type" : "string",
+            "description" : "Null removes the property; an empty string clears its text. Artifact model validation still applies.",
+            "nullable" : true
           },
           "schema:name" : {
             "type" : "string"
@@ -14348,11 +14379,36 @@
       },
       "UserListResponse" : {
         "type" : "object",
-        "description" : "Every user of the system, under a single key.",
+        "description" : "One page of users, ordered by identifier.",
         "properties" : {
+          "countCapped" : {
+            "type" : "boolean",
+            "description" : "Present and true when counting stopped at a ceiling, so totalCount is a lower bound and no last link is given"
+          },
+          "currentOffset" : {
+            "type" : "integer",
+            "format" : "int64",
+            "description" : "The offset of the first item on this page"
+          },
+          "paging" : {
+            "type" : "object",
+            "additionalProperties" : {
+              "type" : "string",
+              "description" : "Links to the first, previous, next and last pages, keyed by relation. A relation with no page is absent"
+            },
+            "description" : "Links to the first, previous, next and last pages, keyed by relation. A relation with no page is absent"
+          },
+          "request" : {
+            "$ref" : "#/components/schemas/PageRequest"
+          },
+          "totalCount" : {
+            "type" : "integer",
+            "format" : "int64",
+            "description" : "How many items match. A lower bound when countCapped is true"
+          },
           "users" : {
             "type" : "array",
-            "description" : "The users, in the order the workspace graph returns them.",
+            "description" : "The users, ordered by identifier.",
             "items" : {
               "$ref" : "#/components/schemas/User"
             }

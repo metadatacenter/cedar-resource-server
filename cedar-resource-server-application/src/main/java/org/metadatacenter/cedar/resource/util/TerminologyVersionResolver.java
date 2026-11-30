@@ -54,17 +54,17 @@ public class TerminologyVersionResolver implements ControlledTermVersionFreezer.
 
   @Override
   public Optional<VersionSpec> currentVersionByAcronym(String acronym) {
-    return get("bioportal/ontologies/" + enc(acronym) + "/versions/current");
+    return get("versions/current?source_acronym=" + enc(acronym));
   }
 
   @Override
   public Optional<VersionSpec> currentVersionByClassUri(URI classUri) {
-    return get("bioportal/classes/version-current?term_iri=" + enc(classUri.toString()));
+    return get("versions/current?term_iri=" + enc(classUri.toString()));
   }
 
   @Override
   public Optional<VersionSpec> currentVersionByValueSetCollection(String vsCollection) {
-    return get("bioportal/vs-collections/version-current?collection=" + enc(vsCollection));
+    return get("versions/current?collection=" + enc(vsCollection));
   }
 
   /** Number of requested pins that could not be resolved during this publish operation. */

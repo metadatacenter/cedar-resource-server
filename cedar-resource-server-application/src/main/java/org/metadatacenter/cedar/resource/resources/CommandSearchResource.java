@@ -32,6 +32,7 @@ import org.metadatacenter.util.json.JsonMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
@@ -185,6 +186,7 @@ public class CommandSearchResource extends AbstractResourceServerResource {
               schema = @Schema(type = "string"))),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
+  @Consumes(MediaType.APPLICATION_JSON)
   public Response regenerateSearchIndex() throws CedarException {
     CedarRequestContext c = buildRequestContext();
     AdminCommand.REGENERATE_SEARCH_INDEX.enforce(c);

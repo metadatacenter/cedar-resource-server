@@ -348,6 +348,7 @@ public class TemplateFieldsResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
+  @Consumes(MediaType.APPLICATION_JSON)
   public Response updateTemplateFieldPermissions(
       @Parameter(description = "Template Field identifier.", required = true) @PathParam(PP_ID) String id) throws CedarException {
     CedarRequestContext c = buildRequestContext();
@@ -451,6 +452,7 @@ public class TemplateFieldsResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
+  @Consumes(MediaType.APPLICATION_JSON)
   public Response publishArtifact(@PathParam(PP_ID) String id) throws CedarException {
     return operationResource(new CommandVersionResource(cedarConfig)).publishArtifact("template-fields", id);
   }
@@ -470,6 +472,7 @@ public class TemplateFieldsResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
+  @Consumes(MediaType.APPLICATION_JSON)
   public Response setDOI(@PathParam(PP_ID) String id) throws CedarException {
     return operationResource(new CommandAnnotationsResource(cedarConfig)).setDOI("template-fields", id);
   }

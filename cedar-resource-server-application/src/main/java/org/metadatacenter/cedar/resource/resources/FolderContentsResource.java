@@ -30,8 +30,10 @@ import org.metadatacenter.rest.context.CedarRequestContext;
 import org.metadatacenter.rest.exception.CedarAssertionException;
 import org.metadatacenter.server.CategoryServiceSession;
 import org.metadatacenter.server.FolderServiceSession;
+import org.metadatacenter.server.GraphReadPhaseEvent;
 import org.metadatacenter.server.ResourcePermissionServiceSession;
 import org.metadatacenter.server.cache.user.ProvenanceNameUtil;
+import org.metadatacenter.server.security.model.permission.resource.ResourceAuthority;
 import org.metadatacenter.util.NodeListUtil;
 import org.metadatacenter.util.http.CedarResponse;
 import org.metadatacenter.util.http.LinkHeaderUtil;
@@ -44,6 +46,7 @@ import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriBuilder;
 import java.net.URI;
 import java.util.*;
+import java.util.stream.Stream;
 
 import static org.metadatacenter.constant.CedarPathParameters.PP_ID;
 import static org.metadatacenter.constant.CedarQueryParameters.*;
@@ -157,11 +160,19 @@ public class FolderContentsResource extends AbstractResourceServerResource {
 
     ResourcePermissionServiceSession permissionSession = dataServices.getResourcePermissionServiceSession(c);
 
-    List<FolderServerResourceExtract> pathInfo = PathInfoBuilder.getResourcePathExtract(c, folderSession, permissionSession, folder);
+    List<FolderServerResourceExtract> pathInfo = PathInfoBuilder.getResourcePath(folderSession, folder);
 
     FolderServerNodeListResponse r = NodeListUtil.findFolderContents(cedarConfig, folderSession, fid, absoluteURI.toString(), pathInfo, pagedSortedTypedQuery);
-    for (FolderServerResourceExtract resource : r.getResources()) {
-      PathInfoBuilder.addCurrentUserPermissions(permissionSession, resource);
+    try (var phase = GraphReadPhaseEvent.start("folder-access", r.getResources().size())) {
+      var accessById = permissionSession.getResourceAccess(Stream.concat(
+          pathInfo.stream(), r.getResources().stream()).map(FolderServerResourceExtract::getResourceId).distinct().toList());
+      PathInfoBuilder.decoratePath(c, pathInfo, accessById);
+      for (FolderServerResourceExtract resource : r.getResources()) {
+        var access = accessById.get(resource.getId());
+        PathInfoBuilder.addCurrentUserPermissions(access == null
+            ? new ResourceAuthority(null, false)
+            : access.authority(), resource);
+      }
     }
 
     ProvenanceNameUtil.addProvenanceDisplayNames(r);

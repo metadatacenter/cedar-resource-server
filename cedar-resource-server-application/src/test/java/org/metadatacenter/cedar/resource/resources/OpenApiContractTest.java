@@ -116,7 +116,7 @@ class OpenApiContractTest {
     assertEquals("#/components/schemas/CategoryPermissions",
         categoryAclPath.at("/get/responses/200/content/application~1json/schema/$ref").asText());
     assertEquals("#/components/schemas/CategoryAclUpdateRequest",
-        categoryAclPath.at("/put/requestBody/content/*~1*/schema/$ref").asText());
+        categoryAclPath.at("/put/requestBody/content/application~1json/schema/$ref").asText());
     assertEquals("#/components/schemas/CategoryPermissions",
         categoryAclPath.at("/put/responses/200/content/application~1json/schema/$ref").asText());
   }

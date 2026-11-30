@@ -61,6 +61,7 @@ import org.metadatacenter.util.json.JsonMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.POST;
 import jakarta.ws.rs.Path;
 import jakarta.ws.rs.Produces;
@@ -119,6 +120,7 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error"),
       @ApiResponse(responseCode = "502", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Invalid response from artifact service")
   })
+  @Consumes(MediaType.APPLICATION_JSON)
   public Response copyResourceToFolder() throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
@@ -367,6 +369,7 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
+  @Consumes(MediaType.APPLICATION_JSON)
   public Response moveResourceToFolder() throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
@@ -550,6 +553,7 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
           description = "The identifier in draftId already names an artifact; nothing was written"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
+  @Consumes(MediaType.APPLICATION_JSON)
   public Response createDraftArtifact() throws CedarException {
     return operationResource(new CommandVersionResource(cedarConfig)).createDraftArtifact();
   }
@@ -570,6 +574,7 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
+  @Consumes(MediaType.APPLICATION_JSON)
   public Response authUserCallback() throws CedarException {
     return operationResource(new CommandGenericResource(cedarConfig)).authUserCallback();
   }
@@ -612,6 +617,7 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "503", description = CommandInclusionSubgraphResource.UNAVAILABLE,
           content = @Content(schema = @Schema(implementation = CedarError.class)))
   })
+  @Consumes(MediaType.APPLICATION_JSON)
   public Response updateInclusionSubgraph() throws CedarException, IOException {
     return operationResource(new CommandInclusionSubgraphResource(cedarConfig)).updateInclusionSubgraph();
   }

@@ -117,7 +117,7 @@ public class ConditionalWriteMatrixTest {
 
   private static final List<Write> WRITES = List.of(
       new Write("rename a folder", false, "PUT", id -> "/folders/" + encode(id),
-          id -> "{\"schema:name\": \"Renamed " + UUID.randomUUID() + "\", \"schema:description\": \"renamed\"}",
+          id -> "{\"name\": \"Renamed " + UUID.randomUUID() + "\", \"description\": \"renamed\"}",
           id -> "/folders/" + encode(id), 200, true),
       new Write("delete a folder", false, "DELETE", id -> "/folders/" + encode(id), id -> null,
           id -> "/folders/" + encode(id), 204, false),

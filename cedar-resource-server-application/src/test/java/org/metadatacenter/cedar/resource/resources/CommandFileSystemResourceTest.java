@@ -399,6 +399,26 @@ public class CommandFileSystemResourceTest {
   }
 
   @Test
+  @Order(16)
+  public void anArtifactDescriptionCanBeClearedWithoutChangingOtherFields() throws Exception {
+    String body = "{\"@id\":\"" + sourceArtifact.getId() + "\",\"schema:description\":\"\"}";
+    receivedPutBody = null;
+    SOURCES.put(sourceArtifact.getId(), () -> sourceDocument().put("schema:description", "Original description"));
+    HttpResponse<String> cleared;
+    try {
+      cleared = patchResource(body, "\"1\"");
+    } finally {
+      SOURCES.put(sourceArtifact.getId(), CommandFileSystemResourceTest::sourceDocument);
+    }
+    Assertions.assertEquals(200, cleared.statusCode(), cleared.body());
+    ObjectNode expected = sourceDocument();
+    expected.put("schema:description", "");
+    Assertions.assertEquals(expected, receivedPutBody);
+    Assertions.assertEquals("", folderSession.findArtifactById(
+        CedarArtifactId.build(sourceArtifact.getId(), CedarResourceType.TEMPLATE)).getDescription());
+  }
+
+  @Test
   @Order(9)
   public void authenticatedCreatesReachArtifactGraphAndIndexServices() throws Exception {
     JsonArtifactRenderer renderer = new JsonArtifactRenderer();

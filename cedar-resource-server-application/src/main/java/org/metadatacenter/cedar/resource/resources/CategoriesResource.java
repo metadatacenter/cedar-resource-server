@@ -184,6 +184,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "409", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "A sibling category with the same name already exists"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
+  @Consumes(MediaType.APPLICATION_JSON)
   public Response createCategory() throws CedarException {
     CedarRequestContext c = buildRequestContext();
 
@@ -365,6 +366,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
+  @Consumes(MediaType.APPLICATION_JSON)
   public Response updateCategory(
       @Parameter(description = "Category UUID, categories/UUID selector, or full stored IRI encoded as one path segment.", required = true)
       @PathParam(PP_ID) String id) throws CedarException {
@@ -599,6 +601,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
+  @Consumes(MediaType.APPLICATION_JSON)
   public Response updateCategoryPermissions(
       @Parameter(description = "Category UUID, categories/UUID selector, or full stored IRI encoded as one path segment.", required = true)
       @PathParam(PP_ID) String id) throws CedarException {
@@ -678,6 +681,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "412", ref = "#/components/responses/PreconditionFailed"),
       @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired")
   })
+  @Consumes(MediaType.APPLICATION_JSON)
   public Response transferCategoryOwnership(
       @Parameter(description = "Category UUID, categories/UUID selector, or full stored IRI encoded as one path segment.", required = true)
       @PathParam(PP_ID) String id) throws CedarException {

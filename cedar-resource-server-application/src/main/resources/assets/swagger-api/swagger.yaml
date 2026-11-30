@@ -31,7 +31,7 @@ info:
     See the [CEDAR REST APIs guide](https://metadatacenter.readthedocs.io/en/latest/developer-guide/cedar-rest-apis/)
     for authentication, request examples, and complete ETag guidance.
   title: CEDAR Resource Server API
-  version: 2.9.38
+  version: 2.9.39
 tags:
 - name: Templates
 - name: Template Elements
@@ -68,7 +68,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/ArtifactDocument"
         description: The artifact to convert
@@ -266,7 +266,7 @@ paths:
       operationId: createCategory
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/CategoryCreateRequest"
         description: The category to be created
@@ -547,7 +547,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/CategoryUpdateRequest"
         description: The category to be updated
@@ -685,7 +685,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/TransferOwnershipRequest"
         description: The category and new owner.
@@ -752,7 +752,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/CategoryAclUpdateRequest"
         description: Complete replacement for the category's direct grants.
@@ -817,7 +817,7 @@ paths:
       operationId: attachCategoriesToArtifact
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/CategoryAttachListRequest"
         description: Parameters of the attach operation
@@ -876,7 +876,7 @@ paths:
       operationId: authUserCallback
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/AuthUserCallbackRequest"
         description: The authentication event and the user it concerns
@@ -931,7 +931,7 @@ paths:
       operationId: copyResourceToFolder
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/CopyRequest"
         description: Parameters of the copy operation
@@ -1013,7 +1013,7 @@ paths:
       operationId: createDraftArtifact
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/CreateDraftArtifactRequest"
         description: Info about the creation process
@@ -1089,7 +1089,7 @@ paths:
       operationId: detachCategoryFromArtifact
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/CategoryAttachRequest"
         description: Parameters of the detach operation
@@ -1291,7 +1291,7 @@ paths:
       - $ref: "#/components/parameters/IfMatch"
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/MoveRequest"
         description: Parameters of the move operation
@@ -1362,7 +1362,7 @@ paths:
       operationId: regenerateSearchIndex
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/ForceRequest"
         description: Force or not
@@ -1441,7 +1441,7 @@ paths:
       operationId: updateInclusionSubgraph
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/InclusionSubgraphRequest"
         description: "The artifact that changed, and the elements and templates to\
@@ -1529,7 +1529,7 @@ paths:
       operationId: createFolder
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/FolderCreateRequest"
         description: The folder to be created
@@ -1765,11 +1765,11 @@ paths:
       - Folders
       - OpenView
     put:
-      description: "Update a folder, or create one under the supplied identifier.\
-        \ An existing folder is updated only with the ETag returned by GET in If-Match.\
-        \ Without If-Match the request can only create, so on an existing folder it\
-        \ answers 428 whatever its body, and a create repeated after its answer was\
-        \ lost cannot make a second folder."
+      description: "Replace the name and description, or create a folder under the\
+        \ supplied identifier. An existing folder is updated only with the ETag returned\
+        \ by GET in If-Match. Without If-Match the request can only create, so on\
+        \ an existing folder it answers 428 whatever its body, and a create repeated\
+        \ after its answer was lost cannot make a second folder."
       operationId: createOrUpdateFolder
       parameters:
       - $ref: "#/components/parameters/IfMatchForCreateOrReplace"
@@ -1781,7 +1781,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/FolderReplaceRequest"
         description: "The new name and description of the folder, or the folder to\
@@ -1844,7 +1844,7 @@ paths:
           description: Internal server error
       security:
       - api_key: []
-      summary: Update a folder
+      summary: Replace a folder
       tags:
       - Folders
   /folders/{id}/contents:
@@ -2451,7 +2451,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/ResourceAclUpdateRequest"
         description: Complete replacement for the folder's direct grants.
@@ -2547,7 +2547,7 @@ paths:
       operationId: previewInclusionSubgraph
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/InclusionSubgraphRequest"
         description: "The artifact that changed, and the elements and templates to\
@@ -3548,7 +3548,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/PublishCreateDraftTemplateRequest"
         description: "The template definition to apply to the new draft, and how to\
@@ -4154,7 +4154,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/SetDoiRequest"
         description: The artifact and the DOI to record
@@ -4527,7 +4527,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/ResourceAclUpdateRequest"
         description: Complete replacement for the template element's direct grants.
@@ -4596,7 +4596,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/PublishArtifactRequest"
         description: Info about the publishing process
@@ -5290,7 +5290,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/SetDoiRequest"
         description: The artifact and the DOI to record
@@ -5663,7 +5663,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/ResourceAclUpdateRequest"
         description: Complete replacement for the template field's direct grants.
@@ -5732,7 +5732,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/PublishArtifactRequest"
         description: Info about the publishing process
@@ -6446,7 +6446,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/SetDoiRequest"
         description: The artifact and the DOI to record
@@ -6840,7 +6840,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/ResourceAclUpdateRequest"
         description: Complete replacement for the template instance's direct grants.
@@ -6966,7 +6966,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/SchemaArtifactDocument"
         description: The template definition the stored template would be replaced
@@ -7547,7 +7547,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/SetDoiRequest"
         description: The artifact and the DOI to record
@@ -7919,7 +7919,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/ResourceAclUpdateRequest"
         description: Complete replacement for the template's direct grants.
@@ -7988,7 +7988,7 @@ paths:
           type: string
       requestBody:
         content:
-          '*/*':
+          application/json:
             schema:
               $ref: "#/components/schemas/PublishArtifactRequest"
         description: Info about the publishing process
@@ -8152,15 +8152,28 @@ paths:
       - Versioning
   /users:
     get:
-      description: The Users endpoint returns information about the users of the system.
+      description: "The Users endpoint returns one page of users, ordered by identifier."
       operationId: findUsers
+      parameters:
+      - description: "Page size, from 1 to 500; defaults to 100"
+        in: query
+        name: limit
+        schema:
+          type: integer
+          format: int32
+      - description: Rows to skip; defaults to 0
+        in: query
+        name: offset
+        schema:
+          type: integer
+          format: int32
       responses:
         "200":
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/UserListResponse"
-          description: Every user of the system
+          description: "One page of users, ordered by identifier"
         "400":
           content:
             application/json:
@@ -9320,11 +9333,10 @@ components:
       type: object
       additionalProperties: false
       description: |
-        The keys a PUT reads, which differ by whether the folder already exists. Replacing an
-        existing folder reads `schema:name` and `schema:description`, and at least one of the two
-        must be present. Creating a folder under a caller-supplied identifier reads `@id`, which
-        must equal the identifier in the path, together with the parent folder and the `name` and
-        `description` a POST would read.
+        Create or replace a folder's name and description using the same keys as POST. Both
+        properties are required; partial changes use PATCH. An empty description clears it.
+        Creation requires folderId or path. On replacement, a supplied parent must be the current
+        parent: moving is a separate command. Optional @id must equal the resolved path identity.
       properties:
         '@id':
           type: string
@@ -9337,12 +9349,12 @@ components:
           description: Parent selector folders/<uuid> or its full IRI.
         name:
           type: string
+          minLength: 1
         path:
           type: string
-        schema:description:
-          type: string
-        schema:name:
-          type: string
+      required:
+      - description
+      - name
     ForceRequest:
       type: object
       additionalProperties: false
@@ -9840,7 +9852,7 @@ components:
           type: string
           format: uri
           nullable: true
-        is_based_on:
+        isBasedOn:
           type: string
           format: uri
           nullable: true
@@ -9859,7 +9871,7 @@ components:
         q:
           type: string
           nullable: true
-        resource_types:
+        resourceTypes:
           type: array
           items:
             type: string
@@ -9991,6 +10003,16 @@ components:
           format: int64
         status:
           type: string
+    PageRequest:
+      type: object
+      description: "The page that was asked for, after defaults were applied"
+      properties:
+        limit:
+          type: integer
+          format: int32
+        offset:
+          type: integer
+          format: int32
     Plan:
       type: object
       properties:
@@ -10059,6 +10081,9 @@ components:
       properties:
         schema:description:
           type: string
+          description: Null removes the property; an empty string clears its text.
+            Artifact model validation still applies.
+          nullable: true
         schema:name:
           type: string
     ResourceAclUpdateRequest:
@@ -10222,6 +10247,9 @@ components:
           type: boolean
         schema:description:
           type: string
+          description: Null removes the property; an empty string clears its text.
+            Artifact model validation still applies.
+          nullable: true
         schema:name:
           type: string
     ResourceSummary:
@@ -10473,11 +10501,33 @@ components:
           description: Reserved for further use. Currently null.
     UserListResponse:
       type: object
-      description: "Every user of the system, under a single key."
+      description: "One page of users, ordered by identifier."
       properties:
+        countCapped:
+          type: boolean
+          description: "Present and true when counting stopped at a ceiling, so totalCount\
+            \ is a lower bound and no last link is given"
+        currentOffset:
+          type: integer
+          format: int64
+          description: The offset of the first item on this page
+        paging:
+          type: object
+          additionalProperties:
+            type: string
+            description: "Links to the first, previous, next and last pages, keyed\
+              \ by relation. A relation with no page is absent"
+          description: "Links to the first, previous, next and last pages, keyed by\
+            \ relation. A relation with no page is absent"
+        request:
+          $ref: "#/components/schemas/PageRequest"
+        totalCount:
+          type: integer
+          format: int64
+          description: How many items match. A lower bound when countCapped is true
         users:
           type: array
-          description: "The users, in the order the workspace graph returns them."
+          description: "The users, ordered by identifier."
           items:
             $ref: "#/components/schemas/User"
     ValidationFinding:
