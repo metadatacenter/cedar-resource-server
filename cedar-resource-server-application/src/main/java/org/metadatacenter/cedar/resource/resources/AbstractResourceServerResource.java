@@ -937,8 +937,8 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
           .message("The artifact details can not be found by id").build();
     }
     ResourcePermissionServiceSession permissionSession = dataServices.getResourcePermissionServiceSession(context);
-    FolderServerArtifactCurrentUserReport resource = GraphDbPermissionReader.getArtifactCurrentUserReport(
-        context, folderSession, permissionSession, id);
+    FolderServerArtifactCurrentUserReport resource = GraphDbPermissionReader.getArtifactCurrentUserReportForResource(
+        context, folderSession, permissionSession, snapshot.resource());
     ProvenanceNameUtil.addProvenanceDisplayName(resource);
     return CedarResponse.ok()
         .header(HttpHeaders.ETAG, RevisionPreconditionParser.format(snapshot.revision()))
@@ -2347,12 +2347,10 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     userMustHaveCapability(permissionSession, artifactId, ResourceCapability.READ_RESOURCE);
 
     CategoryServiceSession categorySession = dataServices.getCategoryServiceSession(c);
-    folderSession.addPathAndParentId(artifact);
-
-    artifact.setPathInfo(PathInfoBuilder.getResourcePathExtract(c, folderSession, permissionSession, artifact));
+    var access = GraphDbPermissionReader.preparePath(c, folderSession, permissionSession, artifact);
 
     FolderServerArtifactReport resourceReport = ArtifactReportUtil.getArtifactReport(c, artifact, folderSession, permissionSession,
-        categorySession);
+        categorySession, access);
 
     ProvenanceNameUtil.addProvenanceDisplayName(resourceReport);
     ProvenanceNameUtil.addProvenanceDisplayNames(resourceReport);
