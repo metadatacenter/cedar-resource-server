@@ -378,4 +378,25 @@ class Neo4jArtifactRestoreOutboxTest {
     }
   }
 
+  /**
+   * A job node missing a field it needs is not offered as a job, and it does not keep the relay from the
+   * well-formed jobs beside it.
+   */
+  @Test
+  void aJobNodeMissingAFieldIsNotOfferedAndDoesNotHideTheOthers() {
+    try (var outbox = new Neo4jArtifactRestoreOutbox(
+             GraphDatabase.driver(ScratchNeo4j.boltURI(), AuthTokens.none()), 0);
+         var driver = GraphDatabase.driver(ScratchNeo4j.boltURI(), AuthTokens.none());
+         var session = driver.session()) {
+      String jobId = outbox.prepare("artifact-1", CedarResourceType.TEMPLATE, PRE_IMAGE, "\"8\"", false).jobId();
+      session.run("CREATE (:CedarArtifactRestoreOutbox {jobId: 'job-without-a-pre-image', resourceId: 'artifact-2', "
+          + "resourceType: 'template', conditionEtag: '\"3\"', verbatim: false, protocolVersion: 2, "
+          + "createdAt: 0, nextAttemptAt: 0})").consume();
+
+      var pending = outbox.pending(10);
+
+      assertEquals(1, pending.size(), pending.toString());
+      assertEquals(jobId, pending.get(0).jobId());
+    }
+  }
 }
