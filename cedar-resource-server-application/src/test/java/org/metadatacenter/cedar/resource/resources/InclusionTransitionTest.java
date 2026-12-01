@@ -85,7 +85,8 @@ class InclusionTransitionTest {
 
 
   @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.ValueSource(strings = {"published", "edited", "instance", "counted", "normal"})
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"published", "edited", "instance", "counted", "normal",
+      "removed"})
   void propagationRespectsChangesAfterItsGraphPreflight(String change) throws Exception {
     mode = change;
     writes.set(0);
@@ -124,8 +125,17 @@ class InclusionTransitionTest {
       instance.setIsBasedOn(org.metadatacenter.id.CedarTemplateId.build(targetId));
       assertNotNull(folders.createResourceAsChildOfId(instance, home));
     }
+    long restoresPending = AbstractResourceServerResource.artifactRestoreCompletionService.getPendingCount();
     var result = post("/command/update-inclusions-subgraph", body);
-    if (change.equals("counted")) {
+    if (change.equals("removed")) {
+      // The target's node left the graph once its document was written, so the graph could not record the
+      // write. The document is put back on the write's ETag, and nothing is left for the relay.
+      assertEquals(500, result.statusCode(), result.body());
+      assertEquals(2, writes.get(), "the propagated write was not put back");
+      assertEquals(target, documents.get(targetId).body(), "the target's document still holds the propagation");
+      assertEquals(restoresPending, AbstractResourceServerResource.artifactRestoreCompletionService.getPendingCount(),
+          "a put-back the request made was left for the relay");
+    } else if (change.equals("counted")) {
       assertEquals(400, result.statusCode(), result.body());
       var refusal = JsonMapper.STRICT_MAPPER.readTree(result.body());
       assertEquals("invalidData", refusal.path("errorKey").asText(), result.body());
@@ -137,6 +147,13 @@ class InclusionTransitionTest {
       assertEquals(200, result.statusCode(), result.body());
       assertEquals(1, writes.get());
       assertTrue(documents.get(targetId).body().toString().contains("New field"));
+      // The graph write records the target's projection as due, and the request writes it out at once.
+      var neo = org.metadatacenter.server.neo4j.Neo4jConfig.fromCedarConfig(config);
+      try (var driver = org.neo4j.driver.GraphDatabase.driver(neo.getUri(),
+          org.neo4j.driver.AuthTokens.basic(neo.getUserName(), neo.getUserPassword())); var session = driver.session()) {
+        assertEquals(0, session.run("MATCH (j:CedarVersionProjection {resourceId:$id}) RETURN count(j) AS n",
+            Map.of("id", targetId)).single().get("n").asInt(), "the propagated target's projection was left pending");
+      }
     } else {
       assertTrue(result.statusCode() >= 400, result.body());
       if (!change.equals("published")) assertRefusedWrite(result);
@@ -214,7 +231,9 @@ class InclusionTransitionTest {
       ObjectNode body = (ObjectNode) JsonMapper.STRICT_MAPPER.readTree(exchange.getRequestBody());
       Stored replacement = new Stored(body, stored.revision() + 1);
       if (!documents.replace(id, stored, replacement)) { respond(exchange, 412, null); return; }
-      writes.incrementAndGet();
+      if (writes.incrementAndGet() == 1 && mode.equals("removed") && id.equals(targetId)) {
+        assertTrue(folders.deleteResourceById(org.metadatacenter.id.CedarTemplateId.build(targetId)));
+      }
       respond(exchange, 200, replacement);
       return;
     }
