@@ -101,6 +101,10 @@ class DraftTransitionTest {
   }
 
   private static String prepare(int callers) throws Exception {
+    return prepare(callers, true);
+  }
+
+  private static String prepare(int callers, boolean withInstance) throws Exception {
     documents.clear(); cloneTargets.clear(); deleted.clear(); writes.set(0);
     postsEntered = new CountDownLatch(callers); releasePosts = new CountDownLatch(1); cloneQueued = new CountDownLatch(1);
     sourceId = config.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.TEMPLATE);
@@ -113,11 +117,13 @@ class DraftTransitionTest {
     node.setVersion("1.0.0"); node.setPublicationStatus("bibo:published");
     node.setLatestVersion(true); node.setLatestPublishedVersion(true); node.setLatestDraftVersion(false);
     assertNotNull(folders.createResourceAsChildOfId(node, home));
-    var instance = new org.metadatacenter.model.folderserver.basic.FolderServerInstance();
-    instance.setId(config.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.INSTANCE));
-    instance.setName("Instance " + sourceId);
-    instance.setIsBasedOn(org.metadatacenter.id.CedarTemplateId.build(sourceId));
-    assertNotNull(folders.createResourceAsChildOfId(instance, home));
+    if (withInstance) {
+      var instance = new org.metadatacenter.model.folderserver.basic.FolderServerInstance();
+      instance.setId(config.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.INSTANCE));
+      instance.setName("Instance " + sourceId);
+      instance.setIsBasedOn(org.metadatacenter.id.CedarTemplateId.build(sourceId));
+      assertNotNull(folders.createResourceAsChildOfId(instance, home));
+    }
     return JsonMapper.STRICT_MAPPER.createObjectNode().put("@id",sourceId).put("newVersion","1.0.1")
         .put("folderId",home.getId()).put("propagateSharing",false).put("newFolderName","Clones").toString();
   }
@@ -188,6 +194,14 @@ class DraftTransitionTest {
       assertEquals(draftId, cloneTargets.get(0), "the draft was not created at the identity the caller chose");
       assertEquals(1, writes.get()); assertTrue(deleted.isEmpty());
     } finally { releasePosts.countDown(); }
+  }
+
+  /** A clone job copies a template's instances, so a draft of a template that has none schedules no job. */
+  @Test void aDraftOfATemplateWithoutInstancesSchedulesNoCloneJob() throws Exception {
+    String body = prepare(1, false); releasePosts.countDown();
+    var reply = client.send(request(body), HttpResponse.BodyHandlers.ofString());
+    assertEquals(201, reply.statusCode(), reply.body());
+    assertEquals(java.util.List.of(), cloneTargets, "a draft of a template without instances scheduled a clone job");
   }
 
   /** An identity either store already holds is refused before anything is written. */
