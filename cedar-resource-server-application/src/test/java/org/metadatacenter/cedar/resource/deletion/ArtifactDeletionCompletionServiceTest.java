@@ -132,11 +132,12 @@ class ArtifactDeletionCompletionServiceTest {
     String usedByInstances = recordedDeletion("Used by instances when the relay asks", 412,
         "{\"errorKey\":\"templateNotDeleted\",\"errorReasonKey\":\"templateReferencedInInstances\"}");
     String refused = recordedDeletion("Refused by the artifact server", 400);
+    String failed = recordedDeletion("Failed inside the artifact server", 500);
     String unavailable = recordedDeletion("Asked while the artifact server is away", 503);
     try (Session session = driver.session()) {
       long pending = session.run("MATCH (e:" + LABEL + ") RETURN count(e) AS count")
           .single().get("count").asLong();
-      assertEquals(6L, pending, "the relay fixture shares an outbox with another test");
+      assertEquals(7L, pending, "the relay fixture shares an outbox with another test");
       session.run("MATCH (e:" + LABEL + ") WHERE e.resourceId IN $ids SET e.nextAttemptAt = 0",
           Map.of("ids", RECORDED)).consume();
     }
@@ -156,7 +157,7 @@ class ArtifactDeletionCompletionServiceTest {
     }
 
     relayLog.detachAppender(logged);
-    for (String id : List.of(deleted, alreadyGone, editedSince, usedByInstances, refused, unavailable)) {
+    for (String id : List.of(deleted, alreadyGone, editedSince, usedByInstances, refused, failed, unavailable)) {
       assertTrue(DELETIONS.containsKey(uuidOf(id)), "the relay never asked to delete " + id);
       for (String condition : DELETIONS.get(uuidOf(id))) {
         assertEquals(etagFor(ANSWERS.get(uuidOf(id))), condition, "a deletion was sent without the recorded ETag");
@@ -189,6 +190,13 @@ class ArtifactDeletionCompletionServiceTest {
     assertNotNull(parked, "a refused deletion was dropped rather than kept for a person");
     assertEquals(Boolean.TRUE, parked.get("parked"), parked.toString());
     assertTrue(String.valueOf(parked.get("parkedReason")).contains("400"), parked.toString());
+
+    // A 500 says the artifact server failed, not that it refused, so the deletion waits like one it was away for.
+    assertNotNull(folders.findArtifactById(CedarTemplateId.build(failed)), "a failure cost the artifact its node");
+    Map<String, Object> retried = job(failed);
+    assertNotEquals(Boolean.TRUE, retried.get("parked"), retried.toString());
+    assertNotEquals(Boolean.TRUE, retried.get("artifactDeleted"), retried.toString());
+    assertTrue(attempts(failed) >= 2, "the relay did not retry the deletion the artifact server failed");
 
     assertNotNull(folders.findArtifactById(CedarTemplateId.build(unavailable)), "an outage cost the artifact its node");
     Map<String, Object> waiting = job(unavailable);
