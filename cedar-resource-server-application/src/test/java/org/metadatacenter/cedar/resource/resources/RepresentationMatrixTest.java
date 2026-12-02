@@ -27,6 +27,7 @@ import org.metadatacenter.model.SystemComponent;
 import org.metadatacenter.rest.context.CedarRequestContext;
 import org.metadatacenter.rest.context.CedarRequestContextFactory;
 import org.metadatacenter.server.FolderServiceSession;
+import org.metadatacenter.server.neo4j.Neo4jConfig;
 import org.metadatacenter.server.search.elasticsearch.service.NoOpNodeIndexingService;
 import org.metadatacenter.server.search.util.IndexUtils;
 import org.metadatacenter.util.artifact.ArtifactYamlTranscoder;
@@ -34,6 +35,10 @@ import org.metadatacenter.util.json.JsonMapper;
 import org.metadatacenter.util.test.EmbeddedCedarNeo4j;
 import org.metadatacenter.util.test.TestAuthUtil;
 import org.metadatacenter.util.test.TestHttpClient;
+import org.neo4j.driver.AuthTokens;
+import org.neo4j.driver.Driver;
+import org.neo4j.driver.GraphDatabase;
+import org.neo4j.driver.Session;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -188,8 +193,18 @@ public class RepresentationMatrixTest {
 
   @BeforeAll
   public static void oneTimeSetUp() throws Exception {
-    SERVER.before();
     cedarConfig = CedarConfig.getInstance(CedarEnvironmentVariableProvider.getFor(SystemComponent.SERVER_RESOURCE));
+    // Every class in this JVM shares the embedded graph, and with it the deletion outbox. A deletion
+    // another class left pending would be relayed by this class's server to this class's stub, where
+    // it is recorded as a write a refused command made. This class deletes nothing, so its outbox
+    // starts empty and stays so.
+    Neo4jConfig neo4j = Neo4jConfig.fromCedarConfig(cedarConfig);
+    try (Driver driver = GraphDatabase.driver(neo4j.getUri(),
+        AuthTokens.basic(neo4j.getUserName(), neo4j.getUserPassword()));
+         Session session = driver.session()) {
+      session.run("MATCH (e:CedarArtifactDeletionOutbox) DELETE e").consume();
+    }
+    SERVER.before();
     TestAuthUtil.installInMemoryUserService(cedarConfig);
     authHeader = TestAuthUtil.getTestUser1AuthHeader(cedarConfig);
     EmbeddedCedarNeo4j.seed(cedarConfig);
