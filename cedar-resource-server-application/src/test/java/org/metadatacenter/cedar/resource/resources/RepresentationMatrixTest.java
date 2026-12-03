@@ -412,6 +412,25 @@ public class RepresentationMatrixTest {
         "the command validated a document other than the one the write stores");
   }
 
+  @ParameterizedTest
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"instance", "schema", "instance,schema"})
+  public void jsonValidationPreservesRawAndCompositeDocumentsWithWrapperNamedFields(String names) throws Exception {
+    ObjectNode instance = JsonMapper.STRICT_MAPPER.createObjectNode();
+    instance.putObject("@context");
+    instance.put("schema:isBasedOn", templateId);
+    for (String name : names.split(",")) instance.putObject(name).put("@value", "ordinary field");
+    ObjectNode composite = JsonMapper.STRICT_MAPPER.createObjectNode();
+    composite.set("instance", instance);
+    composite.set("schema", DOCUMENTS.get(templateId));
+    for (JsonNode body : List.of(instance, composite)) {
+      VALIDATED.set(null);
+      HttpResponse<String> result = TestHttpClient.send(request("/artifact-validations/instance")
+          .header("Content-Type", "application/json").POST(HttpRequest.BodyPublishers.ofString(body.toString())).build());
+      Assertions.assertEquals(200, result.statusCode(), result.body());
+      Assertions.assertEquals(body, VALIDATED.get(), "the relay must preserve the complete selected request form");
+    }
+  }
+
   /** A body sent to the two commands that compare a submitted template with the stored one. */
   private record TemplateBody(String label, String body) {
     @Override
