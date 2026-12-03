@@ -80,7 +80,8 @@ public class SearchResource extends AbstractSearchResource {
       @Parameter(description = "How many resources to skip. Defaults to 0.")
       @QueryParam(QP_OFFSET) Optional<Integer> offsetParam,
       @Parameter(description = "Sharing modifier for the search. Only the artifacts and folder matching the criteria will "
-          + "be returned.")
+          + "be returned. With category_id, both filters are applied before sorting, pagination and totalCount, "
+          + "whether q is omitted or q=*.")
       @QueryParam(QP_SHARING) Optional<String> sharing,
       @Parameter(description = "Search mode. The only value currently supported is 'special-folders'. If passed, the "
           + "list of special folders will be returned ('/Shared', etc.)")

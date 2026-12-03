@@ -537,7 +537,7 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
   @ApiResponses({
       @ApiResponse(responseCode = "201", description = "The draft artifact",
           content = @Content(schema = @Schema(ref = "#/components/schemas/ArtifactRecord")),
-          headers = @io.swagger.v3.oas.annotations.headers.Header(name = "Location", description = "Where the draft artifact can be read.",
+          headers = @io.swagger.v3.oas.annotations.headers.Header(name = "Location", description = "Canonical resource-server read URL of the new template, element or field draft. Identifiers are URL-encoded as needed.",
               schema = @Schema(type = "string"))),
       @ApiResponse(responseCode = "200",
           description = "Reached only when the artifact server returns no entity for the draft, which leaves nothing "

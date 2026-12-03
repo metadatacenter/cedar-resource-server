@@ -761,6 +761,43 @@ public class ArtifactsAndCategoriesAuthorizationMatrixTest {
       Assertions.assertTrue(containsText(byId.get(tagged.id()).get("categories"), listed.getId()),
           "the attached category should be listed: " + byId.get(tagged.id()));
 
+      List<Artifact> sorted = listedArtifacts.stream()
+          .sorted(java.util.Comparator.comparing(Artifact::name)).toList();
+      String basePath = extractPath.substring(0, extractPath.indexOf('?'));
+      for (boolean selectedFields : List.of(true, false)) {
+        String pageUrl = "http://localhost:" + SERVER.getLocalPort() + basePath
+            + "?resource_types=template,element,field,instance&version=all&publication_status=all&sort=name&limit=1"
+            + (selectedFields ? "&field_names=schema%3Aname%2Ccategories" : "");
+        int offset = 0;
+        while (pageUrl != null) {
+          JsonNode page = readExtractPage(pageUrl, sorted, offset, selectedFields, tagged.id(), listed.getId());
+          var links = page.path("paging").fields();
+          while (links.hasNext()) {
+            var link = links.next();
+            if (link.getValue().isNull()) continue;
+            URI uri = URI.create(link.getValue().asText());
+            Map<String, String> query = new java.util.HashMap<>();
+            for (String parameter : uri.getRawQuery().split("&")) {
+              String[] pair = parameter.split("=", 2);
+              query.put(java.net.URLDecoder.decode(pair[0], StandardCharsets.UTF_8),
+                  java.net.URLDecoder.decode(pair[1], StandardCharsets.UTF_8));
+            }
+            Assertions.assertEquals(selectedFields ? "schema:name,categories" : null, query.get("field_names"),
+                link.getKey() + " must preserve the projection");
+            Assertions.assertEquals("name", query.get("sort"));
+            Assertions.assertEquals("all", query.get("version"));
+            Assertions.assertEquals("all", query.get("publication_status"));
+            Assertions.assertEquals(java.util.Set.of("template", "element", "field", "instance"),
+                java.util.Set.of(query.get("resource_types").split(",")));
+            readExtractPage(uri.toString(), sorted, Integer.parseInt(query.getOrDefault("offset", "0")),
+                selectedFields, tagged.id(), listed.getId());
+          }
+          pageUrl = page.path("paging").path("next").isTextual() ? page.path("paging").path("next").asText() : null;
+          offset++;
+        }
+        Assertions.assertEquals(sorted.size(), offset, "follow every generated next link");
+      }
+
       Assertions.assertEquals(401, request("GET", extractPath, null, null).statusCode());
       Assertions.assertEquals(403, request("GET", extractPath, null, actors.get(OTHER_USER)).statusCode());
       String missing = "/folders/" + URLEncoder.encode(
@@ -769,6 +806,30 @@ public class ArtifactsAndCategoriesAuthorizationMatrixTest {
     } finally {
       categories.detachCategoryFromArtifact(listed.getResourceId(), taggedId);
     }
+  }
+
+  private JsonNode readExtractPage(String url, List<Artifact> artifacts, int offset, boolean selectedFields,
+                                   String taggedId, String categoryId) throws Exception {
+    HttpResponse<String> response = CLIENT.send(HttpRequest.newBuilder(URI.create(url))
+        .header("Authorization", actors.get(OWNER)).GET().build(), HttpResponse.BodyHandlers.ofString());
+    Assertions.assertEquals(200, response.statusCode(), response.body());
+    JsonNode page = JsonMapper.STRICT_MAPPER.readTree(response.body());
+    Assertions.assertEquals(artifacts.size(), page.path("totalCount").asInt());
+    Assertions.assertEquals(offset, page.path("currentOffset").asInt());
+    Assertions.assertEquals(1, page.path("resources").size());
+    JsonNode entry = page.path("resources").get(0);
+    Artifact expected = artifacts.get(offset);
+    Assertions.assertEquals(expected.id(), entry.path("@id").asText());
+    java.util.Set<String> keys = new java.util.HashSet<>();
+    entry.fieldNames().forEachRemaining(keys::add);
+    Assertions.assertEquals(selectedFields ? java.util.Set.of("@id", "resourceType", "schema:name", "categories")
+        : java.util.Set.of("@id", "resourceType"), keys);
+    if (selectedFields) {
+      Assertions.assertEquals(expected.name(), entry.path("schema:name").asText());
+      Assertions.assertEquals(expected.id().equals(taggedId) ? 1 : 0, entry.path("categories").size());
+      if (expected.id().equals(taggedId)) Assertions.assertTrue(containsText(entry.path("categories"), categoryId));
+    }
+    return page;
   }
 
   private HttpResponse<String> request(String method, String path, String body, String authHeader) throws Exception {

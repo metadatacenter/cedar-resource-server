@@ -87,7 +87,7 @@ import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
-import jakarta.ws.rs.core.UriBuilder;
+import org.metadatacenter.util.http.CedarUrlUtil;
 import java.io.InputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -578,8 +578,9 @@ public class CommandVersionResource extends AbstractResourceServerResource {
                     CedarTemplateId.build(newId.getId()), newFolderName);
               }
 
-              UriBuilder builder = uriInfo.getAbsolutePathBuilder();
-              URI uri = builder.build();
+              URI uri = uriInfo.getBaseUriBuilder().path(artifactType.getPrefix())
+                  .path(CedarUrlUtil.urlEncode(linkedDataUtil.resourcePathId(artifactType, newId.getId())))
+                  .build();
 
               return Response.created(uri).entity(createdNewResource).build();
             } else {

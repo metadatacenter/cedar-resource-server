@@ -1465,7 +1465,7 @@
             "description" : "The draft artifact",
             "headers" : {
               "Location" : {
-                "description" : "Where the draft artifact can be read.",
+                "description" : "Canonical resource-server read URL of the new template, element or field draft. Identifiers are URL-encoded as needed.",
                 "schema" : {
                   "type" : "string"
                 },
@@ -2851,7 +2851,7 @@
             "format" : "int32"
           }
         }, {
-          "description" : "Field name list, separated by comma.",
+          "description" : "Field name list, separated by comma. Paging links preserve this selection. When omitted, only @id and resourceType are returned.",
           "in" : "query",
           "name" : "field_names",
           "schema" : {
@@ -4661,7 +4661,7 @@
             "format" : "int32"
           }
         }, {
-          "description" : "Sharing modifier for the search. Only the artifacts and folder matching the criteria will be returned.",
+          "description" : "Sharing modifier for the search. Only the artifacts and folder matching the criteria will be returned. With category_id, both filters are applied before sorting, pagination and totalCount, whether q is omitted or q=*.",
           "in" : "query",
           "name" : "sharing",
           "schema" : {
@@ -4844,7 +4844,7 @@
             "format" : "int32"
           }
         }, {
-          "description" : "Sharing modifier for the search. Only the artifacts and folder matching the criteria will be returned.",
+          "description" : "Sharing modifier for the search. Only the artifacts and folder matching the criteria will be returned. With category_id, both filters are applied before sorting, pagination and totalCount, whether q is omitted or q=*.",
           "in" : "query",
           "name" : "sharing",
           "schema" : {

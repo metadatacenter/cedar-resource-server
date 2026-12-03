@@ -11,6 +11,10 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+import org.metadatacenter.artifacts.model.core.ElementSchemaArtifact;
+import org.metadatacenter.artifacts.model.core.TextField;
 import org.metadatacenter.artifacts.model.core.Status;
 import org.metadatacenter.artifacts.model.core.TemplateInstanceArtifact;
 import org.metadatacenter.artifacts.model.core.TemplateSchemaArtifact;
@@ -68,6 +72,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class CreatedArtifactSurvivesAnEditTest {
 
   private static final Map<String, ObjectNode> ARTIFACTS = new ConcurrentHashMap<>();
+  private static final java.util.concurrent.atomic.AtomicReference<String> NEXT_MINTED_ID = new java.util.concurrent.atomic.AtomicReference<>();
   private static final AtomicInteger REVISIONS = new AtomicInteger();
   private static HttpServer artifactServer;
 
@@ -165,6 +170,54 @@ public class CreatedArtifactSurvivesAnEditTest {
     Assertions.assertEquals(201, drafted.statusCode(), drafted.body());
 
     assertSurvivesAnEdit("create a draft", idOf(drafted), "/templates/");
+  }
+
+  @ParameterizedTest
+  @CsvSource({"TEMPLATE,false", "ELEMENT,false", "FIELD,false", "TEMPLATE,true", "ELEMENT,true", "FIELD,true"})
+  public void aDraftLocationCanBeReadForEverySchemaType(CedarResourceType type, boolean foreignIdentifier) throws Exception {
+    JsonArtifactRenderer renderer = new JsonArtifactRenderer();
+    ObjectNode document = switch (type) {
+      case TEMPLATE -> templateDocument("Draft Location template");
+      case ELEMENT -> renderer.renderElementSchemaArtifact(ElementSchemaArtifact.builder()
+          .withName("Draft Location element").withVersion(Version.fromString("0.0.1")).withStatus(Status.DRAFT).build());
+      case FIELD -> renderer.renderFieldSchemaArtifact(TextField.builder()
+          .withName("Draft Location field").withVersion(Version.fromString("0.0.1")).withStatus(Status.DRAFT).build());
+      default -> throw new IllegalArgumentException(type.toString());
+    };
+    String collection = "/" + type.getPrefix();
+    HttpResponse<String> created = post(collection + "?folder_id=" + encode(homeFolderId.getId()), document.toString());
+    Assertions.assertEquals(201, created.statusCode(), created.body());
+    String sourceId = idOf(created);
+    HttpResponse<String> published = patch(collection + "/" + encode(sourceId) + "/publication", "{\"newVersion\":\"1.0.0\"}");
+    Assertions.assertEquals(200, published.statusCode(), published.body());
+    String expectedId = foreignIdentifier ? "https://legacy.example.org/" + type.getPrefix() + "/" + java.util.UUID.randomUUID() : null;
+    try {
+      NEXT_MINTED_ID.set(expectedId);
+      ObjectNode command = JsonMapper.STRICT_MAPPER.createObjectNode()
+          .put("@id", sourceId).put("newVersion", "1.0.1").put("folderId", homeFolderId.getId())
+          .put("propagateSharing", false).put("newFolderName", "");
+      HttpResponse<String> drafted = post("/command/create-draft-artifact", command.toString());
+      Assertions.assertEquals(201, drafted.statusCode(), drafted.body());
+      String draftId = idOf(drafted);
+      Assertions.assertNotEquals(sourceId, draftId);
+      if (foreignIdentifier) Assertions.assertEquals(expectedId, draftId);
+      URI location = URI.create(drafted.headers().firstValue("Location").orElseThrow());
+      Assertions.assertEquals("http", location.getScheme());
+      Assertions.assertEquals("localhost", location.getHost());
+      Assertions.assertEquals(SERVER.getLocalPort(), location.getPort());
+      String pathId = foreignIdentifier ? draftId : draftId.substring(draftId.lastIndexOf('/') + 1);
+      Assertions.assertEquals(collection + "/" + encode(pathId), location.getRawPath());
+      HttpResponse<String> read = TestHttpClient.send(HttpRequest.newBuilder(location)
+          .header("Authorization", authHeader).GET().build());
+      Assertions.assertEquals(200, read.statusCode(), read.body());
+      JsonNode artifact = JsonMapper.STRICT_MAPPER.readTree(read.body());
+      Assertions.assertEquals(draftId, artifact.path("@id").asText());
+      Assertions.assertEquals("bibo:draft", artifact.path("bibo:status").asText());
+      Assertions.assertEquals("1.0.1", artifact.path("pav:version").asText());
+      Assertions.assertEquals(sourceId, artifact.path("pav:previousVersion").asText());
+    } finally {
+      NEXT_MINTED_ID.set(null);
+    }
   }
 
   @Test
@@ -286,7 +339,7 @@ public class CreatedArtifactSurvivesAnEditTest {
       return;
     }
     String artifactId = null;
-    for (String collection : List.of("/template-instances/", "/templates/")) {
+    for (String collection : List.of("/template-instances/", "/templates/", "/template-elements/", "/template-fields/")) {
       if (path.startsWith(collection) && path.length() > collection.length()) {
         artifactId = cedarConfig.getLinkedDataUtil().resolveResourceId(
             CedarResourceType.forPrefix(collection.substring(1, collection.length() - 1)),
@@ -298,8 +351,9 @@ public class CreatedArtifactSurvivesAnEditTest {
 
     if ("POST".equals(method)) {
       ObjectNode created = (ObjectNode) JsonMapper.STRICT_MAPPER.readTree(requestBody);
-      String mintedId = cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(
-          path.startsWith("/template-instances") ? CedarResourceType.INSTANCE : CedarResourceType.TEMPLATE);
+      String mintedId = NEXT_MINTED_ID.getAndSet(null);
+      if (mintedId == null) mintedId = cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(
+          CedarResourceType.forPrefix(path.substring(1).split("/")[0]));
       created.put(ModelNodeNames.JSON_LD_ID, mintedId);
       ARTIFACTS.put(mintedId, created);
       respond(exchange, 201, created, mintedId);
