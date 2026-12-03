@@ -93,6 +93,9 @@ public class CommandInclusionSubgraphResource extends AbstractResourceServerReso
     c.must(c.user()).be(LoggedIn);
 
     InclusionSubgraphRequest treeRequest = c.request().getRequestBody().convert(InclusionSubgraphRequest.class);
+    if (treeRequest == null) {
+      return CedarResponse.badRequest().message("The request body must be a JSON object").build();
+    }
 
     normalizeSelectors(treeRequest);
     String id = treeRequest.getId();
@@ -121,6 +124,9 @@ public class CommandInclusionSubgraphResource extends AbstractResourceServerReso
     c.must(c.user()).be(LoggedIn);
 
     InclusionSubgraphRequest treeRequest = c.request().getRequestBody().convert(InclusionSubgraphRequest.class);
+    if (treeRequest == null) {
+      return CedarResponse.badRequest().message("The request body must be a JSON object").build();
+    }
 
     normalizeSelectors(treeRequest);
     String id = treeRequest.getId();

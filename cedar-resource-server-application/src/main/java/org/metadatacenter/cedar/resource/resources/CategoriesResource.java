@@ -194,6 +194,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
         .mustHaveOnly(NodeProperty.NAME.getValue(), NodeProperty.DESCRIPTION.getValue(),
             NodeProperty.PARENT_CATEGORY_ID.getValue(), NodeProperty.IDENTIFIER.getValue());
 
+    requestBody.mustHaveStringValues("schema:name", "schema:description");
     CedarParameter categoryName = requestBody.get(NodeProperty.NAME.getValue());
     CedarParameter categoryDescription = requestBody.get(NodeProperty.DESCRIPTION.getValue());
     CedarParameter parentCategoryId = requestBody.get(NodeProperty.PARENT_CATEGORY_ID.getValue());
@@ -406,6 +407,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
     }
     RevisionPrecondition precondition = RevisionPreconditionParser.parse(ifMatch);
 
+    requestBody.mustHaveStringValues("schema:name", "schema:description");
     CedarParameter categoryName = requestBody.get(NodeProperty.NAME.getValue());
     CedarParameter categoryDescription = requestBody.get(NodeProperty.DESCRIPTION.getValue());
     CedarParameter categoryIdentifier = requestBody.get(NodeProperty.IDENTIFIER.getValue());

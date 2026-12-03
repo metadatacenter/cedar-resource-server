@@ -87,6 +87,36 @@ public class CategoriesResourceTest {
   }
 
   @Test
+  public void nonStringCategoryFieldsAreRejectedWithoutChangingStoredState() throws Exception {
+    String parent = ownCategory("String contract parent " + UUID.randomUUID());
+    String id = create("String contract child " + UUID.randomUUID(), parent);
+    String path = "/categories/" + encode(id);
+    HttpResponse<String> before = get(path, authHeaderUser1);
+    String etag = before.headers().firstValue("ETag").orElseThrow();
+    JsonNode stored = read(before, 200);
+    long count = read(get("/categories?limit=1", authHeaderUser1), 200).path("totalCount").asLong();
+    for (String property : List.of("schema:name", "schema:description")) {
+      for (String invalid : List.of("{}", "[]", "123", "true")) {
+        var body = JsonMapper.STRICT_MAPPER.createObjectNode();
+        body.put("schema:name", "Rejected " + UUID.randomUUID());
+        body.put("schema:description", "");
+        body.set(property, JsonMapper.STRICT_MAPPER.readTree(invalid));
+        read(write("PUT", path, body.toString(), authHeaderUser1, etag), 400);
+        body.put("parentCategoryId", parent);
+        read(post(body.toString()), 400);
+        HttpResponse<String> after = get(path, authHeaderUser1);
+        Assertions.assertEquals(etag, after.headers().firstValue("ETag").orElseThrow());
+        Assertions.assertEquals(stored, read(after, 200));
+        Assertions.assertEquals(count, read(get("/categories?limit=1", authHeaderUser1), 200).path("totalCount").asLong());
+      }
+    }
+    var emptyDescription = JsonMapper.STRICT_MAPPER.createObjectNode();
+    emptyDescription.put("schema:name", stored.path("schema:name").asText());
+    emptyDescription.put("schema:description", "");
+    read(write("PUT", path, emptyDescription.toString(), authHeaderUser1, etag), 200);
+  }
+
+  @Test
   public void theTreeIsReadWholeOrAPageAtATime() throws Exception {
     String stem = "Category " + UUID.randomUUID();
     String parent = ownCategory(stem);
