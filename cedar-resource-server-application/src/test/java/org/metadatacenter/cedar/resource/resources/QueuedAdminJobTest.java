@@ -136,6 +136,20 @@ public class QueuedAdminJobTest {
   }
 
   @Test
+  void jobOffsetsAtTheIntegerBoundaryReturnEmptyPages() throws Exception {
+    claimIndex(IndexJobGuard.Index.SEARCH, "generate-empty-search-index");
+    for (int offset : new int[]{1000, Integer.MAX_VALUE - 1, Integer.MAX_VALUE}) {
+      for (int limit : new int[]{1, 500}) {
+        HttpResponse<String> response = get("/jobs?limit=" + limit + "&offset=" + offset, userAuthHeader);
+        assertEquals(200, response.statusCode(), response.body());
+        JsonNode page = JsonMapper.STRICT_MAPPER.readTree(response.body());
+        assertEquals(0, page.path("jobs").size());
+        assertEquals(offset, page.path("currentOffset").asInt());
+      }
+    }
+  }
+
+  @Test
   public void aQueuedImportAnswers202NamingTheJobAndWhereToPollIt() throws Exception {
     HttpResponse<String> response = post("/command/load-valuesets-ontology", adminAuthHeader);
 

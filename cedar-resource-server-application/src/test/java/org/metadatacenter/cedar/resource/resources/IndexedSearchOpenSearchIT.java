@@ -93,6 +93,8 @@ public class IndexedSearchOpenSearchIT {
   private static String user1Auth;
   private static String user2Auth;
   private static boolean createdIndex;
+  private static String categoryId;
+  private static String otherCategoryId;
 
   @BeforeAll
   static void oneTimeSetUp() throws Exception {
@@ -124,7 +126,134 @@ public class IndexedSearchOpenSearchIT {
     for (int i = 0; i < 5; i++) {
       index(templateId("walk-" + i), WALK_TERM + " " + i, List.of(readKey(user2Id)));
     }
+    seedCategorySharingIntersection();
     refresh();
+  }
+
+  private static void seedCategorySharingIntersection() throws Exception {
+    var context = CedarRequestContextFactory.fromUser(TestAuthUtil.getTestUser1(cedarConfig));
+    var categories = CedarDataServices.getInstance().getCategoryServiceSession(context);
+    var root = categories.getRootCategory().getResourceId();
+    categoryId = categories.createCategory(root, "Intersection " + RUN, "Search filter fixture", null).getId();
+    otherCategoryId = categories.createCategory(root, "Outside " + RUN, "Search filter fixture", null).getId();
+    for (String sharing : List.of("me", "everybody")) {
+      for (int i = 0; i < 3; i++) {
+        indexCategorized("category-" + sharing + "-" + i, "Match " + i, categoryId, sharing);
+      }
+      // Sort before every match: filtering an already paged answer cannot pass the page assertions.
+      indexCategorized("outside-" + sharing, "AAA outside", otherCategoryId, sharing);
+    }
+    indexCategorized("category-unreadable", "AAA private", categoryId, "private");
+  }
+
+  private static void indexCategorized(String suffix, String name, String category, String sharing) throws Exception {
+    String documentId = templateId(suffix);
+    var owner = TestAuthUtil.getTestUser1(cedarConfig);
+    var reader = TestAuthUtil.getTestUser2(cedarConfig);
+    List<String> users = sharing.equals("me") ? List.of(readKey(owner.getId()), readKey(reader.getId()))
+        : List.of(readKey(owner.getId()));
+    index(documentId, name, users);
+    var context = CedarRequestContextFactory.fromUser(owner);
+    var id = CedarTemplateId.build(templateIri(documentId));
+    var categories = CedarDataServices.getInstance().getCategoryServiceSession(context);
+    org.junit.jupiter.api.Assertions.assertTrue(categories.attachCategoryToArtifact(
+        org.metadatacenter.id.CedarCategoryId.build(category), id));
+    var document = openSearch.get(new org.opensearch.action.get.GetRequest(INDEX_NAME, documentId),
+        RequestOptions.DEFAULT).getSourceAsMap();
+    document.put("categories", List.of(category));
+    if (sharing.equals("everybody")) {
+      var permissions = new ResourcePermissionsRequest();
+      permissions.setOwner(new ResourcePermissionUser(owner.getId()));
+      String everybody = CedarDataServices.getInstance().getGroupServiceSession(context)
+          .findGroupByName(cedarConfig.getFolderStructureConfig().getEverybodyGroup().getName()).getId();
+      permissions.getGroupPermissions().add(
+          new org.metadatacenter.server.security.model.permission.resource.ResourcePermissionGroupPermissionPair(
+              new org.metadatacenter.server.security.model.permission.resource.ResourcePermissionGroup(everybody),
+              ResourceRole.VIEWER));
+      assertFalse(CedarDataServices.getInstance().getResourcePermissionServiceSession(context)
+          .updateResourcePermissions(id, permissions).isError());
+      document.put("computedEverybodyPermission", "read");
+    }
+    openSearch.index(new IndexRequest(INDEX_NAME).id(documentId).source(document), RequestOptions.DEFAULT);
+  }
+
+  static java.util.stream.Stream<org.junit.jupiter.params.provider.Arguments> categorySharingQueries() {
+    return java.util.stream.Stream.of("/search", "/search-deep").flatMap(route ->
+        java.util.stream.Stream.of("me", "everybody").flatMap(sharing ->
+            java.util.stream.Stream.of("", "&q=*").map(query ->
+                org.junit.jupiter.params.provider.Arguments.of(route, sharing, query))));
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest(name = "{0}, shared-with-{1}, query={2}")
+  @org.junit.jupiter.params.provider.MethodSource("categorySharingQueries")
+  void categoryAndSharingIntersectBeforeSortingCountingAndPaging(String route, String sharing, String query)
+      throws Exception {
+    String path = route + "?category_id=" + enc(categoryId) + "&sharing=shared-with-" + sharing
+        + "&resource_types=template&limit=1&sort=name" + query;
+    List<String> expected = java.util.stream.IntStream.range(0, 3)
+        .mapToObj(i -> templateIri(templateId("category-" + sharing + "-" + i))).toList();
+    List<String> walked = new ArrayList<>();
+    for (int offset = 0; offset < 3; offset++) {
+      JsonNode page = get(path, user2Auth);
+      assertEquals(3, page.path("totalCount").asInt(), page.toString());
+      assertEquals(offset, page.path("currentOffset").asInt());
+      assertEquals(Set.of(expected.get(offset)), resourceIds(page));
+      walked.addAll(resourceIds(page));
+      String next = page.path("paging").path("next").asText("");
+      if (offset < 2) {
+        assertFalse(next.isBlank(), page.toString());
+        URI uri = URI.create(next);
+        path = uri.getRawPath() + "?" + uri.getRawQuery();
+      }
+    }
+    assertEquals(expected, walked);
+    String base = route + "?category_id=" + enc(categoryId) + "&sharing=shared-with-" + sharing + query;
+    JsonNode reverse = get(base + "&sort=-name&limit=2&offset=1", user2Auth);
+    assertEquals(3, reverse.path("totalCount").asInt());
+    assertEquals(List.of(expected.get(1), expected.get(0)),
+        java.util.stream.StreamSupport.stream(reverse.path("resources").spliterator(), false)
+            .map(row -> row.path("@id").asText()).toList());
+    JsonNode beyond = get(base + "&limit=1&offset=3", user2Auth);
+    assertEquals(3, beyond.path("totalCount").asInt());
+    assertEquals(Set.of(), resourceIds(beyond));
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest(name = "{0}, shared-with-{1}, query={2}")
+  @org.junit.jupiter.params.provider.MethodSource("categorySharingQueries")
+  void aMissingCategoryNeverReturnsUnrelatedSharedArtifacts(String route, String sharing, String query) throws Exception {
+    String base = route + "?category_id=" + enc(categoryId + "-missing") + query;
+    for (String path : List.of(base, base + "&sharing=shared-with-" + sharing)) {
+      JsonNode page = get(path, user2Auth);
+      assertEquals(0, page.path("totalCount").asInt(), page.toString());
+      assertEquals(Set.of(), resourceIds(page));
+    }
+  }
+
+  @org.junit.jupiter.params.ParameterizedTest
+  @org.junit.jupiter.params.provider.CsvSource({"me, ''", "me, &q=*", "everybody, ''", "everybody, &q=*"})
+  void categorySharingContinuationKeepsItsFilters(String sharing, String query) throws Exception {
+    String base = "/search-deep?category_id=" + enc(categoryId) + "&sharing=shared-with-" + sharing
+        + "&sort=name&limit=1" + query;
+    List<String> walked = new ArrayList<>();
+    String path = base + "&continuation=start";
+    for (int i = 0; i < 3; i++) {
+      JsonNode page = get(path, user2Auth);
+      assertEquals(3, page.path("totalCount").asInt());
+      assertEquals(Set.of(templateIri(templateId("category-" + sharing + "-" + i))), resourceIds(page));
+      walked.addAll(resourceIds(page));
+      if (i == 0) {
+        String token = page.path("continuation").asText();
+        assertFalse(token.isBlank(), page.toString());
+        get(base.replace(enc(categoryId), enc(otherCategoryId)) + "&continuation=" + enc(token), user2Auth, 400);
+        get(base.replace("shared-with-" + sharing, "shared-with-" + (sharing.equals("me") ? "everybody" : "me"))
+            + "&continuation=" + enc(token), user2Auth, 400);
+      }
+      if (i < 2) {
+        URI next = URI.create(page.path("paging").path("next").asText());
+        path = next.getRawPath() + "?" + next.getRawQuery();
+      }
+    }
+    assertEquals(3, new HashSet<>(walked).size());
   }
 
   @AfterAll
@@ -464,6 +593,7 @@ public class IndexedSearchOpenSearchIT {
           "cid":{"type":"keyword"},
           "summaryText":{"type":"text","fields":{"raw":{"type":"text","analyzer":"standard"}}},
           "users":{"type":"keyword"},
+          "categories":{"type":"keyword"},
           "computedEverybodyPermission":{"type":"keyword"},
           "info":{"properties":{
             "@id":{"type":"keyword"},

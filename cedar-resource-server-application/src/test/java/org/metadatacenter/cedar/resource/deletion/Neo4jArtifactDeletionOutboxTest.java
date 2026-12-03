@@ -132,6 +132,24 @@ class Neo4jArtifactDeletionOutboxTest {
     }
   }
 
+  /**
+   * Preparation merges on the artifact's identifier, and two merges racing each other create two nodes
+   * unless the store refuses the second. Opening the outbox makes the store refuse it.
+   */
+  @Test
+  void theStoreRefusesASecondJobForOneArtifact() {
+    try (var outbox = new Neo4jArtifactDeletionOutbox(
+             GraphDatabase.driver(ScratchNeo4j.boltURI(), AuthTokens.none()), 0);
+         var driver = GraphDatabase.driver(ScratchNeo4j.boltURI(), AuthTokens.none());
+         var session = driver.session()) {
+      outbox.prepare("artifact-3", CedarResourceType.TEMPLATE, "\"3\"", "{\"resourceType\":\"template\"}", null, false);
+
+      org.junit.jupiter.api.Assertions.assertThrows(org.neo4j.driver.exceptions.ClientException.class,
+          () -> session.run("CREATE (:CedarArtifactDeletionOutbox {resourceId: 'artifact-3'})").consume());
+      assertEquals(1, outbox.count());
+    }
+  }
+
   @Test
   void concurrentRemovalNeverReturnsAPropertylessDeletionJob() throws Exception {
     try (var outbox = new Neo4jArtifactDeletionOutbox(

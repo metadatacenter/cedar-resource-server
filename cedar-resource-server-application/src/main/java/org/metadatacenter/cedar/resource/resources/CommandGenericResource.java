@@ -205,8 +205,10 @@ public class CommandGenericResource extends AbstractResourceServerResource {
           + "use this service you will need to append the resource text in the request body as the payload. "
           + "However, in the case of validating the template instance, you have an additional option to include "
           + "the template text by organizing them as follows: { \"schema\": <template text>, \"instance\": "
-          + "<instance text> }. The validation service will return a report in JSON format as follows: { "
-          + "\"validates\": true, \"warnings\": [], \"errors\": [] }. A completed validation returns 200 "
+          + "<instance text> }. Raw JSON-LD instances preserve ordinary fields named instance or schema; "
+          + "only the surrounding composite object treats these names as wrapper keys. "
+          + "The validation service returns a JSON report with canSave, isValid, findings, warnings and errors. "
+          + "A completed validation returns 200 "
           + "whether or not the artifact is valid; inspect the report to decide whether to save.", tags = {"Validation", "Command"})
   @ApiResponses({
       @ApiResponse(responseCode = "200", description = "The validation report",

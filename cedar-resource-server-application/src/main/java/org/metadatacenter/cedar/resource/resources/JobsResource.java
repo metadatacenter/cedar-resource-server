@@ -102,7 +102,7 @@ public class JobsResource extends AbstractResourceServerResource {
 
     List<JobStatus> jobs = Jobs.list(kind);
     List<JobStatus> shown = jobs.subList(Math.min(page.getOffset(), jobs.size()),
-        Math.min(page.getOffset() + page.getLimit(), jobs.size()));
+        (int) Math.min((long) page.getOffset() + page.getLimit(), jobs.size()));
     JobPage body = new JobPage(List.copyOf(shown), uriInfo.getRequestUri().toString(), jobs.size(),
         page.getLimit(), page.getOffset());
     return Response.ok().entity(JsonMapper.STRICT_MAPPER.valueToTree(body)).build();

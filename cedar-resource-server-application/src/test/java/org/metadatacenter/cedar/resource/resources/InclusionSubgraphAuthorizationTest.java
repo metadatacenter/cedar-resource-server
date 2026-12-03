@@ -156,6 +156,15 @@ public class InclusionSubgraphAuthorizationTest {
    * element and still comes back from the graph query, so its absence here is the endpoint filtering.
    */
   @Test
+  void literalNullIsRefusedBeforeReadingOrUpdatingAnInclusionTree() throws Exception {
+    for (String path : List.of("/inclusion-subgraphs/query", "/command/update-inclusions-subgraph")) {
+      HttpResponse<String> response = post(path, "null");
+      Assertions.assertEquals(400, response.statusCode(), path + ": " + response.body());
+      Assertions.assertEquals(400, JsonMapper.STRICT_MAPPER.readTree(response.body()).path("statusCode").asInt());
+    }
+  }
+
+  @Test
   public void previewOmitsTheArtifactsTheCallerCannotRead() throws Exception {
     HttpResponse<String> response = post("/inclusion-subgraphs/query", requestBody());
 

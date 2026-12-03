@@ -216,7 +216,7 @@ public class FolderContentsResource extends AbstractResourceServerResource {
       @QueryParam(QP_LIMIT) Optional<Integer> limitParam,
       @Parameter(description = "How many resources to skip. Defaults to 0.")
       @QueryParam(QP_OFFSET) Optional<Integer> offsetParam,
-      @Parameter(description = "Field name list, separated by comma.")
+      @Parameter(description = "Field name list, separated by comma. Paging links preserve this selection. When omitted, only @id and resourceType are returned.")
       @QueryParam(QP_FIELD_NAMES) Optional<String> fieldNamesParam,
       @Parameter(description = ModifiedDateQuery.AFTER_DESCRIPTION, schema = @Schema(type = "string", format = "date-time"))
       @QueryParam(QP_MODIFIED_AFTER) List<String> modifiedAfterParam,
@@ -271,6 +271,7 @@ public class FolderContentsResource extends AbstractResourceServerResource {
     }
 
     UriBuilder builder = uriInfo.getAbsolutePathBuilder();
+    fieldNamesParam.ifPresent(value -> builder.queryParam(QP_FIELD_NAMES, value));
     if (pagedSortedTypedQuery.getModified().after() != null) builder.queryParam(QP_MODIFIED_AFTER, ModifiedDateQuery.format(pagedSortedTypedQuery.getModified().after()));
     if (pagedSortedTypedQuery.getModified().before() != null) builder.queryParam(QP_MODIFIED_BEFORE, ModifiedDateQuery.format(pagedSortedTypedQuery.getModified().before()));
     URI absoluteURI = builder

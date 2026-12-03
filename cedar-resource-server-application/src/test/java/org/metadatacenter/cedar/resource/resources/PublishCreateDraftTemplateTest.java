@@ -660,6 +660,42 @@ public class PublishCreateDraftTemplateTest {
   }
 
   /**
+   * A put-back of the template's draft document refused with 412 has two causes. A later write replaced the
+   * document, so its ETag is not known here and the answer carries none. Or instances now reference the
+   * template, so nothing replaced the document, and the answer carries the ETag of the publication. Either
+   * way the draft is removed and the template stays published in both stores.
+   */
+  @org.junit.jupiter.params.ParameterizedTest(name = "the put-back answered {0}")
+  @org.junit.jupiter.params.provider.ValueSource(strings = {"412", "412 naming instances"})
+  public void aPutBackRefusedWith412LeavesTheTemplatePublishedAndSaysWhatItsETagIs(String answer) throws Exception {
+    failingDefinitionWrites = true;
+    refusingPutBacksOfPublishedTemplates = answer;
+    CedarTemplateId sourceId = createSourceTemplate("Template whose put-back answered " + answer, null);
+    int documents = ARTIFACTS.size();
+    String submitted = templateDocument("Template whose put-back answered " + answer + ", edited", null).toString();
+
+    HttpResponse<String> response = publishCreateDraft(sourceId, submitted);
+
+    Assertions.assertEquals(500, response.statusCode(), response.body());
+    Assertions.assertEquals(documents, ARTIFACTS.size(), "the draft was left in the artifact store");
+    Assertions.assertEquals(1, folderSession.getVersionHistory(sourceId).size(), "the draft was left in the graph");
+    Assertions.assertEquals(BiboStatus.PUBLISHED.getValue(),
+        ARTIFACTS.get(sourceId.getId()).path(ModelNodeNames.BIBO_STATUS).asText());
+    Assertions.assertEquals(BiboStatus.PUBLISHED,
+        ((FolderServerTemplate) folderSession.findArtifactById(sourceId)).getPublicationStatus(),
+        "the template's document and graph disagree about its publication");
+    String message = JsonMapper.STRICT_MAPPER.readTree(response.body()).path("message").asText();
+    Assertions.assertTrue(message.contains("so it stays published"), message);
+    if (answer.equals("412")) {
+      Assertions.assertTrue(response.headers().firstValue("ETag").isEmpty(),
+          "the answer names an ETag a later write has replaced: " + response.headers().map());
+    } else {
+      Assertions.assertEquals(java.util.Optional.of(quoted(ETAGS.get(sourceId.getId()))),
+          response.headers().firstValue("ETag"), "the answer does not carry the published template's ETag");
+    }
+  }
+
+  /**
    * The graph can refuse to return a template to the draft it was after its draft document has been put
    * back, and with no restore outbox it cannot be returned at all. The published document is then put back
    * in turn, conditional on the ETag the first put-back returned, so the template ends published in both
@@ -914,6 +950,10 @@ public class PublishCreateDraftTemplateTest {
         && BiboStatus.PUBLISHED.getValue().equals(ARTIFACTS.get(artifactId).path(ModelNodeNames.BIBO_STATUS).asText())) {
       if (putBackRefusal.equals("no answer")) {
         exchange.close();
+      } else if (putBackRefusal.equals("412 naming instances")) {
+        send(exchange, 412, JsonMapper.STRICT_MAPPER.createObjectNode().put("errorKey", "templateNotUpdated")
+            .put("errorReasonKey", "templateReferencedInInstances")
+            .put("message", "Instances reference the template, so it can not be updated"), null);
       } else {
         send(exchange, Integer.parseInt(putBackRefusal),
             JsonMapper.STRICT_MAPPER.createObjectNode().put("message", "The template cannot be put back"), null);

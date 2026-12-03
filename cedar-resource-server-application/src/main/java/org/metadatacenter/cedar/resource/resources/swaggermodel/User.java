@@ -36,18 +36,18 @@ public class User {
   private String lastUpdatedOn;
 
   @Schema(name = "lastUpdatedOnTS", description = "Last update time as Unix timestamp.")
-  private String lastUpdatedOnTS;
+  private Number lastUpdatedOnTS;
 
-  @Schema(name = "sourceHash", description = "Reserved for further use. Currently null.")
+  @Schema(name = "sourceHash", description = "Reserved for further use. Currently null.", nullable = true)
   private String sourceHash;
 
-  @Schema(name = "schema:identifier", description = "Reserved for further use. Currently null.")
+  @Schema(name = "schema:identifier", description = "Reserved for further use. Currently null.", nullable = true)
   private String identifier;
 
   @Schema(name = "schema:name", description = "Display name.")
   private String name;
 
-  @Schema(name = "schema:description", description = "Reserved for further use. Currently null.")
+  @Schema(name = "schema:description", description = "Reserved for further use. Currently null.", nullable = true)
   private String description;
 
   @Schema(name = "resourceType", description = "The value \"user\"")
@@ -109,11 +109,11 @@ public class User {
     this.lastUpdatedOn = lastUpdatedOn;
   }
 
-  public String getLastUpdatedOnTS() {
+  public Number getLastUpdatedOnTS() {
     return lastUpdatedOnTS;
   }
 
-  public void setLastUpdatedOnTS(String lastUpdatedOnTS) {
+  public void setLastUpdatedOnTS(Number lastUpdatedOnTS) {
     this.lastUpdatedOnTS = lastUpdatedOnTS;
   }
 

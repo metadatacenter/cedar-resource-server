@@ -1383,21 +1383,26 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       error.message = withSentence(error.message, undo.description());
       return failure;
     }
-    ObjectNode body = null;
+    String text;
     try {
-      String text = entity instanceof String string ? string
+      text = entity instanceof String string ? string
           : entity instanceof java.io.InputStream stream ? new String(stream.readAllBytes(), StandardCharsets.UTF_8)
           : entity instanceof ObjectNode node ? node.toString() : null;
-      if (text != null && JsonMapper.STRICT_MAPPER.readTree(text) instanceof ObjectNode parsed) {
-        body = parsed;
-      } else if (text != null) {
-        return Response.fromResponse(failure).entity(text).build();
-      }
     } catch (IOException unreadable) {
       return failure;
     }
-    if (body == null) {
+    if (text == null) {
       return failure;
+    }
+    ObjectNode body;
+    try {
+      body = JsonMapper.STRICT_MAPPER.readTree(text) instanceof ObjectNode parsed ? parsed : null;
+    } catch (IOException notJson) {
+      body = null;
+    }
+    if (body == null) {
+      // A stream read here cannot be read again, so the answer carries the text read from it.
+      return Response.fromResponse(failure).entity(text).build();
     }
     body.put("message", withSentence(body.path("message").asText(null), undo.description()));
     return Response.fromResponse(failure).entity(body.toString()).type(MediaType.APPLICATION_JSON).build();
