@@ -300,7 +300,7 @@ public class CommandSearchResource extends AbstractResourceServerResource {
     ExecutorService executor = null;
     try {
       executor = executors.get();
-      executor.submit(() -> runClaimedIndexJob(index, claim, description, job));
+      executor.execute(() -> runClaimedIndexJob(index, claim, description, job));
     } catch (RuntimeException | Error e) {
       IndexJobGuard.finish(index, claim, e);
       log.error("Could not start {}; released the index claim", description, e);
@@ -331,7 +331,7 @@ public class CommandSearchResource extends AbstractResourceServerResource {
     ExecutorService executor = null;
     try {
       executor = executors.get();
-      executor.submit(() -> runValueSetsImportJob(claim, job));
+      executor.execute(() -> runValueSetsImportJob(claim, job));
     } catch (RuntimeException | Error e) {
       ValueSetsImportStatusManager.getInstance().finish(claim, e);
       log.error("Could not start the value sets ontology import; released the import claim", e);
