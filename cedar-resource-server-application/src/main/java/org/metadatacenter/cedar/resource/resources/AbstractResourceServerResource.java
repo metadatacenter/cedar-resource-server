@@ -2459,6 +2459,8 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
         permission = CedarPermission.FOLDER_UPDATE;
         isFolder = true;
         break;
+      default:
+        break;
     }
 
     if (permission == null) {

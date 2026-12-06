@@ -182,6 +182,8 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
         permission1 = CedarPermission.TEMPLATE_INSTANCE_READ;
         permission2 = CedarPermission.TEMPLATE_INSTANCE_CREATE;
         break;
+      default:
+        break;
     }
 
     if (permission1 == null) {
@@ -422,6 +424,8 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
       case FOLDER:
         permissionCreate = CedarPermission.FOLDER_CREATE;
         permissionDelete = CedarPermission.FOLDER_DELETE;
+        break;
+      default:
         break;
     }
 
