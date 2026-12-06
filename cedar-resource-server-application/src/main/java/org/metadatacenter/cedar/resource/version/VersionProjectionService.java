@@ -33,6 +33,7 @@ public final class VersionProjectionService implements AutoCloseable {
   private final NodeIndexingService index;
   private final Driver driver;
   private ScheduledExecutorService executor;
+  private ScheduledFuture<?> relayTask;
   private final LinkWriter links;
   private final ContentWriter contents;
 
@@ -371,13 +372,14 @@ public final class VersionProjectionService implements AutoCloseable {
   public synchronized void start() {
     if (executor!=null) return;
     executor=Executors.newSingleThreadScheduledExecutor(r -> { var t=new Thread(r,"version-projection-relay"); t.setDaemon(true); return t; });
-    executor.scheduleWithFixedDelay(() -> {
+    relayTask=executor.scheduleWithFixedDelay(() -> {
       try { completePending(index,CedarRequestContextFactory.fromAdminUser(config,users)); }
       catch (Exception e) { LoggerFactory.getLogger(getClass()).warn("Cannot resume version projections",e); }
     },5,5,TimeUnit.SECONDS);
   }
 
   public synchronized void close() {
+    if (relayTask!=null) { relayTask.cancel(false); relayTask=null; }
     if (executor!=null) executor.shutdownNow();
     driver.close();
   }

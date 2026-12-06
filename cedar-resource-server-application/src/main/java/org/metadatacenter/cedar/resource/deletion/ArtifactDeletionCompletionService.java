@@ -22,6 +22,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
 /** Completes durable artifact-deletion jobs synchronously and after process restart. */
@@ -40,6 +41,7 @@ public final class ArtifactDeletionCompletionService implements AutoCloseable {
   private final NodeIndexingService nodeIndexingService;
   private final Neo4jArtifactDeletionOutbox outbox;
   private ScheduledExecutorService executor;
+  private ScheduledFuture<?> relayTask;
 
   public ArtifactDeletionCompletionService(CedarConfig cedarConfig,
                                            UserService userService,
@@ -129,7 +131,7 @@ public final class ArtifactDeletionCompletionService implements AutoCloseable {
       thread.setDaemon(true);
       return thread;
     });
-    executor.scheduleWithFixedDelay(this::resumeSafely, 5, 5, TimeUnit.SECONDS);
+    relayTask = executor.scheduleWithFixedDelay(this::resumeSafely, 5, 5, TimeUnit.SECONDS);
   }
 
   /** One pass of the relay over the jobs that are due. The scheduler runs it; a test may run it directly. */
@@ -205,6 +207,10 @@ public final class ArtifactDeletionCompletionService implements AutoCloseable {
 
   @Override
   public synchronized void close() {
+    if (relayTask != null) {
+      relayTask.cancel(false);
+      relayTask = null;
+    }
     if (executor != null) {
       executor.shutdownNow();
       executor = null;
