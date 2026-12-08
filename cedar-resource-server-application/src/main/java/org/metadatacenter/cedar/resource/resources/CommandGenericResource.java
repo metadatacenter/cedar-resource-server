@@ -112,7 +112,7 @@ public class CommandGenericResource extends AbstractResourceServerResource {
         KeycloakLoginEvent event = KeycloakLoginEvent.read(jsonBody.get("event"));
         CedarUserExtract targetUser = JsonMapper.STRICT_MAPPER.treeToValue(jsonBody.get("eventUser"), CedarUserExtract.class);
 
-        if (event.isFromClient(cedarConfig.getKeycloakConfig().getResource())) {
+        if (event.hasClient()) {
           CedarUser user = createUserRelatedObjects(userService, targetUser);
           CedarRequestContext userContext = CedarRequestContextFactory.fromUser(user);
 
