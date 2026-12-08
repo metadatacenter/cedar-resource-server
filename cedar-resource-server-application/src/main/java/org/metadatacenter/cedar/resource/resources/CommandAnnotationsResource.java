@@ -39,6 +39,7 @@ import org.metadatacenter.server.neo4j.cypher.NodeProperty;
 import org.metadatacenter.util.http.CedarResponse;
 import org.metadatacenter.util.http.ProxyUtil;
 import org.metadatacenter.util.http.ArtifactServiceClient;
+import org.metadatacenter.util.http.RevisionPreconditionParser;
 import org.metadatacenter.util.json.JsonMapper;
 import org.metadatacenter.util.ModelUtil;
 
@@ -105,6 +106,15 @@ public class CommandAnnotationsResource extends AbstractResourceServerResource {
           .build();
     }
 
+    String ifMatch = c.getIfMatchHeader();
+    if (RevisionPreconditionParser.isAbsent(ifMatch)) {
+      return CedarResponse.preconditionRequired()
+          .id(artifactId.getId())
+          .errorKey(CedarErrorKey.ARTIFACT_PRECONDITION_REQUIRED)
+          .message("Updating artifact annotations requires its current ETag in If-Match")
+          .build();
+    }
+
     String existingDOI = folderServerOldResource.getDOI();
     if (existingDOI != null) {
       if (!existingDOI.equals(doiInRequest)) {
@@ -124,6 +134,14 @@ public class CommandAnnotationsResource extends AbstractResourceServerResource {
     }
     Header revisionHeader = artifactGetResponse.getFirstHeader(jakarta.ws.rs.core.HttpHeaders.ETAG);
     String expectedEtag = revisionHeader == null ? null : revisionHeader.getValue();
+    if (expectedEtag != null && !expectedEtag.isBlank() && !etagMatches(ifMatch, expectedEtag)) {
+      return CedarResponse.status(org.metadatacenter.http.CedarResponseStatus.PRECONDITION_FAILED)
+          .id(artifactId.getId())
+          .errorKey(CedarErrorKey.ARTIFACT_HAS_MOVED_ON)
+          .parameter("currentETag", expectedEtag)
+          .message("The artifact has changed since it was read")
+          .build();
+    }
     JsonNode oldArtifactContent;
     try {
       oldArtifactContent = JsonMapper.STRICT_MAPPER.readTree(
@@ -145,14 +163,14 @@ public class CommandAnnotationsResource extends AbstractResourceServerResource {
     if (artifactDOI != null) {
       if (existingDOI != null) {
         updateIndexResource(folderServerOldResource, c);
-        return Response.ok().entity(folderServerOldResource).build();
+        return withOptionalEtag(Response.ok().entity(folderServerOldResource), expectedEtag);
       }
       FolderServerArtifact repaired = folderSession.updateArtifactById(artifactId, resourceType, updateFields);
       if (repaired == null) {
         return CedarResponse.internalServerError().build();
       }
       updateIndexResource(repaired, c);
-      return Response.ok().entity(repaired).build();
+      return withOptionalEtag(Response.ok().entity(repaired), expectedEtag);
     }
 
     String oldArtifactContentJson = oldArtifactContent.toString();
@@ -199,7 +217,7 @@ public class CommandAnnotationsResource extends AbstractResourceServerResource {
         if (result.outcome() == ArtifactGraphUpdateResult.Outcome.SUPERSEDED) {
           supersededWrite = true;
           folderServerOldResource.setDOI(doiInRequest);
-          return Response.ok().entity(folderServerOldResource).build();
+          return withOptionalEtag(Response.ok().entity(folderServerOldResource), replacementEtag);
         }
         updatedResource = result.resource();
       }
@@ -210,7 +228,7 @@ public class CommandAnnotationsResource extends AbstractResourceServerResource {
       // The graph write moved the last-updated date and modifier, which search shows, sorts and
       // filters on.
       completeArtifactProjection(artifactId, c);
-      return Response.ok().entity(updatedResource).build();
+      return withOptionalEtag(Response.ok().entity(updatedResource), replacementEtag);
     } catch (JsonProcessingException e) {
       throw new CedarProcessingException(e);
     } finally {
@@ -221,6 +239,13 @@ public class CommandAnnotationsResource extends AbstractResourceServerResource {
       }
       if (restoreJob != null && !graphUpdated) artifactRestoreCompletionService.forgetOutcome(restoreJob);
     }
+  }
+
+  private static Response withOptionalEtag(Response.ResponseBuilder builder, String etag) {
+    if (etag != null && !etag.isBlank()) {
+      builder.header(jakarta.ws.rs.core.HttpHeaders.ETAG, etag);
+    }
+    return builder.build();
   }
 
   private Response doiCanNotBeAltered(String existingDOI, String requestedDOI) {

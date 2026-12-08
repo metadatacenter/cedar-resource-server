@@ -126,7 +126,7 @@ class InclusionTransitionTest {
       assertNotNull(folders.createResourceAsChildOfId(instance, home));
     }
     long restoresPending = AbstractResourceServerResource.artifactRestoreCompletionService.getPendingCount();
-    var result = post("/command/update-inclusions-subgraph", body);
+    var result = post("/command/update-inclusion-subgraph", body);
     if (change.equals("removed")) {
       // The target's node left the graph once its document was written, so the graph could not record the
       // write. The document is put back on the write's ETag, and nothing is left for the relay.

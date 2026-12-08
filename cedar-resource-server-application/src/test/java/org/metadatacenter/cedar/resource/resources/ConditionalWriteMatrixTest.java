@@ -117,7 +117,7 @@ public class ConditionalWriteMatrixTest {
 
   private static final List<Write> WRITES = List.of(
       new Write("rename a folder", false, "PUT", id -> "/folders/" + encode(id),
-          id -> "{\"name\": \"Renamed " + UUID.randomUUID() + "\", \"description\": \"renamed\"}",
+          id -> "{\"schema:name\": \"Renamed " + UUID.randomUUID() + "\", \"schema:description\": \"renamed\"}",
           id -> "/folders/" + encode(id), 200, true),
       new Write("delete a folder", false, "DELETE", id -> "/folders/" + encode(id), id -> null,
           id -> "/folders/" + encode(id), 204, false),
@@ -130,6 +130,9 @@ public class ConditionalWriteMatrixTest {
           id -> "/folders/" + encode(id), 200, false),
       new Write("rename a category", true, "PUT", id -> "/categories/" + encode(id),
           id -> "{\"schema:name\": \"Renamed " + UUID.randomUUID() + "\", \"schema:description\": \"renamed\"}",
+          id -> "/categories/" + encode(id), 200, true),
+      new Write("patch a category", true, "PATCH", id -> "/categories/" + encode(id),
+          id -> "{\"schema:name\": \"Patched " + UUID.randomUUID() + "\"}",
           id -> "/categories/" + encode(id), 200, true),
       new Write("delete a category", true, "DELETE", id -> "/categories/" + encode(id), id -> null,
           id -> "/categories/" + encode(id), 204, false));
@@ -215,7 +218,7 @@ public class ConditionalWriteMatrixTest {
 
   private static String createFolder() throws Exception {
     HttpResponse<String> created = send("POST", "/folders", JsonMapper.STRICT_MAPPER.writeValueAsString(Map.of(
-        "folderId", homeFolderId, "name", "Conditional " + UUID.randomUUID(), "description", "matrix")), null,
+        "folderId", homeFolderId, "schema:name", "Conditional " + UUID.randomUUID(), "schema:description", "matrix")), null,
         userAuthHeader);
     Assertions.assertEquals(201, created.statusCode(), created.body());
     return JsonMapper.STRICT_MAPPER.readTree(created.body()).get("@id").asText();
@@ -248,7 +251,7 @@ public class ConditionalWriteMatrixTest {
       throws Exception {
     HttpRequest.Builder builder = HttpRequest.newBuilder()
         .uri(URI.create("http://localhost:" + SERVER.getLocalPort() + path))
-        .header("Content-Type", "application/json")
+        .header("Content-Type", "PATCH".equals(method) ? "application/merge-patch+json" : "application/json")
         .header("Authorization", auth);
     if (ifMatch != null)
       builder.header("If-Match", ifMatch);

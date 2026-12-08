@@ -26,17 +26,17 @@ public class User {
   @Schema(name = "email", description = "Email.")
   private String email;
 
-  @Schema(name = "pav:createdOn", description = "Creation time in xsd:dateTime format.")
+  @Schema(name = "pav:createdOn", format = "date-time", description = "Creation time in xsd:dateTime format.")
   private String createdOn;
 
   @Schema(name = "createdOnTS", description = "Creation time as Unix timestamp.")
-  private Number createdOnTS;
+  private Long createdOnTS;
 
-  @Schema(name = "pav:lastUpdatedOn", description = "Last update time in xsd:dateTime format.")
+  @Schema(name = "pav:lastUpdatedOn", format = "date-time", description = "Last update time in xsd:dateTime format.")
   private String lastUpdatedOn;
 
   @Schema(name = "lastUpdatedOnTS", description = "Last update time as Unix timestamp.")
-  private Number lastUpdatedOnTS;
+  private Long lastUpdatedOnTS;
 
   @Schema(name = "sourceHash", description = "Reserved for further use. Currently null.", nullable = true)
   private String sourceHash;
@@ -93,11 +93,11 @@ public class User {
     this.createdOn = createdOn;
   }
 
-  public Number getCreatedOnTS() {
+  public Long getCreatedOnTS() {
     return createdOnTS;
   }
 
-  public void setCreatedOnTS(Number createdOnTS) {
+  public void setCreatedOnTS(Long createdOnTS) {
     this.createdOnTS = createdOnTS;
   }
 
@@ -109,11 +109,11 @@ public class User {
     this.lastUpdatedOn = lastUpdatedOn;
   }
 
-  public Number getLastUpdatedOnTS() {
+  public Long getLastUpdatedOnTS() {
     return lastUpdatedOnTS;
   }
 
-  public void setLastUpdatedOnTS(Number lastUpdatedOnTS) {
+  public void setLastUpdatedOnTS(Long lastUpdatedOnTS) {
     this.lastUpdatedOnTS = lastUpdatedOnTS;
   }
 

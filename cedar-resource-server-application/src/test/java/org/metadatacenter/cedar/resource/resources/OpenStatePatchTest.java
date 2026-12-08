@@ -157,6 +157,10 @@ public class OpenStatePatchTest {
     Assertions.assertEquals(200, wildcard.statusCode(), wildcard.body());
     Assertions.assertEquals("\"4\"", etag(wildcard));
 
+    HttpResponse<String> plainJson = CLIENT.send(requestBuilder("PATCH", path, NOT_OPEN, "*")
+        .setHeader("Content-Type", "application/json").build(), HttpResponse.BodyHandlers.ofString());
+    Assertions.assertEquals(415, plainJson.statusCode(), plainJson.body());
+
     HttpResponse<String> mergePatch = CLIENT.send(requestBuilder("PATCH", path, NOT_OPEN, "*")
         .setHeader("Content-Type", "application/merge-patch+json").build(), HttpResponse.BodyHandlers.ofString());
     Assertions.assertEquals(200, mergePatch.statusCode(), mergePatch.body());
@@ -308,7 +312,7 @@ public class OpenStatePatchTest {
     HttpRequest.Builder builder = HttpRequest.newBuilder()
         .uri(URI.create("http://localhost:" + SERVER.getLocalPort() + path))
         .header("Authorization", authHeader)
-        .header("Content-Type", "application/json");
+        .header("Content-Type", "PATCH".equals(method) ? "application/merge-patch+json" : "application/json");
     if (ifMatch != null) {
       builder.header("If-Match", ifMatch);
     }

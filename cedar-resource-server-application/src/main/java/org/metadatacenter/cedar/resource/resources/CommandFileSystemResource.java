@@ -99,7 +99,7 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
   @Path("/copy-artifact-to-folder")
   @Operation(summary = "Copy artifact", description = "Copy artifact to a given folder. A copy of the given artifact will be created in the given folder, "
           + "with a new name. Only artifacts (fields, elements, templates, instances) can be copied. The caller may "
-          + "choose the copy's identifier in copyId; an identifier already in use is refused with 412 before "
+          + "choose the copy's identifier in copyId; an identifier already in use is refused with 409 before "
           + "anything is written, so repeating a copy whose answer was lost cannot make a second one.",
       tags = {"Command", "File Operations"})
   @RequestBody(description = "Parameters of the copy operation", required = true, content = @Content(schema = @Schema(implementation = org.metadatacenter.cedar.resource.resources.swaggermodel.CopyRequest.class)))
@@ -108,15 +108,13 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
           content = @Content(schema = @Schema(implementation = ArtifactDocument.class)),
           headers = @io.swagger.v3.oas.annotations.headers.Header(name = "Location",
               description = "Where the copy can be read.", schema = @Schema(type = "string"))),
-      @ApiResponse(responseCode = "200",
-          description = "Reached only when the artifact server returns no entity for the copy, which leaves nothing "
-              + "to return. The response carries no body."),
       @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
       @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
-      @ApiResponse(responseCode = "412", content = @Content(schema = @Schema(implementation = CedarError.class)),
+      @ApiResponse(responseCode = "409", content = @Content(schema = @Schema(implementation = CedarError.class)),
           description = "The identifier in copyId already names an artifact; nothing was written"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error"),
       @ApiResponse(responseCode = "502", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Invalid response from artifact service")
   })
@@ -330,14 +328,10 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
         if (locationHeader != null) {
           response.setHeader(locationHeader.getName(), locationHeader.getValue());
         }
-        if (templateProxyResponse.getEntity() != null) {
-          // index the artifact that has been created
-          createIndexArtifact(folderServerCreatedResource, c);
-          URI location = CedarUrlUtil.getLocationURI(templateProxyResponse);
-          return Response.created(location).entity(templateProxyResponse.getEntity().getContent()).build();
-        } else {
-          return Response.ok().build();
-        }
+        // index the artifact that has been created
+        createIndexArtifact(folderServerCreatedResource, c);
+        URI location = CedarUrlUtil.getLocationURI(templateProxyResponse);
+        return Response.created(location).entity(entityContent).build();
       }
     } catch (CedarException e) {
       throw e;
@@ -360,7 +354,7 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
       tags = {"Command", "File Operations"}, parameters = @Parameter(ref = "#/components/parameters/IfMatch"))
   @RequestBody(description = "Parameters of the move operation", required = true, content = @Content(schema = @Schema(implementation = org.metadatacenter.cedar.resource.resources.swaggermodel.MoveRequest.class)))
   @ApiResponses({
-      @ApiResponse(responseCode = "201", description = "Resource moved",
+      @ApiResponse(responseCode = "200", description = "Resource moved",
           content = @Content(schema = @Schema(ref = "#/components/schemas/FolderOrArtifactRecord")),
           headers = @io.swagger.v3.oas.annotations.headers.Header(name = "ETag", ref = "#/components/headers/ETag")),
       @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
@@ -368,6 +362,7 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
       @ApiResponse(responseCode = "412", ref = "#/components/responses/PreconditionFailed"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
       @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
@@ -520,9 +515,7 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
         searchPermissionEnqueueService.resourceMoved(sourceId.getId());
       }
       FileSystemResource movedNode = folderSession.findResourceById(sourceId);
-      UriBuilder builder = uriInfo.getAbsolutePathBuilder();
-      URI uri = builder.build();
-      return Response.created(uri).header(HttpHeaders.ETAG, RevisionPreconditionParser.format(moved.revision()))
+      return Response.ok().header(HttpHeaders.ETAG, RevisionPreconditionParser.format(moved.revision()))
           .entity(movedNode).build();
     }
   }
@@ -534,7 +527,7 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
   @Operation(summary = "Create draft artifact.", description = "Create draft artifact out of a published artifact. A new artifact will be created in the supplied "
           + "folder. The version of the new artifact must be set, and must follow the current published version. "
           + "The sharing settings of the old artifact can be copied over to the new artifact. The caller may "
-          + "choose the draft's identifier in draftId; an identifier already in use is refused with 412 before "
+          + "choose the draft's identifier in draftId; an identifier already in use is refused with 409 before "
           + "anything is written, so repeating a request whose answer was lost cannot make a second draft.",
       tags = {"Validation", "Command", "Versioning"})
   @RequestBody(description = "Info about the creation process", required = true, content = @Content(schema = @Schema(implementation = org.metadatacenter.cedar.resource.resources.swaggermodel.CreateDraftArtifactRequest.class)))
@@ -543,9 +536,6 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
           content = @Content(schema = @Schema(ref = "#/components/schemas/ArtifactRecord")),
           headers = @io.swagger.v3.oas.annotations.headers.Header(name = "Location", description = "Canonical resource-server read URL of the new template, element or field draft. Identifiers are URL-encoded as needed.",
               schema = @Schema(type = "string"))),
-      @ApiResponse(responseCode = "200",
-          description = "Reached only when the artifact server returns no entity for the draft, which leaves nothing "
-              + "to return. The response carries no body."),
       @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
       @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)),
@@ -553,8 +543,9 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
               + "(versioningOnlyByOwner). A caller who cannot read the artifact, cannot create in the target "
               + "folder, or lacks the permission to update artifacts of its type, is also refused."),
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
-      @ApiResponse(responseCode = "412", content = @Content(schema = @Schema(implementation = CedarError.class)),
+      @ApiResponse(responseCode = "409", content = @Content(schema = @Schema(implementation = CedarError.class)),
           description = "The identifier in draftId already names an artifact; nothing was written"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   @Consumes(MediaType.APPLICATION_JSON)
@@ -570,12 +561,13 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
   @RequestBody(description = "The authentication event and the user it concerns", required = true,
       content = @Content(schema = @Schema(ref = "#/components/schemas/AuthUserCallbackRequest")))
   @ApiResponses({
-      @ApiResponse(responseCode = "201",
-          description = "The user's objects were provisioned. The response carries no body."),
+      @ApiResponse(responseCode = "204",
+          description = "The user's objects were provisioned."),
       @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
       @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   @Consumes(MediaType.APPLICATION_JSON)
@@ -584,7 +576,7 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
   }
   @POST
   @Timed
-  @Path("/update-inclusions-subgraph")
+  @Path("/update-inclusion-subgraph")
   @Operation(summary = "Update the inclusion subgraph of an artifact", description = "Propagate a change to the given artifact across the tree of affected artifacts, updating each "
           + "referencing artifact on the artifact server. The caller needs the readResource capability on the artifact "
           + "that changed and the updateResource capability on every artifact selected for update, and every artifact "
@@ -609,6 +601,8 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "404", description = "The artifact that changed, or a target, does not exist",
           content = @Content(schema = @Schema(implementation = CedarError.class))),
       @ApiResponse(responseCode = "406", description = CommandInclusionSubgraphResource.NOT_ACCEPTABLE,
+          content = @Content(schema = @Schema(implementation = CedarError.class))),
+      @ApiResponse(responseCode = "415", description = "Unsupported media type",
           content = @Content(schema = @Schema(implementation = CedarError.class))),
       @ApiResponse(responseCode = "429", description = CommandInclusionSubgraphResource.RATE_LIMITED,
           content = @Content(schema = @Schema(implementation = CedarError.class))),

@@ -129,8 +129,7 @@ public class CommandGenericResource extends AbstractResourceServerResource {
       }
     }
 
-    //TODO: return created url
-    return Response.created(null).build();
+    return Response.noContent().build();
   }
 
   private CedarUser createUserRelatedObjects(UserService userService, CedarUserExtract eventUser) throws CedarException {
@@ -181,12 +180,14 @@ public class CommandGenericResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
       @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   @Consumes(MediaType.APPLICATION_JSON)
   public Response convertResource(
       @Parameter(description = "Output format type to display the content of the template instance. The allowed values "
-          + "are: 'jsonld', 'json', 'rdf-nquad'")
+          + "are: 'jsonld', 'json', 'rdf-nquad'",
+          schema = @Schema(type = "string", allowableValues = {"jsonld", "json", "rdf-nquad"}))
       @QueryParam(QP_FORMAT) Optional<String> format) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
@@ -218,11 +219,12 @@ public class CommandGenericResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
       @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   @Consumes({MediaType.APPLICATION_JSON, HttpConstants.CONTENT_TYPE_APPLICATION_YAML, "application/yaml"})
   @RequestBody(description = "The artifact to validate, as JSON or YAML selected via the Content-Type header",
-      required = true, content = @Content(schema = @Schema(ref = "#/components/schemas/ValidationRequest")))
+      required = true, content = @Content(schema = @Schema(ref = "#/components/schemas/ValidationTarget")))
   public Response validateResource(
       @Parameter(description = "The type of CEDAR resource. The allowed values are: 'field', 'element', 'template', "
           + "'instance'", required = true,

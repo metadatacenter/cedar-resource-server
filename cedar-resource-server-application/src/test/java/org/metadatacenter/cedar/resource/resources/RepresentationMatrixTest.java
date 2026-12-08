@@ -492,7 +492,7 @@ public class RepresentationMatrixTest {
         .POST(HttpRequest.BodyPublishers.ofString(content)).build());
 
     if (body.label().equals(READABLE_TEMPLATE)) {
-      Assertions.assertEquals(200, response.statusCode(), response.body());
+      Assertions.assertEquals(command.equals("check-update") ? 200 : 201, response.statusCode(), response.body());
       return;
     }
     Assertions.assertEquals(400, response.statusCode(), command + " answered " + response.body());

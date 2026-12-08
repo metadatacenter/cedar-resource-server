@@ -157,7 +157,7 @@ public class InclusionSubgraphAuthorizationTest {
    */
   @Test
   void literalNullIsRefusedBeforeReadingOrUpdatingAnInclusionTree() throws Exception {
-    for (String path : List.of("/inclusion-subgraphs/query", "/command/update-inclusions-subgraph")) {
+    for (String path : List.of("/inclusion-subgraphs/query", "/command/update-inclusion-subgraph")) {
       HttpResponse<String> response = post(path, "null");
       Assertions.assertEquals(400, response.statusCode(), path + ": " + response.body());
       Assertions.assertEquals(400, JsonMapper.STRICT_MAPPER.readTree(response.body()).path("statusCode").asInt());
@@ -183,7 +183,7 @@ public class InclusionSubgraphAuthorizationTest {
    */
   @Test
   public void updateRefusesATargetTheCallerCannotWrite() throws Exception {
-    HttpResponse<String> response = post("/command/update-inclusions-subgraph", requestBody(readableTemplate.getId()));
+    HttpResponse<String> response = post("/command/update-inclusion-subgraph", requestBody(readableTemplate.getId()));
 
     Assertions.assertEquals(403, response.statusCode(),
         "user 2 holds only READ on the target, so the propagation must be refused before anything is written");
@@ -196,7 +196,7 @@ public class InclusionSubgraphAuthorizationTest {
    */
   @Test
   public void updateDoesNoWorkForATargetTheCallerCannotRead() throws Exception {
-    HttpResponse<String> response = post("/command/update-inclusions-subgraph", requestBody(invisibleTemplate.getId()));
+    HttpResponse<String> response = post("/command/update-inclusion-subgraph", requestBody(invisibleTemplate.getId()));
 
     Assertions.assertEquals(200, response.statusCode(), response.body());
     JsonNode outcomes = JsonMapper.STRICT_MAPPER.readTree(response.body()).get("outcomes");
@@ -213,7 +213,7 @@ public class InclusionSubgraphAuthorizationTest {
    */
   @Test
   public void updateRefusesAPublishedTarget() throws Exception {
-    HttpResponse<String> response = post("/command/update-inclusions-subgraph", requestBody(publishedTemplate.getId()));
+    HttpResponse<String> response = post("/command/update-inclusion-subgraph", requestBody(publishedTemplate.getId()));
 
     Assertions.assertEquals(400, response.statusCode(),
         "a published artifact must not take a propagated change, whatever the caller may do to a draft");
@@ -229,7 +229,7 @@ public class InclusionSubgraphAuthorizationTest {
    */
   @Test
   public void updateWritesNothingWhenOneTargetIsPublished() throws Exception {
-    HttpResponse<String> response = post("/command/update-inclusions-subgraph",
+    HttpResponse<String> response = post("/command/update-inclusion-subgraph",
         requestBody(writableDraftTemplate.getId(), publishedTemplate.getId()));
 
     Assertions.assertEquals(400, response.statusCode(),
@@ -265,7 +265,7 @@ public class InclusionSubgraphAuthorizationTest {
     HttpResponse<String> preview = post("/inclusion-subgraphs/query", requestBody());
     Assertions.assertEquals(200, preview.statusCode(), preview.body());
 
-    HttpResponse<String> response = post("/command/update-inclusions-subgraph", preview.body());
+    HttpResponse<String> response = post("/command/update-inclusion-subgraph", preview.body());
 
     Assertions.assertEquals(200, response.statusCode(),
         "the update rejected the body the preview had just produced, which is the body the selector "

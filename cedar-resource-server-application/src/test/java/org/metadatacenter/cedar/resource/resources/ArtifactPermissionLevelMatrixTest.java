@@ -265,11 +265,13 @@ public class ArtifactPermissionLevelMatrixTest {
       PermissionMatrix matrix = new PermissionMatrix("http://localhost:" + SERVER.getLocalPort(), actors);
       for (Fixture f : closed) {
         matrix.when("PATCH", f.path(), openBody(true))
+            .header("Content-Type", "application/merge-patch+json")
             .header("If-Match", "*")
             .expect(ANONYMOUS, 401).expect(OTHER_USER, expected);
       }
       for (Fixture f : opened) {
         matrix.when("PATCH", f.path(), openBody(false))
+            .header("Content-Type", "application/merge-patch+json")
             .header("If-Match", "*")
             .expect(ANONYMOUS, 401).expect(OTHER_USER, expected);
       }
@@ -376,7 +378,7 @@ public class ArtifactPermissionLevelMatrixTest {
     HttpRequest request = HttpRequest.newBuilder()
         .uri(URI.create("http://localhost:" + SERVER.getLocalPort() + fixture.path()))
         .header("Authorization", authorization)
-        .header("Content-Type", "application/json")
+        .header("Content-Type", "application/merge-patch+json")
         .header("If-Match", "*")
         .method("PATCH", HttpRequest.BodyPublishers.ofString(openBody(open)))
         .build();

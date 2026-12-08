@@ -98,7 +98,7 @@ public class UserProvisioningCallbackTest {
     Assertions.assertNull(users.findUser(newcomer.getResourceId()), "the user should not exist yet");
 
     HttpResponse<String> first = callback(newcomer, cedarConfig.getKeycloakConfig().getResource());
-    Assertions.assertEquals(201, first.statusCode(), first.body());
+    Assertions.assertEquals(204, first.statusCode(), first.body());
 
     CedarUser created = users.findUser(newcomer.getResourceId());
     Assertions.assertNotNull(created, "the login should have created the user record");
@@ -114,7 +114,7 @@ public class UserProvisioningCallbackTest {
         "the login should have made the user a member of Everybody");
 
     HttpResponse<String> second = callback(newcomer, cedarConfig.getKeycloakConfig().getResource());
-    Assertions.assertEquals(201, second.statusCode(), second.body());
+    Assertions.assertEquals(204, second.statusCode(), second.body());
 
     CedarUser afterSecondLogin = users.findUser(newcomer.getResourceId());
     Assertions.assertEquals(JsonMapper.STRICT_MAPPER.writeValueAsString(created),
@@ -135,7 +135,7 @@ public class UserProvisioningCallbackTest {
 
     HttpResponse<String> response = callback(stranger, "account-console");
 
-    Assertions.assertEquals(201, response.statusCode(), response.body());
+    Assertions.assertEquals(204, response.statusCode(), response.body());
     Assertions.assertNull(users.findUser(stranger.getResourceId()),
         "a login through another client should not create a user record");
   }
@@ -158,7 +158,7 @@ public class UserProvisioningCallbackTest {
 
     HttpResponse<String> response = post(body);
 
-    Assertions.assertEquals(201, response.statusCode(), response.body());
+    Assertions.assertEquals(204, response.statusCode(), response.body());
     CedarUser provisioned = users.findUser(named.getResourceId());
     Assertions.assertNotNull(provisioned, "the listener's login should provision the user it names");
     Assertions.assertEquals("ada@example.org", provisioned.getEmail());

@@ -123,16 +123,20 @@ public class OpenArtifactsResource extends CedarMicroserviceResource {
           + "'folder', 'field', 'element', 'template', 'instance'.")
       @QueryParam(QP_RESOURCE_TYPES) Optional<String> resourceTypes,
       @Parameter(description = "Which versions of fields, elements and templates to include: 'latest', "
-          + "'latest-published', 'latest-draft' or 'all'.")
+          + "'latest-by-status' or 'all'.",
+          schema = @Schema(type = "string", allowableValues = {"latest", "latest-by-status", "all"}))
       @QueryParam(QP_VERSION) Optional<String> versionParam,
       @Parameter(description = "Publication status of fields, elements and templates to include: "
-          + "'bibo:draft', 'bibo:published' or 'all'.")
+          + "'bibo:draft', 'bibo:published' or 'all'.",
+          schema = @Schema(type = "string", allowableValues = {"bibo:draft", "bibo:published", "all"}))
       @QueryParam(QP_PUBLICATION_STATUS) Optional<String> publicationStatusParam,
       @Parameter(description = "Comma-separated sort fields; a leading '-' reverses one.")
       @QueryParam(QP_SORT) Optional<String> sortParam,
-      @Parameter(description = "How many entries to return, from 1 to 500. Defaults to 100.")
+      @Parameter(description = "How many entries to return, from 1 to 500. Defaults to 100.",
+          schema = @Schema(type = "integer", minimum = "1", maximum = "500", defaultValue = "100"))
       @QueryParam(QP_LIMIT) Optional<Integer> limitParam,
-      @Parameter(description = "How many entries to skip. Defaults to 0.")
+      @Parameter(description = "How many entries to skip. Defaults to 0.",
+          schema = @Schema(type = "integer", minimum = "0", defaultValue = "0"))
       @QueryParam(QP_OFFSET) Optional<Integer> offsetParam) throws CedarException {
     CedarRequestContext anonymous = buildAnonymousRequestContext();
     String resolved = linkedDataUtil.resolveResourceId(CedarResourceType.FOLDER,

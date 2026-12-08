@@ -352,6 +352,7 @@ public class CommandAnnotationsResourceTest {
         .uri(URI.create("http://localhost:" + SERVER.getLocalPort() + "/" + org.metadatacenter.id.CedarResourceAddress.selector(target) + "/annotations"))
         .header("Authorization", authHeader)
         .header("Content-Type", "application/json")
+        .header("If-Match", "*")
         .method("PATCH", HttpRequest.BodyPublishers.ofString(body))
         .build();
     return TestHttpClient.send(request);

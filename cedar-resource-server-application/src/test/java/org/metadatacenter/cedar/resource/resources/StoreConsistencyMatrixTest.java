@@ -250,7 +250,7 @@ public class StoreConsistencyMatrixTest {
     HttpResponse<String> response = post("/template-drafts/" + encode(id),
         "{\"template\":" + templateDocument("Consistency publish-and-draft fixture, edited", null) + "}");
 
-    Assertions.assertEquals(200, response.statusCode(), response.body());
+    Assertions.assertEquals(201, response.statusCode(), response.body());
     String draftId = JsonMapper.STRICT_MAPPER.readTree(response.body()).path("@id").asText();
     assertStoresAgree("publish and draft", draftId, CedarResourceType.TEMPLATE);
     assertStoresAgree("publish and draft, at the source", id, CedarResourceType.TEMPLATE);
@@ -388,10 +388,12 @@ public class StoreConsistencyMatrixTest {
         .build());
   }
   private static HttpResponse<String> patch(String path, String body) throws Exception {
+    String contentType = path.endsWith("/publication") || path.endsWith("/annotations")
+        ? "application/json" : "application/merge-patch+json";
     return TestHttpClient.send(HttpRequest.newBuilder()
         .uri(URI.create("http://localhost:" + SERVER.getLocalPort() + path))
         .header("Authorization", authHeader)
-        .header("Content-Type", "application/json")
+        .header("Content-Type", contentType)
         .header("If-Match", "*")
         .method("PATCH", HttpRequest.BodyPublishers.ofString(body))
         .build());

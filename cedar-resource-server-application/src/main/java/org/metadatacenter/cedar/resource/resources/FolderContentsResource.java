@@ -83,18 +83,22 @@ public class FolderContentsResource extends AbstractResourceServerResource {
           + "'element', 'template', 'instance'")
       @QueryParam(QP_RESOURCE_TYPES) Optional<String> resourceTypes,
       @Parameter(description = "Version selector. It is only handled for template-fields, template-elements and templates. "
-          + "The allowed values are: 'latest', 'all'")
+          + "The allowed values are: 'latest', 'latest-by-status', 'all'",
+          schema = @Schema(type = "string", allowableValues = {"latest", "latest-by-status", "all"}))
       @QueryParam(QP_VERSION) Optional<String> versionParam,
       @Parameter(description = "Publication status selector. It is only handled for template-fields, template-elements and "
-          + "templates. The allowed values are: 'bibo:draft', 'bibo:published', 'all'")
+          + "templates. The allowed values are: 'bibo:draft', 'bibo:published', 'all'",
+          schema = @Schema(type = "string", allowableValues = {"bibo:draft", "bibo:published", "all"}))
       @QueryParam(QP_PUBLICATION_STATUS) Optional<String> publicationStatusParam,
       @Parameter(description = "Sort field names as comma separated values. Prepending a field with '-' means descending "
           + "order on that field. The allowed values are: 'name', 'lastUpdatedOnTS', 'createdOnTS', 'foldersFirst'. "
           + "Prepend 'foldersFirst,' to group folders before artifacts, followed by the desired field and direction.")
       @QueryParam(QP_SORT) Optional<String> sortParam,
-      @Parameter(description = "How many resources to return, from 1 to 500. Defaults to 100.")
+      @Parameter(description = "How many resources to return, from 1 to 500. Defaults to 100.",
+          schema = @Schema(type = "integer", minimum = "1", maximum = "500", defaultValue = "100"))
       @QueryParam(QP_LIMIT) Optional<Integer> limitParam,
-      @Parameter(description = "How many resources to skip. Defaults to 0.")
+      @Parameter(description = "How many resources to skip. Defaults to 0.",
+          schema = @Schema(type = "integer", minimum = "0", defaultValue = "0"))
       @QueryParam(QP_OFFSET) Optional<Integer> offsetParam,
       @Parameter(description = ModifiedDateQuery.AFTER_DESCRIPTION, schema = @Schema(type = "string", format = "date-time"))
       @QueryParam(QP_MODIFIED_AFTER) List<String> modifiedAfterParam,
@@ -203,18 +207,22 @@ public class FolderContentsResource extends AbstractResourceServerResource {
           + "'element', 'template', 'instance'")
       @QueryParam(QP_RESOURCE_TYPES) Optional<String> resourceTypes,
       @Parameter(description = "Version selector. It is only handled for template-fields, template-elements and templates. "
-          + "The allowed values are: 'latest', 'all'")
+          + "The allowed values are: 'latest', 'latest-by-status', 'all'",
+          schema = @Schema(type = "string", allowableValues = {"latest", "latest-by-status", "all"}))
       @QueryParam(QP_VERSION) Optional<String> versionParam,
       @Parameter(description = "Publication status selector. It is only handled for template-fields, template-elements and "
-          + "templates. The allowed values are: 'bibo:draft', 'bibo:published', 'all'")
+          + "templates. The allowed values are: 'bibo:draft', 'bibo:published', 'all'",
+          schema = @Schema(type = "string", allowableValues = {"bibo:draft", "bibo:published", "all"}))
       @QueryParam(QP_PUBLICATION_STATUS) Optional<String> publicationStatusParam,
       @Parameter(description = "Sort field names as comma separated values. Prepending a field with '-' means descending "
           + "order on that field. The allowed values are: 'name', 'lastUpdatedOnTS', 'createdOnTS', 'foldersFirst'. "
           + "Prepend 'foldersFirst,' to group folders before artifacts, followed by the desired field and direction.")
       @QueryParam(QP_SORT) Optional<String> sortParam,
-      @Parameter(description = "How many resources to return, from 1 to 500. Defaults to 100.")
+      @Parameter(description = "How many resources to return, from 1 to 500. Defaults to 100.",
+          schema = @Schema(type = "integer", minimum = "1", maximum = "500", defaultValue = "100"))
       @QueryParam(QP_LIMIT) Optional<Integer> limitParam,
-      @Parameter(description = "How many resources to skip. Defaults to 0.")
+      @Parameter(description = "How many resources to skip. Defaults to 0.",
+          schema = @Schema(type = "integer", minimum = "0", defaultValue = "0"))
       @QueryParam(QP_OFFSET) Optional<Integer> offsetParam,
       @Parameter(description = "Field name list, separated by comma. Paging links preserve this selection. When omitted, only @id and resourceType are returned.")
       @QueryParam(QP_FIELD_NAMES) Optional<String> fieldNamesParam,

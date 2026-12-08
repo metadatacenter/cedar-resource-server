@@ -189,7 +189,7 @@ public class PublishCreateDraftTemplateTest {
 
     HttpResponse<String> response = publishCreateDraft(sourceId, submitted);
 
-    Assertions.assertEquals(200, response.statusCode(), response.body());
+    Assertions.assertEquals(201, response.statusCode(), response.body());
     JsonNode draft = storedDraftOf(sourceId, response);
     Assertions.assertEquals(sourceId.getId(), draft.path(ModelNodeNames.PAV_PREVIOUS_VERSION).asText(),
         "the draft lost the published version it was drawn from");
@@ -205,7 +205,7 @@ public class PublishCreateDraftTemplateTest {
 
     HttpResponse<String> response = publishCreateDraft(sourceId, submitted);
 
-    Assertions.assertEquals(200, response.statusCode(), response.body());
+    Assertions.assertEquals(201, response.statusCode(), response.body());
     JsonNode draft = storedDraftOf(sourceId, response);
     Assertions.assertFalse(draft.path(ModelNodeNames.ANNOTATIONS).has(ModelNodeNames.DATACITE_DOI_URI),
         "the draft carries the DOI minted for the version it succeeds: " + draft);
@@ -384,7 +384,7 @@ public class PublishCreateDraftTemplateTest {
 
     HttpResponse<String> owner = publishCreateDraft(sourceId, submitted);
 
-    Assertions.assertEquals(200, owner.statusCode(), owner.body());
+    Assertions.assertEquals(201, owner.statusCode(), owner.body());
     int versioned = ARTIFACTS.size();
 
     HttpResponse<String> again = publishCreateDraft(sourceId, submitted);
@@ -422,7 +422,7 @@ public class PublishCreateDraftTemplateTest {
 
     HttpResponse<String> corrected = publishCreateDraft(sourceId, valid.toString(), "\"" + etagBefore + "\"");
 
-    Assertions.assertEquals(200, corrected.statusCode(), corrected.body());
+    Assertions.assertEquals(201, corrected.statusCode(), corrected.body());
     JsonNode draft = storedDraftOf(sourceId, corrected);
     Assertions.assertEquals("Template with a refused definition, corrected", draft.path("schema:name").asText());
     Assertions.assertEquals(sourceId.getId(), draft.path(ModelNodeNames.PAV_PREVIOUS_VERSION).asText());
@@ -622,7 +622,7 @@ public class PublishCreateDraftTemplateTest {
     HttpResponse<String> response = publishCreateDraft(sourceId, submitted, "\"" + ETAGS.get(sourceId.getId()) + "\"",
         draftId);
 
-    Assertions.assertEquals(412, response.statusCode(), response.body());
+    Assertions.assertEquals(409, response.statusCode(), response.body());
     Assertions.assertEquals("nodeAlreadyPresent", JsonMapper.STRICT_MAPPER.readTree(response.body()).path("errorKey").asText());
     assertDescribesTheUndo(response, sourceId);
     Assertions.assertEquals("Another writer's template", ARTIFACTS.get(draftId).path("schema:name").asText(),
@@ -751,7 +751,7 @@ public class PublishCreateDraftTemplateTest {
     HttpResponse<String> response = publishCreateDraft(sourceId, submitted, "\"" + ETAGS.get(sourceId.getId()) + "\"",
         draftId);
 
-    Assertions.assertEquals(200, response.statusCode(), response.body());
+    Assertions.assertEquals(201, response.statusCode(), response.body());
     Assertions.assertEquals(draftId, JsonMapper.STRICT_MAPPER.readTree(response.body()).path("@id").asText());
     Assertions.assertEquals(sourceId.getId(), ARTIFACTS.get(draftId).path(ModelNodeNames.PAV_PREVIOUS_VERSION).asText());
     int documents = ARTIFACTS.size();
@@ -759,7 +759,7 @@ public class PublishCreateDraftTemplateTest {
     HttpResponse<String> repeated = publishCreateDraft(sourceId, submitted,
         "\"" + ETAGS.get(sourceId.getId()) + "\"", draftId);
 
-    Assertions.assertEquals(412, repeated.statusCode(), repeated.body());
+    Assertions.assertEquals(409, repeated.statusCode(), repeated.body());
     Assertions.assertEquals("nodeAlreadyPresent", JsonMapper.STRICT_MAPPER.readTree(repeated.body()).path("errorKey").asText());
     Assertions.assertEquals(documents, ARTIFACTS.size());
     Assertions.assertEquals(2, folderSession.getVersionHistory(sourceId).size());

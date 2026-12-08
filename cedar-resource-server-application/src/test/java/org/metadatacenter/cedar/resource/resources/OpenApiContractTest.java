@@ -44,7 +44,7 @@ class OpenApiContractTest {
     JsonNode spec = readSpec();
     JsonNode schemas = spec.at("/components/schemas");
     Set<String> openByDesign = Set.of("ArtifactDocument", "SchemaArtifactDocument",
-        "InstanceArtifactDocument", "ValidationRequest");
+        "InstanceArtifactDocument");
 
     Set<String> requestSchemas = new TreeSet<>();
     spec.at("/paths").forEach(path -> path.forEach(operation -> {
@@ -52,7 +52,18 @@ class OpenApiContractTest {
       content.forEach(mediaType -> {
         String ref = mediaType.at("/schema/$ref").asText("");
         if (!ref.isEmpty()) {
-          requestSchemas.add(ref.substring(ref.lastIndexOf('/') + 1));
+          String name = ref.substring(ref.lastIndexOf('/') + 1);
+          JsonNode schema = schemas.path(name);
+          if (schema.has("oneOf") && schema.path("oneOf").isArray()) {
+            schema.path("oneOf").forEach(branch -> {
+              String branchRef = branch.path("$ref").asText("");
+              if (!branchRef.isEmpty()) {
+                requestSchemas.add(branchRef.substring(branchRef.lastIndexOf('/') + 1));
+              }
+            });
+          } else {
+            requestSchemas.add(name);
+          }
         }
       });
     }));
@@ -144,9 +155,9 @@ class OpenApiContractTest {
    */
   @Test
   void inclusionSubgraphUpdateDocumentsEveryAnswer() throws IOException {
-    JsonNode operation = readSpec().at("/paths/~1command~1update-inclusions-subgraph/post");
+    JsonNode operation = readSpec().at("/paths/~1command~1update-inclusion-subgraph/post");
     assertAnswers(operation, "#/components/schemas/InclusionSubgraphUpdateReport",
-        "400", "401", "403", "404", "406", "429", "500", "502", "503");
+        "400", "401", "403", "404", "406", "415", "429", "500", "502", "503");
     assertTrue(operation.at("/responses/502/description").asText().contains("objects.report"),
         operation.at("/responses/502").toString());
   }

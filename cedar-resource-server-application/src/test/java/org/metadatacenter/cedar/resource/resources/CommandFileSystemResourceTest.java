@@ -322,14 +322,14 @@ public class CommandFileSystemResourceTest {
         .path("parameters").path("currentETag").asText());
 
     HttpResponse<String> moved = postCommand("move-resource-to-folder", body, "\"1\"");
-    Assertions.assertEquals(201, moved.statusCode(), moved.body());
+    Assertions.assertEquals(200, moved.statusCode(), moved.body());
     Assertions.assertEquals("\"2\"", moved.headers().firstValue("ETag").orElse(null));
 
     HttpResponse<String> staleAfterMove = postCommand("move-resource-to-folder", body, "\"1\"");
     Assertions.assertEquals(412, staleAfterMove.statusCode(), staleAfterMove.body());
 
     HttpResponse<String> wildcard = postCommand("move-resource-to-folder", body, "*");
-    Assertions.assertEquals(201, wildcard.statusCode(), wildcard.body());
+    Assertions.assertEquals(200, wildcard.statusCode(), wildcard.body());
     Assertions.assertEquals("\"3\"", wildcard.headers().firstValue("ETag").orElse(null));
 
     // Each of the two moves, and none of the three refusals, tells the search index to recompute the
@@ -470,7 +470,7 @@ public class CommandFileSystemResourceTest {
     for (var resource : resources) {
       HttpResponse<String> moved = postCommand("move-resource-to-folder", "{\"@id\":\"" + resource.getId() + "\","
           + "\"targetFolderId\":\"" + moveDestinationId.getId() + "\"}", "*");
-      Assertions.assertEquals(201, moved.statusCode(), resource.getType() + ": " + moved.body());
+      Assertions.assertEquals(200, moved.statusCode(), resource.getType() + ": " + moved.body());
       Assertions.assertTrue(parentPathOf(resource).endsWith("/Move command destination"),
           resource.getType() + " is now in the destination: " + parentPathOf(resource));
       SearchPermissionQueueEventType expected = resource.getType() == CedarResourceType.FOLDER
@@ -744,7 +744,7 @@ public class CommandFileSystemResourceTest {
 
     Assertions.assertEquals(201, first.statusCode(), first.body());
     Assertions.assertEquals(copyId, JsonMapper.STRICT_MAPPER.readTree(first.body()).path("@id").asText());
-    Assertions.assertEquals(412, repeated.statusCode(), repeated.body());
+    Assertions.assertEquals(409, repeated.statusCode(), repeated.body());
     Assertions.assertEquals("nodeAlreadyPresent",
         JsonMapper.STRICT_MAPPER.readTree(repeated.body()).path("errorKey").asText(), repeated.body());
     Assertions.assertEquals(creates + 1, CREATES_AT_CHOSEN.get(), "the repeat wrote a second copy");
@@ -805,7 +805,7 @@ public class CommandFileSystemResourceTest {
 
     STORED_AT_CHOSEN.put(copyId, HELD_CREATES.remove(copyId));
     HttpResponse<String> blocked = postCommand("copy-artifact-to-folder", copyBody(copyId));
-    Assertions.assertEquals(412, blocked.statusCode(), blocked.body());
+    Assertions.assertEquals(409, blocked.statusCode(), blocked.body());
 
     // The relay runs this step for each pending job. The case runs it now instead of waiting for the delay.
     AbstractResourceServerResource.artifactCreateCleanupService.cleanupNow(job,
@@ -838,7 +838,7 @@ public class CommandFileSystemResourceTest {
 
       HttpResponse<String> response = postCommand("copy-artifact-to-folder", copyBody(occupied));
 
-      Assertions.assertEquals(412, response.statusCode(), response.body());
+      Assertions.assertEquals(409, response.statusCode(), response.body());
       Assertions.assertEquals("nodeAlreadyPresent",
           JsonMapper.STRICT_MAPPER.readTree(response.body()).path("errorKey").asText(), response.body());
       Assertions.assertNull(postedArtifact, "an occupied identity reached the artifact server's create");
@@ -963,7 +963,7 @@ public class CommandFileSystemResourceTest {
     HttpRequest.Builder request = HttpRequest.newBuilder()
         .uri(URI.create("http://localhost:" + SERVER.getLocalPort() + "/"
             + org.metadatacenter.id.CedarResourceAddress.selector(id)))
-        .header("Authorization", authHeader).header("Content-Type", "application/json");
+        .header("Authorization", authHeader).header("Content-Type", "application/merge-patch+json");
     if (ifMatch != null) request.header("If-Match", ifMatch);
     return CLIENT.send(request.method("PATCH", HttpRequest.BodyPublishers.ofString(patch.toString())).build(),
         HttpResponse.BodyHandlers.ofString());
