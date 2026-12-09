@@ -1855,7 +1855,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
             // The artifact server may or may not have deleted the document, and the recorded deletion
             // stays for the relay, which sends it again until it is answered. The deletion will
             // complete, so it is accepted rather than reported as a failure.
-            log.warn("The artifact server answered the deletion of {} with {}; the relay completes it", id, statusCode);
+            log.warn("The artifact server answered the deletion of {} with {}; the relay completes it", id.getId(), statusCode);
             return deletionAccepted(id, "artifact");
           }
           ProxyUtil.proxyResponseHeaders(proxyResponse, response);
@@ -1869,20 +1869,20 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
           EntityUtils.consume(proxyResponse.getEntity());
         }
       } catch (CedarDependencyUnavailableException unanswered) {
-        log.warn("The deletion of {} received no answer; the relay completes it", id, unanswered);
+        log.warn("The deletion of {} received no answer; the relay completes it", id.getId(), unanswered);
         return deletionAccepted(id, "artifact");
       } catch (IOException e) {
         throw new CedarProcessingException(e);
       }
       artifactDeletionCompletionService().markArtifactDeleted(deletion);
     } else {
-      log.warn("Artifact not found on artifact server; resuming durable graph deletion. Id:{}", id);
+      log.warn("Artifact not found on artifact server; resuming durable graph deletion. Id:{}", id.getId());
     }
 
     try {
       artifactDeletionCompletionService().completeAfterArtifactDeletion(deletion, c);
     } catch (CedarProcessingException e) {
-      log.error("Artifact {} was removed from the content store; durable cleanup remains pending", id, e);
+      log.error("Artifact {} was removed from the content store; durable cleanup remains pending", id.getId(), e);
       return deletionAccepted(id, "cleanup");
     } finally {
       // The surviving versions' index documents depend on the graph alone. A cleanup step that fails
