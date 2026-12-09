@@ -111,7 +111,7 @@ public final class ArtifactDeletionCompletionService implements AutoCloseable {
 
   private void finishGraph(ArtifactDeletionJob job, CedarRequestContext context) {
     FolderServiceSession folders = CedarDataServices.getInstance().getFolderServiceSession(context);
-    CedarArtifactId id = CedarArtifactId.build(job.resourceId(), job.resourceType());
+    CedarArtifactId id = artifactId(job);
     if (folders.findArtifactById(id) != null && !folders.deleteResourceById(id)) {
       throw new IllegalStateException("The artifact graph node could not be deleted: " + id);
     }
@@ -119,8 +119,18 @@ public final class ArtifactDeletionCompletionService implements AutoCloseable {
   }
 
   private void finishProjections(ArtifactDeletionJob job, CedarRequestContext context) throws Exception {
-    CedarArtifactId id = CedarArtifactId.build(job.resourceId(), job.resourceType());
+    CedarArtifactId id = artifactId(job);
     nodeIndexingService.removeDocumentFromIndex(id);
+  }
+
+  /** Deletion jobs are recorded only for artifacts, so every job's resource has an artifact identifier. */
+  private static CedarArtifactId artifactId(ArtifactDeletionJob job) {
+    CedarArtifactId id = CedarArtifactId.build(job.resourceId(), job.resourceType());
+    if (id == null) {
+      throw new IllegalStateException("The deletion job for " + job.resourceId() + " has the type "
+          + job.resourceType() + ", which is not an artifact type");
+    }
+    return id;
   }
 
   public synchronized void start() {
@@ -144,7 +154,7 @@ public final class ArtifactDeletionCompletionService implements AutoCloseable {
         try {
           if (!job.artifactDeleted()) {
             String url = cedarConfig.getMicroserviceUrlUtil().getArtifact().getArtifactTypeWithId(
-                job.resourceType(), CedarArtifactId.build(job.resourceId(), job.resourceType()));
+                job.resourceType(), artifactId(job));
             try (ClassicHttpResponse response = new ArtifactServiceClient(cedarConfig).delete(url, admin, job.artifactEtag())) {
               int status = response.getCode();
               String body = response.getEntity() == null ? null

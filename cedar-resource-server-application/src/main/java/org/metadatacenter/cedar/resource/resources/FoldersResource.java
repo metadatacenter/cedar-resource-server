@@ -204,7 +204,8 @@ public class FoldersResource extends AbstractResourceServerResource {
           org.metadatacenter.server.security.model.permission.resource.ResourceCapability.UPDATE_RESOURCE);
       Response invalid = validateFolderReplacement(c, id);
       if (invalid != null) return invalid;
-      JsonNode body = c.request().getRequestBody().asJson();
+      // validateFolderReplacement refused a request without a body.
+      JsonNode body = c.request().getRequestBody().requireJson();
       if (body.has("folderId") || body.has("path")) {
         folderSession.addPathAndParentId(folder);
         String parentId = body.has("folderId")
@@ -355,7 +356,7 @@ public class FoldersResource extends AbstractResourceServerResource {
             .build();
       } else {
         String ifMatch = c.getIfMatchHeader();
-        if (RevisionPreconditionParser.isAbsent(ifMatch)) {
+        if (ifMatch == null || RevisionPreconditionParser.isAbsent(ifMatch)) {
           return CedarResponse.preconditionRequired()
               .message("Deleting a folder requires the ETag returned by GET in If-Match")
               .build();
@@ -520,7 +521,7 @@ public class FoldersResource extends AbstractResourceServerResource {
     name.trim();
     c.must(name).be(NonEmpty);
 
-    String nameV = name.stringValue();
+    String nameV = presentValue(name);
     // test new folder name syntax
     String normalizedName = folderSession.sanitizeName(nameV);
     if (!normalizedName.equals(nameV)) {

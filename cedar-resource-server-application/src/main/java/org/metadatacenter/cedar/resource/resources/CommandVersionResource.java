@@ -154,7 +154,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
 
     ResourceVersion newVersion = null;
     if (!newVersionParam.isEmpty()) {
-      newVersion = ResourceVersion.forValueWithValidation(newVersionParam.stringValue());
+      newVersion = ResourceVersion.forValueWithValidation(presentValue(newVersionParam));
     }
     if (newVersion == null || !newVersion.isValid()) {
       return CedarResponse.badRequest()
@@ -439,7 +439,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
 
     ResourceVersion newVersion = null;
     if (!newVersionParam.isEmpty()) {
-      newVersion = ResourceVersion.forValueWithValidation(newVersionParam.stringValue());
+      newVersion = ResourceVersion.forValueWithValidation(presentValue(newVersionParam));
     }
     if (newVersion == null || !newVersion.isValid()) {
       return CedarResponse.badRequest()
@@ -449,7 +449,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
     }
 
     boolean propagateSharing = Boolean.parseBoolean(propagateSharingString);
-    Optional<String> draftId = draftIdParam.isEmpty() ? Optional.empty() : Optional.of(draftIdParam.stringValue());
+    Optional<String> draftId = draftIdParam.isEmpty() ? Optional.empty() : Optional.of(presentValue(draftIdParam));
 
     return createDraftArtifact(c, aid, newVersion, fid, propagateSharing, newFolderNameString, draftId, null);
   }
@@ -799,7 +799,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
     userMustHaveCapabilityOnArtifact(c, tid, org.metadatacenter.server.security.model.permission.resource.ResourceCapability.READ_RESOURCE);
 
     String ifMatch = c.getIfMatchHeader();
-    if (RevisionPreconditionParser.isAbsent(ifMatch)) {
+    if (ifMatch == null || RevisionPreconditionParser.isAbsent(ifMatch)) {
       return CedarResponse.preconditionRequired()
           .id(tid.getId()).errorKey(CedarErrorKey.ARTIFACT_PRECONDITION_REQUIRED)
           .message("Creating a draft from an edited template requires its original ETag in If-Match")
@@ -814,7 +814,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
     // the identity it will have and whatever is created there can be found again if a step fails.
     CedarArtifactId draftId = draftIdParam.isPresent() && !draftIdParam.get().isBlank()
         ? suppliedArtifactIdentity(DRAFT_ID, draftIdParam.get(), CedarResourceType.TEMPLATE)
-        : CedarArtifactId.build(linkedDataUtil.buildNewLinkedDataId(CedarResourceType.TEMPLATE),
+        : artifactId(linkedDataUtil.buildNewLinkedDataId(CedarResourceType.TEMPLATE),
             CedarResourceType.TEMPLATE);
     var source = ArtifactServerUtil.getSchemaArtifactWithEtagFromArtifactServer(
         CedarResourceType.TEMPLATE, tid, c, cedarConfig, response);
@@ -1156,7 +1156,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
     RestoreOutcome republished = null;
     try {
       returned = artifactRestoreCompletionService != null && artifactRestoreCompletionService().returnToDraft(
-          restoreJob, sourceId, version.getValue(), version.getValue(), c.getCedarUser().getId());
+          restoreJob, sourceId, version.getValue(), version.getValue(), c.requireCedarUser().getId());
     } finally {
       if (!returned) {
         log.error("The failed publication of {} could not be undone in the graph; its published document is "
@@ -1198,7 +1198,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
    * is forbidden whatever role they hold. Every other reason concerns the artifact rather than the
    * caller, such as publishing an artifact that is already published, and is a bad request.
    */
-  private static Response versioningRefusal(CedarErrorKey reason, CedarUntypedSchemaArtifactId aid) {
+  private static Response versioningRefusal(@Nullable CedarErrorKey reason, CedarUntypedSchemaArtifactId aid) {
     CedarResponse.CedarResponseBuilder refusal = reason == CedarErrorKey.VERSIONING_ONLY_BY_OWNER
         ? CedarResponse.forbidden() : CedarResponse.badRequest();
     return refusal.errorKey(reason).parameter("id", aid.getId()).build();

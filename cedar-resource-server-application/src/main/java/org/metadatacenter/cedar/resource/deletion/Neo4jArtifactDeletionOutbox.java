@@ -204,7 +204,7 @@ public final class Neo4jArtifactDeletionOutbox implements AutoCloseable {
     return new ArtifactDeletionJob(
         required(properties, "jobId"),
         required(properties, "resourceId"),
-        CedarResourceType.forValue(required(properties, "resourceType")),
+        resourceType(required(properties, "resourceType")),
         (String) properties.get("artifactEtag"),
         required(properties, "graphSnapshotJson"),
         (String) properties.get("previousVersionId"),
@@ -216,7 +216,7 @@ public final class Neo4jArtifactDeletionOutbox implements AutoCloseable {
     return new ArtifactDeletionJob(
         record.get("jobId").asString(),
         record.get("resourceId").asString(),
-        CedarResourceType.forValue(record.get("resourceType").asString()),
+        resourceType(record.get("resourceType").asString()),
         record.get("artifactEtag").isNull() ? null : record.get("artifactEtag").asString(),
         record.get("graphSnapshotJson").asString(),
         record.get("previousVersionId").isNull() ? null : record.get("previousVersionId").asString(),
@@ -230,6 +230,14 @@ public final class Neo4jArtifactDeletionOutbox implements AutoCloseable {
   }
 
   /** A property every deletion entry is written with. */
+  private static CedarResourceType resourceType(String value) {
+    CedarResourceType type = CedarResourceType.forValue(value);
+    if (type == null) {
+      throw new IllegalStateException("A deletion outbox entry carries the unknown resource type " + value);
+    }
+    return type;
+  }
+
   private static String required(Map<String, Object> properties, String key) {
     if (!(properties.get(key) instanceof String value))
       throw new IllegalStateException("A deletion outbox entry carries no " + key);

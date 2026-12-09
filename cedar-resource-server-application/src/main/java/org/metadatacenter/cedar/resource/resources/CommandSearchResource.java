@@ -55,6 +55,13 @@ public class CommandSearchResource extends AbstractResourceServerResource {
   private static final Logger log = LoggerFactory.getLogger(CommandSearchResource.class);
   private static @Nullable UserService userService;
 
+  private static UserService userService() {
+    UserService service = userService;
+    if (service == null)
+      throw new IllegalStateException("The resource server's user service was not injected");
+    return service;
+  }
+
   private static final String QUEUED_DESCRIPTION =
       " The work is asynchronous, so this answers as soon as the job is queued rather than once it has been "
           + "done: 202, the job, and a Location header naming it under /jobs. A 200 would say "
@@ -99,7 +106,7 @@ public class CommandSearchResource extends AbstractResourceServerResource {
 
     submitValueSetsImportJob(claim.get(), () -> {
       LoadValueSetsOntologyTask task = new LoadValueSetsOntologyTask(cedarConfig);
-      CedarRequestContext cedarAdminRequestContext = CedarRequestContextFactory.fromAdminUser(cedarConfig, userService);
+      CedarRequestContext cedarAdminRequestContext = CedarRequestContextFactory.fromAdminUser(cedarConfig, userService());
       task.loadValueSetsOntology(cedarAdminRequestContext);
     });
 
@@ -223,7 +230,7 @@ public class CommandSearchResource extends AbstractResourceServerResource {
       } else {
         LoadValueSetsOntologyTask loadOntologyTask = new LoadValueSetsOntologyTask(cedarConfig);
         try {
-          CedarRequestContext cedarAdminRequestContext = CedarRequestContextFactory.fromAdminUser(cedarConfig, userService);
+          CedarRequestContext cedarAdminRequestContext = CedarRequestContextFactory.fromAdminUser(cedarConfig, userService());
           loadOntologyTask.loadValueSetsOntology(cedarAdminRequestContext);
           imports.finish(importClaim.get(), null);
         } catch (Exception e) {
@@ -234,7 +241,7 @@ public class CommandSearchResource extends AbstractResourceServerResource {
 
       // 2. REGENERATE SEARCH INDEX
       RegenerateSearchIndexTask regenerateIndexTask = new RegenerateSearchIndexTask(cedarConfig);
-      CedarRequestContext cedarAdminRequestContext = CedarRequestContextFactory.fromAdminUser(cedarConfig, userService);
+      CedarRequestContext cedarAdminRequestContext = CedarRequestContextFactory.fromAdminUser(cedarConfig, userService());
       regenerateIndexTask.regenerateSearchIndex(force, cedarAdminRequestContext, progress);
     });
 
@@ -272,7 +279,7 @@ public class CommandSearchResource extends AbstractResourceServerResource {
 
     submitClaimedIndexJob(IndexJobGuard.Index.SEARCH, claim.get(), "empty search index generation", () -> {
       GenerateEmptySearchIndexTask task = new GenerateEmptySearchIndexTask(cedarConfig);
-      CedarRequestContext cedarAdminRequestContext = CedarRequestContextFactory.fromAdminUser(cedarConfig, userService);
+      CedarRequestContext cedarAdminRequestContext = CedarRequestContextFactory.fromAdminUser(cedarConfig, userService());
       task.generateEmptySearchIndex(cedarAdminRequestContext);
     });
 

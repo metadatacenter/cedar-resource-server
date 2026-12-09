@@ -189,7 +189,11 @@ public class OpenArtifactsResource extends CedarMicroserviceResource {
   private Response readOpen(String id, CedarResourceType type) throws CedarException {
     var anonymous = buildAnonymousRequestContext();
     String resolved = linkedDataUtil.resolveResourceId(type, id.contains("/") ? id : linkedDataUtil.getLinkedDataId(type, id));
+    // Every caller passes an artifact type.
     CedarArtifactId artifactId = CedarArtifactId.build(resolved, type);
+    if (artifactId == null) {
+      throw new IllegalStateException("The type " + type + " is not an artifact type");
+    }
     FolderServiceSession folders = dataServices.getFolderServiceSession(anonymous);
     FolderServerArtifact artifact = folders.findArtifactById(artifactId);
     if (artifact == null) return CedarResponse.notFound().id(artifactId).build();

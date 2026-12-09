@@ -205,7 +205,7 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
                                     List<String> sortList, int limit, String absoluteUrl,
                                     NodeListQueryType nlqt, SearchSharingFilter sharing) throws CedarException {
     ModifiedDateRange modified = pagedSearchQuery.getModified();
-    String userId = c.getCedarUser().getId();
+    String userId = c.requireCedarUser().getId();
     String fingerprint = SearchContinuation.fingerprint(queryString, idString, resourceTypeList,
         pagedSearchQuery.getVersionAsString(), pagedSearchQuery.getPublicationStatusAsString(), categoryId, sortList, modified);
     if (sharing != SearchSharingFilter.ALL) fingerprint += "|sharing=" + sharing.value();
@@ -353,9 +353,17 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
       resources = includesFolders ? folderSession.viewSpecialFolders(limit, offset, sortList, modified) : List.of();
       total = includesFolders ? folderSession.viewSpecialFoldersCount(modified) : 0;
     } else if (nlqt == NodeListQueryType.SEARCH_IS_BASED_ON) {
-      resources = folderSession.searchIsBasedOn(resourceTypeList, CedarTemplateId.build(req.getIsBasedOn()), limit, offset, sortList, modified);
-      total = folderSession.searchIsBasedOnCount(resourceTypeList, CedarTemplateId.build(req.getIsBasedOn()), modified);
+      // The query type is detected from a present isBasedOn.
+      if (isBasedOn == null) {
+        throw new IllegalStateException("An is-based-on search names no template");
+      }
+      resources = folderSession.searchIsBasedOn(resourceTypeList, CedarTemplateId.build(isBasedOn), limit, offset, sortList, modified);
+      total = folderSession.searchIsBasedOnCount(resourceTypeList, CedarTemplateId.build(isBasedOn), modified);
     } else if (nlqt == NodeListQueryType.SEARCH_ID) {
+      // The query type is detected from a present id.
+      if (id == null) {
+        throw new IllegalStateException("An identifier search names no identifier");
+      }
       resources = new ArrayList<>();
       FolderServerResourceExtract found = null;
       FolderServerArtifact resourceById = folderSession.findArtifactById(CedarUntypedArtifactId.build(id));
@@ -431,7 +439,7 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
   private @Nullable FolderServerResourceExtract readableOrRedacted(CedarRequestContext c,
                                                          ResourcePermissionServiceSession permissionSession,
                                                          FolderServerResourceExtract extract) {
-    if (c.getCedarUser().has(CedarPermission.READ_NOT_READABLE_NODE)) {
+    if (c.requireCedarUser().has(CedarPermission.READ_NOT_READABLE_NODE)) {
       return extract;
     }
     if (permissionSession.userHasCapability(extract.getResourceId(),

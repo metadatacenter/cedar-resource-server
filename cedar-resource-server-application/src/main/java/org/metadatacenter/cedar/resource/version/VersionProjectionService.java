@@ -372,7 +372,9 @@ public final class VersionProjectionService implements AutoCloseable {
   private void syncPrevious(FolderServerArtifact artifact,@Nullable String previous) throws Exception {
     CedarConfig config = config();
     var admin=CedarRequestContextFactory.fromAdminUser(config,users());
-    String url=config.getMicroserviceUrlUtil().getArtifact().getArtifactTypeWithId(artifact.getType(),org.metadatacenter.id.CedarArtifactId.build(artifact.getId(),artifact.getType()));
+    var artifactId=org.metadatacenter.id.CedarArtifactId.build(artifact.getId(),artifact.getType());
+    if (artifactId==null) throw new IllegalStateException("The artifact "+artifact.getId()+" has the type "+artifact.getType()+", which is not an artifact type");
+    String url=config.getMicroserviceUrlUtil().getArtifact().getArtifactTypeWithId(artifact.getType(),artifactId);
     var client=new ArtifactServiceClient(config);
     ObjectNode body; String etag;
     try (var response=client.get(url,admin)) {

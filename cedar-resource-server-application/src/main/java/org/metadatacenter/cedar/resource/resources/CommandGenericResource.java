@@ -206,7 +206,7 @@ public class CommandGenericResource extends AbstractResourceServerResource {
     //c.must(c.user()).have(CedarPermission.TEMPLATE_INSTANCE_READ); // XXX Need a permission to convert?
 
     OutputFormatType formatType = OutputFormatTypeDetector.detectFormat(format);
-    JsonNode resourceNode = c.request().getRequestBody().asJson();
+    JsonNode resourceNode = c.request().getRequestBody().requireJson();
 
     return doConvert(resourceNode, formatType);
   }

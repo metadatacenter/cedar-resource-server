@@ -385,7 +385,7 @@ public final class Neo4jArtifactRestoreOutbox implements AutoCloseable {
     return new ArtifactRestoreJob(
         required(properties, "jobId"),
         required(properties, "resourceId"),
-        CedarResourceType.forValue(required(properties, "resourceType")),
+        resourceType(required(properties, "resourceType")),
         required(properties, "preImage"),
         required(properties, "conditionEtag"),
         Boolean.TRUE.equals(properties.get("verbatim")));
@@ -403,7 +403,7 @@ public final class Neo4jArtifactRestoreOutbox implements AutoCloseable {
     return new ArtifactRestoreJob(
         record.get("jobId").asString(),
         record.get("resourceId").asString(),
-        CedarResourceType.forValue(record.get("resourceType").asString()),
+        resourceType(record.get("resourceType").asString()),
         record.get("preImage").asString(),
         record.get("conditionEtag").asString(),
         record.get("verbatim").asBoolean(false));
@@ -415,6 +415,14 @@ public final class Neo4jArtifactRestoreOutbox implements AutoCloseable {
   }
 
   /** A property every restore entry is written with. */
+  private static CedarResourceType resourceType(String value) {
+    CedarResourceType type = CedarResourceType.forValue(value);
+    if (type == null) {
+      throw new IllegalStateException("A restore outbox entry carries the unknown resource type " + value);
+    }
+    return type;
+  }
+
   private static String required(Map<String, Object> properties, String key) {
     if (!(properties.get(key) instanceof String value))
       throw new IllegalStateException("A restore outbox entry carries no " + key);

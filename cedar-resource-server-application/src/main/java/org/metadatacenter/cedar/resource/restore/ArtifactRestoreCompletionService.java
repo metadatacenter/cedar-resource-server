@@ -159,7 +159,12 @@ public final class ArtifactRestoreCompletionService implements AutoCloseable {
   }
 
   private Answer restore(ArtifactRestoreJob job, CedarRequestContext admin) throws Exception {
+    // Restore jobs are recorded only for artifacts.
     CedarArtifactId id = CedarArtifactId.build(job.resourceId(), job.resourceType());
+    if (id == null) {
+      throw new IllegalStateException("The restore job for " + job.resourceId() + " has the type "
+          + job.resourceType() + ", which is not an artifact type");
+    }
     String url = cedarConfig.getMicroserviceUrlUtil().getArtifact()
         .getArtifactTypeWithId(job.resourceType(), id);
     if (job.verbatim()) {

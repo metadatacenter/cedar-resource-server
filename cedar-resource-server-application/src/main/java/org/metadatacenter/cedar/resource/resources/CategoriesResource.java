@@ -203,7 +203,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
     CedarParameter parentCategoryId = requestBody.get(NodeProperty.PARENT_CATEGORY_ID.getValue());
     CedarParameter identifier = requestBody.get(NodeProperty.IDENTIFIER.getValue());
     c.should(categoryName, categoryDescription, parentCategoryId).be(NonNull).otherwiseBadRequest();
-    CedarCategoryId ccParentId = CedarCategoryId.build(parentCategoryId.stringValue());
+    CedarCategoryId ccParentId = CedarCategoryId.build(presentValue(parentCategoryId));
 
     CategoryServiceSession categorySession = dataServices.getCategoryServiceSession(c);
 
@@ -404,7 +404,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
 
     userMustHaveCategoryCapability(c, ccid, CategoryCapability.UPDATE_CATEGORY);
 
-    if (RevisionPreconditionParser.isAbsent(ifMatch)) {
+    if (ifMatch == null || RevisionPreconditionParser.isAbsent(ifMatch)) {
       return CedarResponse.preconditionRequired()
           .message("Updating a category requires the ETag returned by GET in If-Match")
           .build();
@@ -417,9 +417,10 @@ public class CategoriesResource extends AbstractResourceServerResource {
     CedarParameter categoryIdentifier = requestBody.get(NodeProperty.IDENTIFIER.getValue());
     c.should(categoryName, categoryDescription).be(NonNull).otherwiseBadRequest();
 
-    FolderServerCategory sameNameCategory =
-        categorySession.getCategoryByParentAndName(CedarCategoryId.build(existingCategory.getParentCategoryId()),
-            categoryName.stringValue());
+    // The root category has no parent, and no category is stored under a missing parent.
+    String parentId = existingCategory.getParentCategoryId();
+    FolderServerCategory sameNameCategory = parentId == null ? null
+        : categorySession.getCategoryByParentAndName(CedarCategoryId.build(parentId), categoryName.stringValue());
 
     if (sameNameCategory != null && !sameNameCategory.getId().equals(ccid.getId())) {
       return CedarResponse.conflict()
@@ -431,8 +432,9 @@ public class CategoriesResource extends AbstractResourceServerResource {
     }
 
     Map<NodeProperty, String> updateFields = new HashMap<>();
-    updateFields.put(NodeProperty.NAME, categoryName.stringValue());
-    updateFields.put(NodeProperty.NAME_LOWER, categoryName.stringValue().toLowerCase(Locale.ROOT));
+    String name = presentValue(categoryName);
+    updateFields.put(NodeProperty.NAME, name);
+    updateFields.put(NodeProperty.NAME_LOWER, name.toLowerCase(Locale.ROOT));
     updateFields.put(NodeProperty.DESCRIPTION, categoryDescription.stringValue());
     updateFields.put(NodeProperty.IDENTIFIER, categoryIdentifier.stringValue());
     VersionedResource<FolderServerCategory> updatedCategory;
@@ -544,7 +546,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
 
     userMustHaveCategoryCapability(c, ccid, CategoryCapability.UPDATE_CATEGORY);
 
-    if (RevisionPreconditionParser.isAbsent(ifMatch)) {
+    if (ifMatch == null || RevisionPreconditionParser.isAbsent(ifMatch)) {
       return CedarResponse.preconditionRequired()
           .message("Updating a category requires the ETag returned by GET in If-Match")
           .build();
@@ -555,9 +557,10 @@ public class CategoriesResource extends AbstractResourceServerResource {
     String newName = null;
     if (patch.has(NodeProperty.NAME.getValue())) {
       newName = patch.get(NodeProperty.NAME.getValue()).asText();
-      FolderServerCategory sameNameCategory =
-          categorySession.getCategoryByParentAndName(CedarCategoryId.build(existingCategory.getParentCategoryId()),
-              newName);
+      // The root category has no parent, and no category is stored under a missing parent.
+      String parentId = existingCategory.getParentCategoryId();
+      FolderServerCategory sameNameCategory = parentId == null ? null
+          : categorySession.getCategoryByParentAndName(CedarCategoryId.build(parentId), newName);
       if (sameNameCategory != null && !sameNameCategory.getId().equals(ccid.getId())) {
         return CedarResponse.conflict()
             .errorKey(CedarErrorKey.CATEGORY_ALREADY_PRESENT)
@@ -649,7 +652,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
     }
 
     String ifMatch = c.getIfMatchHeader();
-    if (RevisionPreconditionParser.isAbsent(ifMatch)) {
+    if (ifMatch == null || RevisionPreconditionParser.isAbsent(ifMatch)) {
       return CedarResponse.preconditionRequired()
           .message("Deleting a category requires the ETag returned by GET in If-Match")
           .build();
@@ -774,7 +777,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
     }
 
     String ifMatch = c.getIfMatchHeader();
-    if (RevisionPreconditionParser.isAbsent(ifMatch)) {
+    if (ifMatch == null || RevisionPreconditionParser.isAbsent(ifMatch)) {
       return CedarResponse.preconditionRequired()
           .id(categoryId)
           .message("Replacing category permissions requires the ETag returned by GET in If-Match")
@@ -796,7 +799,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
       throw new CedarBackendException(backendCallResult);
     }
 
-    VersionedCategoryPermissions permissions = backendCallResult.getPayload();
+    VersionedCategoryPermissions permissions = payloadOf(backendCallResult);
     return Response.ok()
         .header(HttpHeaders.ETAG, RevisionPreconditionParser.format(permissions.revision()))
         .entity(permissions.content()).build();
@@ -839,7 +842,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
     userMustHaveCategoryCapability(c, categoryId, CategoryCapability.TRANSFER_OWNERSHIP);
 
     String ifMatch = c.getIfMatchHeader();
-    if (RevisionPreconditionParser.isAbsent(ifMatch)) {
+    if (ifMatch == null || RevisionPreconditionParser.isAbsent(ifMatch)) {
       return CedarResponse.preconditionRequired()
           .id(categoryId)
           .message("Transferring category ownership requires the permissions ETag in If-Match")
@@ -850,7 +853,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
     BackendCallResult<VersionedCategoryPermissions> result;
     try {
       result = permissions.transferCategoryOwnership(categoryId,
-          CedarUserId.build(newOwnerIdParam.stringValue()), RevisionPreconditionParser.parse(ifMatch));
+          CedarUserId.build(presentValue(newOwnerIdParam)), RevisionPreconditionParser.parse(ifMatch));
     } catch (RevisionConflictException e) {
       return CedarResponse.status(CedarResponseStatus.PRECONDITION_FAILED)
           .id(categoryId)
@@ -862,7 +865,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
       throw new CedarBackendException(result);
     }
 
-    VersionedCategoryPermissions transferred = result.getPayload();
+    VersionedCategoryPermissions transferred = payloadOf(result);
     return Response.ok(transferred.content())
         .header(HttpHeaders.ETAG, RevisionPreconditionParser.format(transferred.revision()))
         .build();
