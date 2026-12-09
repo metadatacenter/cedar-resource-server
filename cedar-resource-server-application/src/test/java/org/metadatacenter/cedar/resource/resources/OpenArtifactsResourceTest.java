@@ -25,6 +25,7 @@ import org.metadatacenter.util.test.TestAuthUtil;
 import java.net.*;
 import java.net.http.*;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -40,6 +41,13 @@ class OpenArtifactsResourceTest {
     try {
       artifact = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
       artifact.createContext("/", exchange -> {
+        if (!"GET".equals(exchange.getRequestMethod())) {
+          // A reused Surefire fork can still hold pending outbox jobs whose background relay
+          // sends DELETE/POST here; defer them without polluting GET call assertions.
+          exchange.sendResponseHeaders(503, -1);
+          exchange.close();
+          return;
+        }
         calls.incrementAndGet();
         lastPath = exchange.getRequestURI().getRawPath();
         lastAuth = exchange.getRequestHeaders().getFirst("Authorization");
@@ -61,7 +69,9 @@ class OpenArtifactsResourceTest {
   }
   private static final DropwizardTestSupport<ResourceServerConfiguration> SERVER =
       new DropwizardTestSupport<>(ResourceServerApplication.class, ResourceHelpers.resourceFilePath("test-config.yml"));
-  private static final HttpClient CLIENT = HttpClient.newHttpClient();
+  private static final HttpClient CLIENT = HttpClient.newBuilder()
+      .connectTimeout(Duration.ofSeconds(10))
+      .build();
   private static CedarConfig config;
   private static FolderServiceSession folders;
   private static CedarFolderId home, openChild;
@@ -119,14 +129,17 @@ class OpenArtifactsResourceTest {
 
   @Test void preservesArtifactMissingAndUnavailableWithoutRetry() throws Exception {
     var open = create(CedarResourceType.TEMPLATE, openChild);
-    for (int code : List.of(404, 503)) {
-      upstreamStatus.set(code);
-      int before = calls.get();
-      var response = get(CedarResourceType.TEMPLATE, open.getId(), null);
-      assertEquals(code, response.statusCode(), response.body());
-      assertEquals(before + 1, calls.get());
+    try {
+      for (int code : List.of(404, 503)) {
+        upstreamStatus.set(code);
+        int before = calls.get();
+        var response = get(CedarResourceType.TEMPLATE, open.getId(), null);
+        assertEquals(code, response.statusCode(), response.body());
+        assertEquals(before + 1, calls.get());
+      }
+    } finally {
+      upstreamStatus.set(200);
     }
-    upstreamStatus.set(200);
   }
 
   @Test void movingASubtreeOutAndBackRechecksAnonymousReadsAndKeepsDirectGrants() throws Exception {
@@ -239,8 +252,9 @@ class OpenArtifactsResourceTest {
   }
 
   private static HttpResponse<String> getFolder(String id, String auth, String query) throws Exception {
-    var request = HttpRequest.newBuilder(URI.create("http://localhost:" + SERVER.getLocalPort()
-        + "/open/folders/" + URLEncoder.encode(id, StandardCharsets.UTF_8) + query));
+    var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + SERVER.getLocalPort()
+        + "/open/folders/" + URLEncoder.encode(id, StandardCharsets.UTF_8) + query))
+        .timeout(Duration.ofSeconds(30));
     if (auth != null) request.header("Authorization", auth);
     return CLIENT.send(request.GET().build(), HttpResponse.BodyHandlers.ofString());
   }
@@ -276,8 +290,9 @@ class OpenArtifactsResourceTest {
   }
 
   private static HttpResponse<String> get(CedarResourceType type, String id, String auth) throws Exception {
-    var request = HttpRequest.newBuilder(URI.create("http://localhost:" + SERVER.getLocalPort()
-        + "/open/" + type.getPrefix() + "/" + URLEncoder.encode(id, StandardCharsets.UTF_8)));
+    var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + SERVER.getLocalPort()
+        + "/open/" + type.getPrefix() + "/" + URLEncoder.encode(id, StandardCharsets.UTF_8)))
+        .timeout(Duration.ofSeconds(30));
     if (auth != null) request.header("Authorization", auth);
     return CLIENT.send(request.GET().build(), HttpResponse.BodyHandlers.ofString());
   }
