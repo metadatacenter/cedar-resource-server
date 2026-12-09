@@ -212,7 +212,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
     c.must(c.user()).have(updatePermission);
 
     String ifMatch = requireIfMatch ? c.getIfMatchHeader() : null;
-    if (requireIfMatch && RevisionPreconditionParser.isAbsent(ifMatch)) {
+    if (requireIfMatch && (ifMatch == null || RevisionPreconditionParser.isAbsent(ifMatch))) {
       return CedarResponse.preconditionRequired()
           .id(aid.getId())
           .errorKey(CedarErrorKey.ARTIFACT_PRECONDITION_REQUIRED)
@@ -1070,7 +1070,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
       log.warn("The draft {} of a failed command could not be read before its removal", draftId, e);
       return false;
     }
-    if (RevisionPreconditionParser.isAbsent(condition)) {
+    if (condition == null || RevisionPreconditionParser.isAbsent(condition)) {
       return false;
     }
     Response deleted = executeArtifactDelete(c, CedarResourceType.TEMPLATE, draftId, condition);

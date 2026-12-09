@@ -1339,7 +1339,8 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
                                                                  CedarArtifactId artifactId, @Nullable ArtifactPreImage preImage,
                                                                  @Nullable String replacementEtag, boolean verbatim) {
     RestoreOutcome notPutBack = new RestoreOutcome(RestoreOutcome.State.NOT_PUT_BACK, null);
-    if (preImage == null || replacementEtag == null || replacementEtag.isBlank()) {
+    String preImageContent = preImage == null ? null : preImage.content();
+    if (preImageContent == null || replacementEtag == null || replacementEtag.isBlank()) {
       log.error("Failed graph update left {} changed on the artifact server: conditional rollback is unavailable",
           artifactId);
       return notPutBack;
@@ -1350,7 +1351,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
         url += (url.contains("?") ? "&" : "?") + QP_VERBATIM + "=true";
       }
       ClassicHttpResponse rollbackResponse =
-          new ArtifactServiceClient(cedarConfig).put(url, context, preImage.content(), replacementEtag);
+          new ArtifactServiceClient(cedarConfig).put(url, context, preImageContent, replacementEtag);
       int status = rollbackResponse.getCode();
       String body = rollbackResponse.getEntity() == null ? null
           : EntityUtils.toString(rollbackResponse.getEntity(), StandardCharsets.UTF_8);
@@ -1501,7 +1502,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     response.setHeader(HttpHeaders.ETAG, undo.etag());
   }
 
-  private static String withSentence(String message, String sentence) {
+  private static String withSentence(@Nullable String message, String sentence) {
     if (message == null || message.isBlank()) {
       return sentence;
     }
@@ -1760,7 +1761,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
   protected Response executeArtifactDelete(CedarRequestContext c, CedarResourceType resourceType, CedarArtifactId id, @Nullable String ifMatch) throws CedarException {
     // Check delete preconditions
     userMustHaveCapabilityOnArtifact(c, id, ResourceCapability.DELETE_RESOURCE);
-    if (RevisionPreconditionParser.isAbsent(ifMatch)) {
+    if (ifMatch == null || RevisionPreconditionParser.isAbsent(ifMatch)) {
       return CedarResponse.preconditionRequired()
           .id(id.getId())
           .errorKey(CedarErrorKey.ARTIFACT_PRECONDITION_REQUIRED)
@@ -2439,7 +2440,13 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
   protected FolderServerArtifactCurrentUserReport getArtifactReport(CedarRequestContext context, CedarArtifactId artifactId) throws CedarException {
     FolderServiceSession folderSession = dataServices.getFolderServiceSession(context);
     ResourcePermissionServiceSession permissionSession = dataServices.getResourcePermissionServiceSession(context);
-    return GraphDbPermissionReader.getArtifactCurrentUserReport(context, folderSession, permissionSession, artifactId);
+    FolderServerArtifactCurrentUserReport report =
+        GraphDbPermissionReader.getArtifactCurrentUserReport(context, folderSession, permissionSession, artifactId);
+    // The reader answers null only when it is given no identifier.
+    if (report == null) {
+      throw new IllegalStateException("No report was built for the artifact " + artifactId.getId());
+    }
+    return report;
   }
 
   protected Response renameResource(CedarResourceType expectedType, String id, CedarRequestContext c) throws CedarException {

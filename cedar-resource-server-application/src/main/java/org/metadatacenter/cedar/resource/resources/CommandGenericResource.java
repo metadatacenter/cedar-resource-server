@@ -154,7 +154,11 @@ public class CommandGenericResource extends AbstractResourceServerResource {
 
     CedarUser user = CedarUserUtil.createUserFromBlueprint(cedarConfig.getBlueprintUserProfile(), eventUser, CedarSuperRole.NORMAL, cedarConfig,
         null);
-    return userService.createUser(user);
+    CedarUser created = userService.createUser(user);
+    if (created == null) {
+      throw new CedarProcessingException("The user " + user.getId() + " could not be created");
+    }
+    return created;
   }
 
   private void updateHomeFolderId(CedarRequestContext cedarRequestContext, UserService userService, CedarUser user) {

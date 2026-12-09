@@ -184,7 +184,7 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
         break;
     }
 
-    if (permission1 == null) {
+    if (permission1 == null || permission2 == null) {
       return CedarResponse.badRequest()
           .errorKey(CedarErrorKey.UNKNOWN_RESOURCE_TYPE)
           .message("Unknown resource type:" + resourceType.getValue())
@@ -424,7 +424,7 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
         break;
     }
 
-    if (permissionCreate == null) {
+    if (permissionCreate == null || permissionDelete == null) {
       return CedarResponse.badRequest()
           .errorKey(CedarErrorKey.UNKNOWN_RESOURCE_TYPE)
           .message("Unknown resource type:" + sourceResourceType.getValue())
