@@ -160,12 +160,13 @@ public class CommandVersionResource extends AbstractResourceServerResource {
 
   private Response publishArtifact(CedarRequestContext c, CedarUntypedSchemaArtifactId aid,
                                    ResourceVersion newVersion) throws CedarException {
-    return publishArtifact(c, aid, newVersion, null);
+    return publishArtifact(c, aid, newVersion, null, null, true);
   }
 
   private Response publishArtifact(CedarRequestContext c, CedarUntypedSchemaArtifactId aid,
-                                   ResourceVersion newVersion, ArtifactServerUtil.ArtifactContent source) throws CedarException {
-    return publishArtifact(c, aid, newVersion, source, null);
+                                   ResourceVersion newVersion, ArtifactServerUtil.ArtifactContent source,
+                                   AtomicReference<Publication> published) throws CedarException {
+    return publishArtifact(c, aid, newVersion, source, published, false);
   }
 
   /**
@@ -175,7 +176,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
    */
   private Response publishArtifact(CedarRequestContext c, CedarUntypedSchemaArtifactId aid,
                                    ResourceVersion newVersion, ArtifactServerUtil.ArtifactContent source,
-                                   AtomicReference<Publication> published) throws CedarException {
+                                   AtomicReference<Publication> published, boolean requireIfMatch) throws CedarException {
     userMustHaveCapabilityOnArtifact(c, aid, org.metadatacenter.server.security.model.permission.resource.ResourceCapability.READ_RESOURCE);
 
     FolderServerArtifactCurrentUserReport folderServerResourceOld = getArtifactReport(c, aid);
@@ -202,8 +203,26 @@ public class CommandVersionResource extends AbstractResourceServerResource {
     // Check update permission
     c.must(c.user()).have(updatePermission);
 
+    String ifMatch = requireIfMatch ? c.getIfMatchHeader() : null;
+    if (requireIfMatch && RevisionPreconditionParser.isAbsent(ifMatch)) {
+      return CedarResponse.preconditionRequired()
+          .id(aid.getId())
+          .errorKey(CedarErrorKey.ARTIFACT_PRECONDITION_REQUIRED)
+          .message("Publishing an artifact requires its current ETag in If-Match")
+          .build();
+    }
+
     var artifactContent = source != null ? source
         : ArtifactServerUtil.getSchemaArtifactWithEtagFromArtifactServer(resourceType, aid, c, cedarConfig, response);
+    if (requireIfMatch && artifactContent.etag() != null && !artifactContent.etag().isBlank()
+        && !etagMatches(ifMatch, artifactContent.etag())) {
+      return CedarResponse.status(CedarResponseStatus.PRECONDITION_FAILED)
+          .id(aid.getId())
+          .errorKey(CedarErrorKey.ARTIFACT_HAS_MOVED_ON)
+          .parameter("currentETag", artifactContent.etag())
+          .message("The artifact has changed since it was read")
+          .build();
+    }
     String getResponse = artifactContent.content();
     // The graph can refuse to record the publication, and putting its document back is then recorded here.
     AtomicReference<Undo> undo = new AtomicReference<>();
@@ -321,7 +340,12 @@ public class CommandVersionResource extends AbstractResourceServerResource {
               completeVersionProjections(c, relatedVersionIds(aid.getId()));
               FolderServerArtifact updatedResource = folderSession.findArtifactById(aid);
 
-              return Response.ok().entity(updatedResource).build();
+              Response.ResponseBuilder okResp = Response.ok().entity(updatedResource);
+              String publishedEtag = putResponse.getHeaderString(HttpHeaders.ETAG);
+              if (publishedEtag != null && !publishedEtag.isBlank()) {
+                okResp.header(HttpHeaders.ETAG, publishedEtag);
+              }
+              return okResp.build();
             } finally {
               if (!graphUpdated && !supersededWrite) {
                 String publishedEtag = putResponse.getHeaderString(HttpHeaders.ETAG);
@@ -627,6 +651,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
       @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   @Consumes(MediaType.APPLICATION_JSON)
@@ -717,8 +742,13 @@ public class CommandVersionResource extends AbstractResourceServerResource {
       required = true, content = @Content(schema = @Schema(
           implementation = org.metadatacenter.cedar.resource.resources.swaggermodel.PublishCreateDraftTemplateRequest.class)))
   @ApiResponses({
-      @ApiResponse(responseCode = "200", description = "The new draft template",
-          content = @Content(schema = @Schema(ref = "#/components/schemas/ArtifactRecord"))),
+      @ApiResponse(responseCode = "201", description = "The new draft template",
+          content = @Content(schema = @Schema(ref = "#/components/schemas/ArtifactRecord")),
+          headers = {
+              @Header(name = "Location", description = "Canonical resource-server read URL of the new draft template.",
+                  schema = @Schema(type = "string")),
+              @Header(name = "ETag", ref = "#/components/headers/ETag")
+          }),
       @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)),
           description = "The definition or the draft identifier is refused, the request sends the withdrawn "
               + "folder_name or draft_id query parameter, or the template cannot be published, for example "
@@ -728,9 +758,11 @@ public class CommandVersionResource extends AbstractResourceServerResource {
           description = "Only the template's owner may version it, whatever role another user holds "
               + "(versioningOnlyByOwner), and the caller must be able to create in its folder; nothing was published"),
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "409", content = @Content(schema = @Schema(implementation = CedarError.class)),
+          description = "The draft identifier already names an artifact; nothing was published and no draft was created"),
       @ApiResponse(responseCode = "412", content = @Content(schema = @Schema(implementation = CedarError.class)),
-          description = "The source template changed, or the draft identifier already names an artifact; "
-              + "nothing was published and no draft was created"),
+          description = "The source template changed; nothing was published and no draft was created"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
       @ApiResponse(responseCode = "428", content = @Content(schema = @Schema(implementation = CedarError.class)),
           description = "The source template ETag is required in If-Match"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error"),
@@ -901,7 +933,15 @@ public class CommandVersionResource extends AbstractResourceServerResource {
       if (folderName.isPresent() && !folderName.get().isBlank()) {
         createCopyOfInstancesWithNewTemplate(c, tid, newTemplateId, folderName.get());
       }
-      return updateResponse;
+      URI location = uriInfo.getBaseUriBuilder().path(CedarResourceType.TEMPLATE.getPrefix())
+          .path(CedarUrlUtil.urlEncode(linkedDataUtil.resourcePathId(CedarResourceType.TEMPLATE, newTemplateId.getId())))
+          .build();
+      Response.ResponseBuilder createdResp = Response.created(location).entity(updateResponse.getEntity());
+      String etag = updateResponse.getHeaderString(HttpHeaders.ETAG);
+      if (etag != null && !etag.isBlank()) {
+        createdResp.header(HttpHeaders.ETAG, etag);
+      }
+      return createdResp.build();
     } finally {
       if (!complete) {
         undo.set(undoPublicationAndDraft(c, tid, oldVersion, publication.get(), draftId, createdDraft.get(),

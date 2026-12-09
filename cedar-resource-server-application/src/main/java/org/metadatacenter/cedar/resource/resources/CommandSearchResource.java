@@ -184,6 +184,7 @@ public class CommandSearchResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "409", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "A rebuild of this index is already running",
           headers = @Header(name = "Location", description = "Where to poll the running job's status.",
               schema = @Schema(type = "string"))),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   @Consumes(MediaType.APPLICATION_JSON)
@@ -300,7 +301,7 @@ public class CommandSearchResource extends AbstractResourceServerResource {
     ExecutorService executor = null;
     try {
       executor = executors.get();
-      executor.submit(() -> runClaimedIndexJob(index, claim, description, job));
+      executor.execute(() -> runClaimedIndexJob(index, claim, description, job));
     } catch (RuntimeException | Error e) {
       IndexJobGuard.finish(index, claim, e);
       log.error("Could not start {}; released the index claim", description, e);
@@ -331,7 +332,7 @@ public class CommandSearchResource extends AbstractResourceServerResource {
     ExecutorService executor = null;
     try {
       executor = executors.get();
-      executor.submit(() -> runValueSetsImportJob(claim, job));
+      executor.execute(() -> runValueSetsImportJob(claim, job));
     } catch (RuntimeException | Error e) {
       ValueSetsImportStatusManager.getInstance().finish(claim, e);
       log.error("Could not start the value sets ontology import; released the import claim", e);

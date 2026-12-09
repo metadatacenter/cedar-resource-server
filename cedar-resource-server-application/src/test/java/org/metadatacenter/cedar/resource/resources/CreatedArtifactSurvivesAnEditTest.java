@@ -233,7 +233,7 @@ public class CreatedArtifactSurvivesAnEditTest {
 
     HttpResponse<String> drafted = post("/template-drafts/" + encode(sourceId),
         "{\"template\":" + submitted + "}");
-    Assertions.assertEquals(200, drafted.statusCode(), drafted.body());
+    Assertions.assertEquals(201, drafted.statusCode(), drafted.body());
 
     assertSurvivesAnEdit("publish and draft", idOf(drafted), "/templates/");
   }

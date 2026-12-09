@@ -116,9 +116,11 @@ public class CategoriesResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   public Response getAllCategories(
-      @Parameter(description = "How many categories to return, from 1 to 500. Defaults to 100.")
+      @Parameter(description = "How many categories to return, from 1 to 500. Defaults to 100.",
+          schema = @Schema(type = "integer", minimum = "1", maximum = "500", defaultValue = "100"))
       @QueryParam(QP_LIMIT) Optional<Integer> limitParam,
-      @Parameter(description = "How many categories to skip. Defaults to 0.")
+      @Parameter(description = "How many categories to skip. Defaults to 0.",
+          schema = @Schema(type = "integer", minimum = "0", defaultValue = "0"))
       @QueryParam(QP_OFFSET) Optional<Integer> offsetParam) throws CedarException {
 
     CedarRequestContext c = buildRequestContext();
@@ -182,6 +184,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
       @ApiResponse(responseCode = "409", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "A sibling category with the same name already exists"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   @Consumes(MediaType.APPLICATION_JSON)
@@ -364,6 +367,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
       @ApiResponse(responseCode = "409", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "A sibling category already has the requested name"),
       @ApiResponse(responseCode = "412", ref = "#/components/responses/PreconditionFailed"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
       @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
@@ -459,6 +463,142 @@ public class CategoriesResource extends AbstractResourceServerResource {
     return CedarResponse.status(CedarResponseStatus.PRECONDITION_FAILED)
         .message("The category no longer exists, so the conditional update can not be applied")
         .build();
+  }
+
+  @PATCH
+  @Timed
+  @Path("/{id}")
+  @Consumes(org.metadatacenter.constant.HttpConstants.CONTENT_TYPE_APPLICATION_MERGE_PATCH_JSON)
+  @Operation(summary = "Partially update a category",
+      description = "Set one or more of schema:name, schema:description and schema:identifier on a category. "
+          + "Send the ETag returned by GET /categories/{id} in If-Match.",
+      parameters = @Parameter(ref = "#/components/parameters/IfMatch"))
+  @RequestBody(description = "The category properties to change", required = true,
+      content = @Content(schema = @Schema(ref = "#/components/schemas/CategoryPatchRequest")))
+  @ApiResponses({
+      @ApiResponse(responseCode = "200", description = "The updated category and what the current user may do with it",
+          content = @Content(schema = @Schema(ref = "#/components/schemas/CategoryDetails")),
+          headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
+      @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
+      @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
+      @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
+      @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "409", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "A sibling category already has the requested name"),
+      @ApiResponse(responseCode = "412", ref = "#/components/responses/PreconditionFailed"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
+      @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
+      @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
+  })
+  public Response patchCategory(
+      @Parameter(description = "Category UUID, categories/UUID selector, or full stored IRI encoded as one path segment.", required = true)
+      @PathParam(PP_ID) String id) throws CedarException {
+    CedarRequestContext c = buildRequestContext();
+    c.must(c.user()).be(LoggedIn);
+    id = linkedDataUtil.resolveResourceId(CedarResourceType.CATEGORY, id);
+    CedarCategoryId ccid = CedarCategoryId.build(id);
+
+    CedarRequestBody requestBody = c.request().getRequestBody()
+        .mustHaveOnly(NodeProperty.NAME.getValue(), NodeProperty.DESCRIPTION.getValue(),
+            NodeProperty.IDENTIFIER.getValue());
+    JsonNode patch = requestBody.asJson();
+    if (patch == null || !patch.isObject() || patch.isEmpty()) {
+      return CedarResponse.badRequest()
+          .message("Provide at least one of schema:name, schema:description or schema:identifier")
+          .build();
+    }
+    if (patch.has(NodeProperty.NAME.getValue())
+        && (!patch.get(NodeProperty.NAME.getValue()).isTextual()
+            || patch.get(NodeProperty.NAME.getValue()).asText().isBlank())) {
+      return CedarResponse.badRequest()
+          .message("schema:name must be a nonempty string")
+          .build();
+    }
+    if (patch.has(NodeProperty.DESCRIPTION.getValue())
+        && !patch.get(NodeProperty.DESCRIPTION.getValue()).isTextual()
+        && !patch.get(NodeProperty.DESCRIPTION.getValue()).isNull()) {
+      return CedarResponse.badRequest()
+          .message("schema:description must be a string or null")
+          .build();
+    }
+    if (patch.has(NodeProperty.IDENTIFIER.getValue())
+        && !patch.get(NodeProperty.IDENTIFIER.getValue()).isTextual()
+        && !patch.get(NodeProperty.IDENTIFIER.getValue()).isNull()) {
+      return CedarResponse.badRequest()
+          .message("schema:identifier must be a string or null")
+          .build();
+    }
+
+    CategoryServiceSession categorySession = dataServices.getCategoryServiceSession(c);
+    String ifMatch = c.getIfMatchHeader();
+    FolderServerCategory existingCategory = categorySession.getCategoryById(ccid);
+    if (existingCategory == null) {
+      if (!RevisionPreconditionParser.isAbsent(ifMatch)) {
+        return categoryUpdateTargetDeleted();
+      }
+      c.should(existingCategory).be(NonNull).otherwiseNotFound(
+          new CedarErrorPack()
+              .message("The category can not be found by id!")
+              .operation(CedarOperations.lookup(FolderServerCategory.class, "id", ccid.getId()))
+      );
+    }
+
+    userMustHaveCategoryCapability(c, ccid, CategoryCapability.UPDATE_CATEGORY);
+
+    if (RevisionPreconditionParser.isAbsent(ifMatch)) {
+      return CedarResponse.preconditionRequired()
+          .message("Updating a category requires the ETag returned by GET in If-Match")
+          .build();
+    }
+    RevisionPrecondition precondition = RevisionPreconditionParser.parse(ifMatch);
+
+    Map<NodeProperty, String> updateFields = new HashMap<>();
+    String newName = null;
+    if (patch.has(NodeProperty.NAME.getValue())) {
+      newName = patch.get(NodeProperty.NAME.getValue()).asText();
+      FolderServerCategory sameNameCategory =
+          categorySession.getCategoryByParentAndName(CedarCategoryId.build(existingCategory.getParentCategoryId()),
+              newName);
+      if (sameNameCategory != null && !sameNameCategory.getId().equals(ccid.getId())) {
+        return CedarResponse.conflict()
+            .errorKey(CedarErrorKey.CATEGORY_ALREADY_PRESENT)
+            .message("There is already a category with the same name under the parent category")
+            .parameter("name", newName)
+            .parameter("conflictingCategoryId", sameNameCategory.getId())
+            .build();
+      }
+      updateFields.put(NodeProperty.NAME, newName);
+      updateFields.put(NodeProperty.NAME_LOWER, newName.toLowerCase(Locale.ROOT));
+    }
+    if (patch.has(NodeProperty.DESCRIPTION.getValue())) {
+      JsonNode desc = patch.get(NodeProperty.DESCRIPTION.getValue());
+      updateFields.put(NodeProperty.DESCRIPTION, desc.isNull() ? "" : desc.asText());
+    }
+    if (patch.has(NodeProperty.IDENTIFIER.getValue())) {
+      JsonNode ident = patch.get(NodeProperty.IDENTIFIER.getValue());
+      updateFields.put(NodeProperty.IDENTIFIER, ident.isNull() ? null : ident.asText());
+    }
+
+    VersionedResource<FolderServerCategory> updatedCategory;
+    try {
+      updatedCategory = categorySession.updateCategoryById(ccid, updateFields, precondition);
+    } catch (SiblingNameConflictException e) {
+      return siblingNameConflictResponse(newName != null ? newName : existingCategory.getName());
+    } catch (RevisionConflictException e) {
+      return CedarResponse.status(CedarResponseStatus.PRECONDITION_FAILED)
+          .parameter("currentETag", RevisionPreconditionParser.format(e.getCurrentRevision()))
+          .message("The category has been updated since it was read")
+          .build();
+    }
+    if (updatedCategory == null) {
+      return categoryUpdateTargetDeleted();
+    }
+
+    FolderServerCategoryCurrentUserReport updatedCategoryReport = userMustHaveCategoryCapability(
+        c, ccid, CategoryCapability.UPDATE_CATEGORY);
+    ProvenanceNameUtil.addProvenanceDisplayName(updatedCategoryReport);
+
+    return Response.ok().header(HttpHeaders.ETAG, RevisionPreconditionParser.format(updatedCategory.revision()))
+        .entity(updatedCategoryReport).build();
   }
 
   @DELETE
@@ -600,6 +740,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
       @ApiResponse(responseCode = "412", ref = "#/components/responses/PreconditionFailed"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
       @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })

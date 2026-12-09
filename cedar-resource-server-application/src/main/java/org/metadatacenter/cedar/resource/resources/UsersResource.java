@@ -62,9 +62,11 @@ public class UsersResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   public Response findUsers(
-      @Parameter(description = "Page size, from 1 to 500; defaults to 100")
+      @Parameter(description = "Page size, from 1 to 500; defaults to 100",
+          schema = @Schema(type = "integer", minimum = "1", maximum = "500", defaultValue = "100"))
       @QueryParam(QP_LIMIT) Optional<Integer> limit,
-      @Parameter(description = "Rows to skip; defaults to 0")
+      @Parameter(description = "Rows to skip; defaults to 0",
+          schema = @Schema(type = "integer", minimum = "0", defaultValue = "0"))
       @QueryParam(QP_OFFSET) Optional<Integer> offset) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);

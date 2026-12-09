@@ -63,10 +63,12 @@ public class SearchDeepResource extends AbstractSearchResource {
           + "'element', 'template', 'instance'")
       @QueryParam(QP_RESOURCE_TYPES) Optional<String> resourceTypes,
       @Parameter(description = "Version selector. It is only handled for template-fields, template-elements and "
-          + "templates. The allowed values are: 'latest', 'all'")
+          + "templates. The allowed values are: 'latest', 'latest-by-status', 'all'",
+          schema = @Schema(type = "string", allowableValues = {"latest", "latest-by-status", "all"}))
       @QueryParam(QP_VERSION) Optional<String> versionParam,
       @Parameter(description = "Publication status selector. It is only handled for template-fields, template-elements "
-          + "and templates. The allowed values are: 'bibo:draft', 'bibo:published', 'all'")
+          + "and templates. The allowed values are: 'bibo:draft', 'bibo:published', 'all'",
+          schema = @Schema(type = "string", allowableValues = {"bibo:draft", "bibo:published", "all"}))
       @QueryParam(QP_PUBLICATION_STATUS) Optional<String> publicationStatusParam,
       @Parameter(description = "Template identifier. The search returns the instances of this template. It applies "
           + "no other selector or filter, so a request that also passes a text query in 'q', 'resource_types', an "
@@ -77,17 +79,20 @@ public class SearchDeepResource extends AbstractSearchResource {
           + "order on that field. The allowed values are: 'name', 'lastUpdatedOnTS', 'createdOnTS', 'foldersFirst'. "
           + "Prepend 'foldersFirst,' to group folders before artifacts, followed by the desired field and direction.")
       @QueryParam(QP_SORT) Optional<String> sortParam,
-      @Parameter(description = "How many resources to return, from 1 to 500. Defaults to 100.")
+      @Parameter(description = "How many resources to return, from 1 to 500. Defaults to 100.",
+          schema = @Schema(type = "integer", minimum = "1", maximum = "500", defaultValue = "100"))
       @QueryParam(QP_LIMIT) Optional<Integer> limitParam,
       @Parameter(description = "How many resources to skip. Defaults to 0. This call walks to the offset a page at a time, so a "
-          + "configured maximum bounds the walk; a larger offset is refused with a 400.")
+          + "configured maximum bounds the walk; a larger offset is refused with a 400.",
+          schema = @Schema(type = "integer", minimum = "0", defaultValue = "0"))
       @QueryParam(QP_OFFSET) Optional<Integer> offsetParam,
       @Parameter(description = "Sharing modifier for the search. Only the artifacts and folder matching the criteria will "
           + "be returned. With category_id, both filters are applied before sorting, pagination and totalCount, "
           + "whether q is omitted or q=*.")
       @QueryParam(QP_SHARING) Optional<String> sharing,
       @Parameter(description = "Search mode. The only value currently supported is 'special-folders'. If passed, the "
-          + "list of special folders will be returned ('/Shared', etc.)")
+          + "list of special folders will be returned ('/Shared', etc.)",
+          schema = @Schema(type = "string", allowableValues = {"special-folders"}))
       @QueryParam(QP_MODE) Optional<String> mode,
       @Parameter(description = "Category Id. All the artifacts in the given category will be returned.")
       @QueryParam(QP_CATEGORY_ID) Optional<String> categoryIdParam,

@@ -62,6 +62,7 @@ public class TemplateFieldsResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
       @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   public Response createTemplateField(
@@ -144,8 +145,6 @@ public class TemplateFieldsResource extends AbstractResourceServerResource {
   })
   public Response getTemplateFieldDownload(
       @Parameter(description = "Template Field identifier.", required = true) @PathParam(PP_ID) String id,
-      @Parameter(description = "Desired output format: 'application/json' or 'application/yaml'.")
-      @HeaderParam("Accept") String acceptHeader,
       @Parameter(description = "When downloading YAML, produce a compact representation.")
       @QueryParam(QP_COMPACT) Optional<Boolean> compactParam) throws CedarException {
     CedarRequestContext c = buildRequestContext();
@@ -208,6 +207,7 @@ public class TemplateFieldsResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
       @ApiResponse(responseCode = "412", ref = "#/components/responses/PreconditionFailed"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
       @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
@@ -239,7 +239,7 @@ public class TemplateFieldsResource extends AbstractResourceServerResource {
   @PATCH
   @Timed
   @Path("/{id}")
-  @Consumes({jakarta.ws.rs.core.MediaType.APPLICATION_JSON, org.metadatacenter.constant.HttpConstants.CONTENT_TYPE_APPLICATION_MERGE_PATCH_JSON})
+  @Consumes(org.metadatacenter.constant.HttpConstants.CONTENT_TYPE_APPLICATION_MERGE_PATCH_JSON)
   @Produces(jakarta.ws.rs.core.MediaType.APPLICATION_JSON)
   @Operation(summary = "Change the name, description or open state of a template field", description = "Set schema:name and/or schema:description, or expose the template field through OpenView, or "
       + "withdraw it, with {\"isOpen\": true} or {\"isOpen\": false}. Use the ETag returned by GET /template-fields/{id}/details.",
@@ -256,6 +256,7 @@ public class TemplateFieldsResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
       @ApiResponse(responseCode = "412", ref = "#/components/responses/PreconditionFailed"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
       @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
@@ -345,6 +346,7 @@ public class TemplateFieldsResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
       @ApiResponse(responseCode = "412", ref = "#/components/responses/PreconditionFailed"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
       @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
@@ -392,7 +394,7 @@ public class TemplateFieldsResource extends AbstractResourceServerResource {
   @Operation(summary = "Get a list of versions of a template field", description = "Get a list of versions of a template field.", tags = {"Template Fields", "Resource Report", "Versioning"})
   @ApiResponses({
       @ApiResponse(responseCode = "200", description = "The template field's versions, newest first",
-          content = @Content(schema = @Schema(ref = "#/components/schemas/ResourceListResponse"))),
+          content = @Content(schema = @Schema(ref = "#/components/schemas/VersionListResponse"))),
       @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
       @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
@@ -427,6 +429,7 @@ public class TemplateFieldsResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "403", description = "Forbidden", content = @Content(schema = @Schema(implementation = CedarError.class))),
       @ApiResponse(responseCode = "404", description = "Resource not found", content = @Content(schema = @Schema(implementation = CedarError.class))),
       @ApiResponse(responseCode = "412", ref = "#/components/responses/PreconditionFailed"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
       @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
       @ApiResponse(responseCode = "500", description = "Internal server error", content = @Content(schema = @Schema(implementation = CedarError.class)))
   })
@@ -438,11 +441,14 @@ public class TemplateFieldsResource extends AbstractResourceServerResource {
   @Timed
   @Path("/{id}/publication")
   @Operation(summary = "Publish artifact.", description = "Publish artifact. The 'bibo:status' of the artifact will be changed from 'bibo:draft' to "
-          + "'bibo:published'. The 'pav:version' will be also set.", tags = {"Validation", "Command", "Versioning"})
+          + "'bibo:published'. The 'pav:version' will be also set. Send the ETag returned by GET /template-fields/{id} in If-Match.",
+      tags = {"Validation", "Command", "Versioning"},
+      parameters = @Parameter(ref = "#/components/parameters/IfMatch"))
   @RequestBody(description = "Info about the publishing process", required = true, content = @Content(schema = @Schema(implementation = org.metadatacenter.cedar.resource.resources.swaggermodel.PublishArtifactRequest.class)))
   @ApiResponses({
       @ApiResponse(responseCode = "200", description = "The published artifact",
-          content = @Content(schema = @Schema(ref = "#/components/schemas/ArtifactRecord"))),
+          content = @Content(schema = @Schema(ref = "#/components/schemas/ArtifactRecord")),
+          headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
       @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
       @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)),
@@ -450,6 +456,9 @@ public class TemplateFieldsResource extends AbstractResourceServerResource {
               + "(versioningOnlyByOwner). A caller who cannot read the artifact, or lacks the permission to "
               + "update artifacts of its type, is also refused."),
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "412", ref = "#/components/responses/PreconditionFailed"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
+      @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   @Consumes(MediaType.APPLICATION_JSON)
@@ -460,16 +469,21 @@ public class TemplateFieldsResource extends AbstractResourceServerResource {
   @Timed
   @Path("/{id}/annotations")
   @Operation(summary = "Set the DOI of an artifact", description = "Set the DOI annotation of an artifact. The user must have the updateResource capability on the artifact. The "
-          + "resource type must support DOIs, and an existing DOI can not be altered.")
+          + "resource type must support DOIs, and an existing DOI can not be altered. Send the ETag returned by GET /template-fields/{id} in If-Match.",
+      parameters = @Parameter(ref = "#/components/parameters/IfMatch"))
   @RequestBody(description = "The artifact and the DOI to record", required = true,
       content = @Content(schema = @Schema(implementation = org.metadatacenter.cedar.resource.resources.swaggermodel.SetDoiRequest.class)))
   @ApiResponses({
       @ApiResponse(responseCode = "200", description = "The artifact, carrying its DOI",
-          content = @Content(schema = @Schema(ref = "#/components/schemas/ArtifactRecord"))),
+          content = @Content(schema = @Schema(ref = "#/components/schemas/ArtifactRecord")),
+          headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
       @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
       @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "412", ref = "#/components/responses/PreconditionFailed"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
+      @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   @Consumes(MediaType.APPLICATION_JSON)

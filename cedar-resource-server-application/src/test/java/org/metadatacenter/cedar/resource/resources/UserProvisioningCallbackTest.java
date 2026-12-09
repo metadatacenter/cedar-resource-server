@@ -98,7 +98,7 @@ public class UserProvisioningCallbackTest {
     Assertions.assertNull(users.findUser(newcomer.getResourceId()), "the user should not exist yet");
 
     HttpResponse<String> first = callback(newcomer, cedarConfig.getKeycloakConfig().getResource());
-    Assertions.assertEquals(201, first.statusCode(), first.body());
+    Assertions.assertEquals(204, first.statusCode(), first.body());
 
     CedarUser created = users.findUser(newcomer.getResourceId());
     Assertions.assertNotNull(created, "the login should have created the user record");
@@ -114,7 +114,7 @@ public class UserProvisioningCallbackTest {
         "the login should have made the user a member of Everybody");
 
     HttpResponse<String> second = callback(newcomer, cedarConfig.getKeycloakConfig().getResource());
-    Assertions.assertEquals(201, second.statusCode(), second.body());
+    Assertions.assertEquals(204, second.statusCode(), second.body());
 
     CedarUser afterSecondLogin = users.findUser(newcomer.getResourceId());
     Assertions.assertEquals(JsonMapper.STRICT_MAPPER.writeValueAsString(created),
@@ -126,18 +126,36 @@ public class UserProvisioningCallbackTest {
         "a second login must not add a second membership of Everybody");
   }
 
-  /** A login through another Keycloak client, such as the account console, provisions nothing. */
+  /**
+   * A login forwarded by the Keycloak listener for another provisioning client (such as cedar-e2e,
+   * marked with cedar.provision-users=true in development) provisions the user too.
+   */
   @Test
-  public void aLoginThroughAnotherClientProvisionsNothing() throws Exception {
+  public void aLoginThroughAnotherProvisioningClientProvisionsTheAccount() throws Exception {
+    CedarUserExtract observer = new CedarUserExtract(
+        cedarConfig.getLinkedDataUtil().getUserId(UUID.randomUUID().toString()), "Search", "Observer",
+        "search.observer@example.org");
+
+    HttpResponse<String> response = callback(observer, "cedar-e2e");
+
+    Assertions.assertEquals(204, response.statusCode(), response.body());
+    CedarUser provisioned = users.findUser(observer.getResourceId());
+    Assertions.assertNotNull(provisioned, "a login through a realm-marked provisioning client should create the user record");
+    Assertions.assertNotNull(provisioned.getHomeFolderId(), "the provisioned user should have a home folder");
+  }
+
+  /** An event naming no client provisions nothing. */
+  @Test
+  public void anEventWithoutAClientProvisionsNothing() throws Exception {
     CedarUserExtract stranger = new CedarUserExtract(
-        cedarConfig.getLinkedDataUtil().getUserId(UUID.randomUUID().toString()), "Other", "Client",
-        "other.client@example.org");
+        cedarConfig.getLinkedDataUtil().getUserId(UUID.randomUUID().toString()), "No", "Client",
+        "no.client@example.org");
 
-    HttpResponse<String> response = callback(stranger, "account-console");
+    HttpResponse<String> response = callback(stranger, null);
 
-    Assertions.assertEquals(201, response.statusCode(), response.body());
+    Assertions.assertEquals(204, response.statusCode(), response.body());
     Assertions.assertNull(users.findUser(stranger.getResourceId()),
-        "a login through another client should not create a user record");
+        "an event without a clientId should not create a user record");
   }
 
   /**
@@ -158,7 +176,7 @@ public class UserProvisioningCallbackTest {
 
     HttpResponse<String> response = post(body);
 
-    Assertions.assertEquals(201, response.statusCode(), response.body());
+    Assertions.assertEquals(204, response.statusCode(), response.body());
     CedarUser provisioned = users.findUser(named.getResourceId());
     Assertions.assertNotNull(provisioned, "the listener's login should provision the user it names");
     Assertions.assertEquals("ada@example.org", provisioned.getEmail());
@@ -175,6 +193,7 @@ public class UserProvisioningCallbackTest {
 
   /** The body CEDAR's Keycloak event listener posts: Keycloak's login event, and the user it concerns. */
   private static HttpResponse<String> callback(CedarUserExtract user, String clientId) throws Exception {
+    String clientIdJson = clientId == null ? "null" : "\"" + clientId + "\"";
     String body = """
         {
           "event": {
@@ -182,7 +201,7 @@ public class UserProvisioningCallbackTest {
             "time": 1790000000000,
             "type": "LOGIN",
             "realmId": "CEDAR",
-            "clientId": "%s",
+            "clientId": %s,
             "userId": "%s",
             "sessionId": "%s",
             "ipAddress": "127.0.0.1",
@@ -191,7 +210,7 @@ public class UserProvisioningCallbackTest {
           },
           "eventUser": %s
         }
-        """.formatted(UUID.randomUUID(), clientId, UUID.randomUUID(), UUID.randomUUID(), user.getEmail(),
+        """.formatted(UUID.randomUUID(), clientIdJson, UUID.randomUUID(), UUID.randomUUID(), user.getEmail(),
         JsonMapper.STRICT_MAPPER.writeValueAsString(user));
     return post(body);
   }

@@ -207,6 +207,39 @@ components:
           additionalProperties:
             type: string
       additionalProperties: false
+    VersionListResponse:
+      type: object
+      description: Unpaged version history of a schema artifact, newest first.
+      required:
+        - resources
+        - totalCount
+        - nodeListQueryType
+        - request
+        - '@context'
+      properties:
+        resources:
+          type: array
+          items:
+            $ref: '#/components/schemas/ResourceSummary'
+        totalCount:
+          type: integer
+          format: int64
+        nodeListQueryType:
+          type: string
+        request:
+          type: object
+          required:
+            - id
+          properties:
+            id:
+              type: string
+              format: uri
+          additionalProperties: false
+        '@context':
+          type: object
+          additionalProperties:
+            type: string
+      additionalProperties: false
     ResourceListResponse:
       type: object
       description: |
@@ -580,8 +613,8 @@ components:
         The parent folder, and the name and description of the folder to create. Name the parent
         either by identifier or by path, not both.
       required:
-        - name
-        - description
+        - 'schema:name'
+        - 'schema:description'
       properties:
         folderId:
           type: string
@@ -590,9 +623,10 @@ components:
         path:
           type: string
           description: Normalized path of the parent folder, as an alternative to folderId.
-        name:
+        'schema:name':
           type: string
-        description:
+          minLength: 1
+        'schema:description':
           type: string
       additionalProperties: false
     FolderReplaceRequest:
@@ -603,8 +637,8 @@ components:
         Creation requires folderId or path. On replacement, a supplied parent must be the current
         parent: moving is a separate command. Optional @id must equal the resolved path identity.
       required:
-        - name
-        - description
+        - 'schema:name'
+        - 'schema:description'
       properties:
         '@id':
           type: string
@@ -615,11 +649,28 @@ components:
           description: Parent selector folders/<uuid> or its full IRI.
         path:
           type: string
-        name:
+        'schema:name':
           type: string
           minLength: 1
-        description:
+        'schema:description':
           type: string
+      additionalProperties: false
+    CategoryPatchRequest:
+      type: object
+      description: Partial update for a category's name, description and/or identifier.
+      minProperties: 1
+      properties:
+        'schema:name':
+          type: string
+          minLength: 1
+        'schema:description':
+          type: string
+          nullable: true
+          description: Null or empty string clears the description.
+        'schema:identifier':
+          type: string
+          nullable: true
+          description: Null clears the external identifier.
       additionalProperties: false
     RenameRequest:
       type: object
@@ -1171,18 +1222,32 @@ components:
               type: string
             email:
               type: string
-    ValidationRequest:
-      type: object
+    ValidationTarget:
       description: |
-        The artifact to validate. A template, element, field or instance is sent as itself, so its
-        own keys are the top-level keys. An instance can instead be paired with the template to
-        validate it against, as `schema` and `instance` together.
+        What POST /artifact-validations/{resource_type} accepts as JSON: an artifact, or an instance together with the
+        template to validate it against. The composite form is a JSON convenience rather than an
+        artifact, so it has no YAML equivalent.
+      oneOf:
+        - $ref: '#/components/schemas/ArtifactDocument'
+        - $ref: '#/components/schemas/InstanceWithSchema'
+    InstanceWithSchema:
+      type: object
+      description: An instance and the template it is validated against.
+      required:
+        - instance
       properties:
         schema:
-          $ref: '#/components/schemas/SchemaArtifactDocument'
+          allOf:
+            - $ref: '#/components/schemas/ArtifactDocument'
+          description: |
+            The template to validate the instance against. It is validated first, and a template
+            that does not itself pass is reported in place of the instance. Omitting it validates
+            the instance against the stored template it names.
         instance:
-          $ref: '#/components/schemas/InstanceArtifactDocument'
-      additionalProperties: true
+          allOf:
+            - $ref: '#/components/schemas/ArtifactDocument'
+          description: The instance to validate.
+      additionalProperties: false
   headers:
     ETag:
       description: Strong validator for the returned representation and its stored revision.

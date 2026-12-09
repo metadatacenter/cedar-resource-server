@@ -488,7 +488,7 @@ public class CommandVersionResourceTest {
     Map<String, Integer> answers = Map.of(
         "https://repo.metadatacenter.orgx/template-fields/" + UUID.randomUUID(), 400,
         "draft-of-the-fixture", 400,
-        templateId.getId(), 412);
+        templateId.getId(), 409);
     for (Map.Entry<String, Integer> answer : answers.entrySet()) {
       String body = "{\"@id\":\"" + draftStatusMismatchTemplateId.getId()
           + "\",\"newVersion\":\"1.0.1\",\"folderId\":\"" + homeFolderId.getId()
@@ -982,6 +982,7 @@ public class CommandVersionResourceTest {
     var request = HttpRequest.newBuilder().uri(URI.create("http://localhost:" + SERVER.getLocalPort() + "/"
         + org.metadatacenter.id.CedarResourceAddress.selector(id) + "/publication"))
         .header("Authorization", authorization).header("Content-Type", "application/json")
+        .header("If-Match", "*")
         .header(CedarHeaderParameters.GLOBAL_REQUEST_ID_KEY, nextRequestId())
         .method("PATCH", HttpRequest.BodyPublishers.ofString(patch.toString())).build();
     return CLIENT.send(request, HttpResponse.BodyHandlers.ofString());

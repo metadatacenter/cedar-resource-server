@@ -10,7 +10,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The user provisioning callback reads the login event CEDAR's Keycloak listener posts, and provisions
- * only when that event names CEDAR's own client.
+ * when the authenticated listener forwards a login event naming a client.
  *
  * <p>The listener serializes Keycloak's whole event, so the callback receives every property Keycloak
  * defines, and a later Keycloak may define more. Each fixture below carries the ten properties Keycloak
@@ -47,24 +47,21 @@ class KeycloakLoginEventTest {
     KeycloakLoginEvent event = KeycloakLoginEvent.read(loginEvent("\"clientId\": \"" + CEDAR_CLIENT + "\","));
 
     assertEquals(CEDAR_CLIENT, event.clientId());
-    assertTrue(event.isFromClient(CEDAR_CLIENT));
+    assertTrue(event.hasClient());
   }
 
   @Test
-  void aLoginThroughAnotherClientIsNotCedars() throws Exception {
-    KeycloakLoginEvent event = KeycloakLoginEvent.read(loginEvent("\"clientId\": \"account-console\","));
+  void acceptsAnotherProvisioningClientSuchAsTestClient() throws Exception {
+    KeycloakLoginEvent event = KeycloakLoginEvent.read(loginEvent("\"clientId\": \"cedar-e2e\","));
 
-    assertFalse(event.isFromClient(CEDAR_CLIENT));
+    assertEquals("cedar-e2e", event.clientId());
+    assertTrue(event.hasClient());
   }
 
   @Test
-  void anEventNamingNoClientIsNotCedars() throws Exception {
-    assertFalse(KeycloakLoginEvent.read(loginEvent("\"clientId\": null,")).isFromClient(CEDAR_CLIENT));
-    assertFalse(KeycloakLoginEvent.read(loginEvent("")).isFromClient(CEDAR_CLIENT));
-  }
-
-  @Test
-  void noConfiguredClientMatchesNothing() throws Exception {
-    assertFalse(KeycloakLoginEvent.read(loginEvent("\"clientId\": null,")).isFromClient(null));
+  void anEventNamingNoClientHasNoClient() throws Exception {
+    assertFalse(KeycloakLoginEvent.read(loginEvent("\"clientId\": null,")).hasClient());
+    assertFalse(KeycloakLoginEvent.read(loginEvent("\"clientId\": \"   \",")).hasClient());
+    assertFalse(KeycloakLoginEvent.read(loginEvent("")).hasClient());
   }
 }

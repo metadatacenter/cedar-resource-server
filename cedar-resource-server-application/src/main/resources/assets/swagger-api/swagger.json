@@ -3,7 +3,7 @@
   "info" : {
     "description" : "Better Metadata - Better Science\n\nFolders and artifacts use type-qualified selectors: `folders/<uuid>`, `templates/<uuid>`,\n`template-elements/<uuid>`, `template-fields/<uuid>`, or `template-instances/<uuid>`.\nTyped routes include the type once, for example `/templates/<uuid>`. Query parameters and\ncommand-body selectors retain the type, including folder parameters. Percent-encoded full\nIRIs remain accepted for compatibility. Stored document identities and references remain\nfull IRIs; legacy repository hosts must remain absolute until their data is migrated.\n\nMutable resources use strong ETags for optimistic concurrency. Read the resource (or its\npermissions) and send the returned ETag in `If-Match` when replacing or deleting it. A missing\nrequired precondition returns 428; a stale or malformed validator returns 412. `If-Match: *`\naccepts whichever revision currently exists and therefore deliberately gives up lost-update\nprotection. Comma-separated strong validators are also accepted. Representation suffixes such\nas `\"7-json\"`, `\"7-yaml\"`, and `\"7-resource-record\"` identify different bytes of the same\nstored revision and are valid write preconditions.\n\nListings page by `limit` and `offset`. The limit defaults to 100 and may be at most 500; a\nlarger one is refused with 400. Each page carries `totalCount`, `currentOffset` and `paging`,\nthe links to the first, previous, next and last pages, keyed by relation. A relation with no\npage is absent.\n\n`/search-deep` with `continuation` is the exception. It is a walk through one snapshot of the\nsearch index rather than an offset-paged listing. Pass `continuation=start` for the first page,\nthen the `continuation` each answer carries, until an answer carries none. Its `paging` holds\nonly `first` and `next`, and the `next` link carries the continuation rather than an offset.\n\nSee the [CEDAR REST APIs guide](https://metadatacenter.readthedocs.io/en/latest/developer-guide/cedar-rest-apis/)\nfor authentication, request examples, and complete ETag guidance.\n",
     "title" : "CEDAR Resource Server API",
-    "version" : "3.0.1"
+    "version" : "3.0.2"
   },
   "tags" : [ {
     "name" : "Templates"
@@ -49,7 +49,8 @@
           "in" : "query",
           "name" : "format",
           "schema" : {
-            "type" : "string"
+            "type" : "string",
+            "enum" : [ "jsonld", "json", "rdf-nquad" ]
           }
         } ],
         "requestBody" : {
@@ -120,6 +121,16 @@
             },
             "description" : "Not found"
           },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
           "500" : {
             "content" : {
               "application/json" : {
@@ -156,17 +167,17 @@
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/ValidationRequest"
+                "$ref" : "#/components/schemas/ValidationTarget"
               }
             },
             "application/x-yaml" : {
               "schema" : {
-                "$ref" : "#/components/schemas/ValidationRequest"
+                "$ref" : "#/components/schemas/ValidationTarget"
               }
             },
             "application/yaml" : {
               "schema" : {
-                "$ref" : "#/components/schemas/ValidationRequest"
+                "$ref" : "#/components/schemas/ValidationTarget"
               }
             }
           },
@@ -224,6 +235,16 @@
             },
             "description" : "Not found"
           },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
           "500" : {
             "content" : {
               "application/json" : {
@@ -252,7 +273,10 @@
           "name" : "limit",
           "schema" : {
             "type" : "integer",
-            "format" : "int32"
+            "format" : "int64",
+            "default" : 100,
+            "maximum" : 500,
+            "minimum" : 1
           }
         }, {
           "description" : "How many categories to skip. Defaults to 0.",
@@ -260,7 +284,9 @@
           "name" : "offset",
           "schema" : {
             "type" : "integer",
-            "format" : "int32"
+            "format" : "int64",
+            "default" : 0,
+            "minimum" : 0
           }
         } ],
         "responses" : {
@@ -411,6 +437,16 @@
               }
             },
             "description" : "A sibling category with the same name already exists"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
           },
           "500" : {
             "content" : {
@@ -754,6 +790,131 @@
         "summary" : "Get a category",
         "tags" : [ "Categories" ]
       },
+      "patch" : {
+        "description" : "Set one or more of schema:name, schema:description and schema:identifier on a category. Send the ETag returned by GET /categories/{id} in If-Match.",
+        "operationId" : "patchCategory",
+        "parameters" : [ {
+          "$ref" : "#/components/parameters/IfMatch"
+        }, {
+          "description" : "Category UUID, categories/UUID selector, or full stored IRI encoded as one path segment.",
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/merge-patch+json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/CategoryPatchRequest"
+              }
+            }
+          },
+          "description" : "The category properties to change",
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CategoryDetails"
+                }
+              }
+            },
+            "description" : "The updated category and what the current user may do with it",
+            "headers" : {
+              "ETag" : {
+                "$ref" : "#/components/headers/ETag",
+                "style" : "simple"
+              }
+            }
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Bad request"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unauthorized"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Forbidden"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Not found"
+          },
+          "409" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "A sibling category already has the requested name"
+          },
+          "412" : {
+            "$ref" : "#/components/responses/PreconditionFailed"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
+          "428" : {
+            "$ref" : "#/components/responses/PreconditionRequired"
+          },
+          "500" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Internal server error"
+          }
+        },
+        "security" : [ {
+          "api_key" : [ ]
+        } ],
+        "summary" : "Partially update a category",
+        "tags" : [ "Categories" ]
+      },
       "put" : {
         "description" : "Update a category.",
         "operationId" : "updateCategory",
@@ -848,6 +1009,16 @@
           },
           "412" : {
             "$ref" : "#/components/responses/PreconditionFailed"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
           },
           "428" : {
             "$ref" : "#/components/responses/PreconditionRequired"
@@ -1137,6 +1308,16 @@
           "412" : {
             "$ref" : "#/components/responses/PreconditionFailed"
           },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
           "428" : {
             "$ref" : "#/components/responses/PreconditionRequired"
           },
@@ -1224,6 +1405,16 @@
             },
             "description" : "Not found"
           },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
           "500" : {
             "content" : {
               "application/json" : {
@@ -1258,8 +1449,8 @@
           "required" : true
         },
         "responses" : {
-          "201" : {
-            "description" : "The user's objects were provisioned. The response carries no body."
+          "204" : {
+            "description" : "The user's objects were provisioned."
           },
           "400" : {
             "content" : {
@@ -1301,6 +1492,16 @@
             },
             "description" : "Not found"
           },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
           "500" : {
             "content" : {
               "application/json" : {
@@ -1321,7 +1522,7 @@
     },
     "/command/copy-artifact-to-folder" : {
       "post" : {
-        "description" : "Copy artifact to a given folder. A copy of the given artifact will be created in the given folder, with a new name. Only artifacts (fields, elements, templates, instances) can be copied. The caller may choose the copy's identifier in copyId; an identifier already in use is refused with 412 before anything is written, so repeating a copy whose answer was lost cannot make a second one.",
+        "description" : "Copy artifact to a given folder. A copy of the given artifact will be created in the given folder, with a new name. Only artifacts (fields, elements, templates, instances) can be copied. The caller may choose the copy's identifier in copyId; an identifier already in use is refused with 409 before anything is written, so repeating a copy whose answer was lost cannot make a second one.",
         "operationId" : "copyResourceToFolder",
         "requestBody" : {
           "content" : {
@@ -1335,9 +1536,6 @@
           "required" : true
         },
         "responses" : {
-          "200" : {
-            "description" : "Reached only when the artifact server returns no entity for the copy, which leaves nothing to return. The response carries no body."
-          },
           "201" : {
             "content" : {
               "application/json" : {
@@ -1397,7 +1595,7 @@
             },
             "description" : "Not found"
           },
-          "412" : {
+          "409" : {
             "content" : {
               "application/json" : {
                 "schema" : {
@@ -1406,6 +1604,16 @@
               }
             },
             "description" : "The identifier in copyId already names an artifact; nothing was written"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
           },
           "500" : {
             "content" : {
@@ -1437,7 +1645,7 @@
     },
     "/command/create-draft-artifact" : {
       "post" : {
-        "description" : "Create draft artifact out of a published artifact. A new artifact will be created in the supplied folder. The version of the new artifact must be set, and must follow the current published version. The sharing settings of the old artifact can be copied over to the new artifact. The caller may choose the draft's identifier in draftId; an identifier already in use is refused with 412 before anything is written, so repeating a request whose answer was lost cannot make a second draft.",
+        "description" : "Create draft artifact out of a published artifact. A new artifact will be created in the supplied folder. The version of the new artifact must be set, and must follow the current published version. The sharing settings of the old artifact can be copied over to the new artifact. The caller may choose the draft's identifier in draftId; an identifier already in use is refused with 409 before anything is written, so repeating a request whose answer was lost cannot make a second draft.",
         "operationId" : "createDraftArtifact",
         "requestBody" : {
           "content" : {
@@ -1451,9 +1659,6 @@
           "required" : true
         },
         "responses" : {
-          "200" : {
-            "description" : "Reached only when the artifact server returns no entity for the draft, which leaves nothing to return. The response carries no body."
-          },
           "201" : {
             "content" : {
               "application/json" : {
@@ -1513,7 +1718,7 @@
             },
             "description" : "Not found"
           },
-          "412" : {
+          "409" : {
             "content" : {
               "application/json" : {
                 "schema" : {
@@ -1522,6 +1727,16 @@
               }
             },
             "description" : "The identifier in draftId already names an artifact; nothing was written"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
           },
           "500" : {
             "content" : {
@@ -1541,15 +1756,15 @@
         "tags" : [ "Validation", "Command", "Versioning" ]
       }
     },
-    "/command/detach-category" : {
+    "/command/detach-categories" : {
       "post" : {
-        "description" : "Detach an existing category from an existing artifact. The user must have the updateResource capability on the artifact and the detachCategory capability on the category.",
-        "operationId" : "detachCategoryFromArtifact",
+        "description" : "Detach a list of existing categories from an existing artifact. The user must have the updateResource capability on the artifact and the detachCategory capability on every category. Authorization and attachment are checked before any category is detached.",
+        "operationId" : "detachCategoriesFromArtifact",
         "requestBody" : {
           "content" : {
             "application/json" : {
               "schema" : {
-                "$ref" : "#/components/schemas/CategoryAttachRequest"
+                "$ref" : "#/components/schemas/CategoryAttachListRequest"
               }
             }
           },
@@ -1565,7 +1780,7 @@
                 }
               }
             },
-            "description" : "The artifact's details, as they stood before the category was detached"
+            "description" : "The artifact's details, as they stood before the categories were detached"
           },
           "400" : {
             "content" : {
@@ -1607,6 +1822,16 @@
             },
             "description" : "Not found"
           },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
           "500" : {
             "content" : {
               "application/json" : {
@@ -1621,7 +1846,7 @@
         "security" : [ {
           "api_key" : [ ]
         } ],
-        "summary" : "Detach category from an artifact",
+        "summary" : "Detach multiple categories from an artifact",
         "tags" : [ "Command", "Categories", "Category Operations" ]
       }
     },
@@ -1846,7 +2071,7 @@
           "required" : true
         },
         "responses" : {
-          "201" : {
+          "200" : {
             "content" : {
               "application/json" : {
                 "schema" : {
@@ -1904,6 +2129,16 @@
           },
           "412" : {
             "$ref" : "#/components/responses/PreconditionFailed"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
           },
           "428" : {
             "$ref" : "#/components/responses/PreconditionRequired"
@@ -2020,6 +2255,16 @@
               }
             }
           },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
           "500" : {
             "content" : {
               "application/json" : {
@@ -2038,7 +2283,7 @@
         "tags" : [ "Command", "Administration" ]
       }
     },
-    "/command/update-inclusions-subgraph" : {
+    "/command/update-inclusion-subgraph" : {
       "post" : {
         "description" : "Propagate a change to the given artifact across the tree of affected artifacts, updating each referencing artifact on the artifact server. The caller needs the readResource capability on the artifact that changed and the updateResource capability on every artifact selected for update, and every artifact selected for update must still be a draft, since publication fixes an artifact's content. If the caller lacks either capability, or names a published target, the whole request is refused and nothing is written. The response reports what became of each target.",
         "operationId" : "updateInclusionSubgraph",
@@ -2113,6 +2358,16 @@
               }
             },
             "description" : "The request does not accept a JSON response"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
           },
           "429" : {
             "content" : {
@@ -2233,6 +2488,16 @@
               }
             },
             "description" : "Not found"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
           },
           "500" : {
             "content" : {
@@ -2436,11 +2701,6 @@
         } ],
         "requestBody" : {
           "content" : {
-            "application/json" : {
-              "schema" : {
-                "$ref" : "#/components/schemas/ResourceStatePatch"
-              }
-            },
             "application/merge-patch+json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/ResourceStatePatch"
@@ -2509,6 +2769,16 @@
           },
           "412" : {
             "$ref" : "#/components/responses/PreconditionFailed"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
           },
           "428" : {
             "$ref" : "#/components/responses/PreconditionRequired"
@@ -2631,6 +2901,16 @@
           "412" : {
             "$ref" : "#/components/responses/PreconditionFailed"
           },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
           "428" : {
             "$ref" : "#/components/responses/PreconditionRequired"
           },
@@ -2672,18 +2952,20 @@
             "type" : "string"
           }
         }, {
-          "description" : "Version selector. It is only handled for template-fields, template-elements and templates. The allowed values are: 'latest', 'all'",
+          "description" : "Version selector. It is only handled for template-fields, template-elements and templates. The allowed values are: 'latest', 'latest-by-status', 'all'",
           "in" : "query",
           "name" : "version",
           "schema" : {
-            "type" : "string"
+            "type" : "string",
+            "enum" : [ "latest", "latest-by-status", "all" ]
           }
         }, {
           "description" : "Publication status selector. It is only handled for template-fields, template-elements and templates. The allowed values are: 'bibo:draft', 'bibo:published', 'all'",
           "in" : "query",
           "name" : "publication_status",
           "schema" : {
-            "type" : "string"
+            "type" : "string",
+            "enum" : [ "bibo:draft", "bibo:published", "all" ]
           }
         }, {
           "description" : "Sort field names as comma separated values. Prepending a field with '-' means descending order on that field. The allowed values are: 'name', 'lastUpdatedOnTS', 'createdOnTS', 'foldersFirst'. Prepend 'foldersFirst,' to group folders before artifacts, followed by the desired field and direction.",
@@ -2698,7 +2980,10 @@
           "name" : "limit",
           "schema" : {
             "type" : "integer",
-            "format" : "int32"
+            "format" : "int64",
+            "default" : 100,
+            "maximum" : 500,
+            "minimum" : 1
           }
         }, {
           "description" : "How many resources to skip. Defaults to 0.",
@@ -2706,7 +2991,9 @@
           "name" : "offset",
           "schema" : {
             "type" : "integer",
-            "format" : "int32"
+            "format" : "int64",
+            "default" : 0,
+            "minimum" : 0
           }
         }, {
           "description" : "Inclusive last-modified lower bound, as an ISO-8601 instant such as 2026-11-25T00:00:00Z. An offset such as +01:00 is accepted in place of Z, percent-encoded as %2B01:00. A number is refused.",
@@ -2814,18 +3101,20 @@
             "type" : "string"
           }
         }, {
-          "description" : "Version selector. It is only handled for template-fields, template-elements and templates. The allowed values are: 'latest', 'all'",
+          "description" : "Version selector. It is only handled for template-fields, template-elements and templates. The allowed values are: 'latest', 'latest-by-status', 'all'",
           "in" : "query",
           "name" : "version",
           "schema" : {
-            "type" : "string"
+            "type" : "string",
+            "enum" : [ "latest", "latest-by-status", "all" ]
           }
         }, {
           "description" : "Publication status selector. It is only handled for template-fields, template-elements and templates. The allowed values are: 'bibo:draft', 'bibo:published', 'all'",
           "in" : "query",
           "name" : "publication_status",
           "schema" : {
-            "type" : "string"
+            "type" : "string",
+            "enum" : [ "bibo:draft", "bibo:published", "all" ]
           }
         }, {
           "description" : "Sort field names as comma separated values. Prepending a field with '-' means descending order on that field. The allowed values are: 'name', 'lastUpdatedOnTS', 'createdOnTS', 'foldersFirst'. Prepend 'foldersFirst,' to group folders before artifacts, followed by the desired field and direction.",
@@ -2840,7 +3129,10 @@
           "name" : "limit",
           "schema" : {
             "type" : "integer",
-            "format" : "int32"
+            "format" : "int64",
+            "default" : 100,
+            "maximum" : 500,
+            "minimum" : 1
           }
         }, {
           "description" : "How many resources to skip. Defaults to 0.",
@@ -2848,7 +3140,9 @@
           "name" : "offset",
           "schema" : {
             "type" : "integer",
-            "format" : "int32"
+            "format" : "int64",
+            "default" : 0,
+            "minimum" : 0
           }
         }, {
           "description" : "Field name list, separated by comma. Paging links preserve this selection. When omitted, only @id and resourceType are returned.",
@@ -3458,6 +3752,16 @@
           "412" : {
             "$ref" : "#/components/responses/PreconditionFailed"
           },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
           "428" : {
             "$ref" : "#/components/responses/PreconditionRequired"
           },
@@ -3562,6 +3866,16 @@
           },
           "412" : {
             "$ref" : "#/components/responses/PreconditionFailed"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
           },
           "428" : {
             "$ref" : "#/components/responses/PreconditionRequired"
@@ -3701,6 +4015,16 @@
               }
             },
             "description" : "Not found"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
           },
           "500" : {
             "content" : {
@@ -3981,7 +4305,8 @@
           "in" : "query",
           "name" : "kind",
           "schema" : {
-            "type" : "string"
+            "type" : "string",
+            "enum" : [ "search-index", "value-sets-import" ]
           }
         }, {
           "description" : "How many jobs to return, from 1 to 500. Defaults to 100.",
@@ -3989,7 +4314,10 @@
           "name" : "limit",
           "schema" : {
             "type" : "integer",
-            "format" : "int32"
+            "format" : "int64",
+            "default" : 100,
+            "maximum" : 500,
+            "minimum" : 1
           }
         }, {
           "description" : "How many jobs to skip. Defaults to 0.",
@@ -3997,7 +4325,9 @@
           "name" : "offset",
           "schema" : {
             "type" : "integer",
-            "format" : "int32"
+            "format" : "int64",
+            "default" : 0,
+            "minimum" : 0
           }
         } ],
         "responses" : {
@@ -4266,18 +4596,20 @@
             "type" : "string"
           }
         }, {
-          "description" : "Which versions of fields, elements and templates to include: 'latest', 'latest-published', 'latest-draft' or 'all'.",
+          "description" : "Which versions of fields, elements and templates to include: 'latest', 'latest-by-status' or 'all'.",
           "in" : "query",
           "name" : "version",
           "schema" : {
-            "type" : "string"
+            "type" : "string",
+            "enum" : [ "latest", "latest-by-status", "all" ]
           }
         }, {
           "description" : "Publication status of fields, elements and templates to include: 'bibo:draft', 'bibo:published' or 'all'.",
           "in" : "query",
           "name" : "publication_status",
           "schema" : {
-            "type" : "string"
+            "type" : "string",
+            "enum" : [ "bibo:draft", "bibo:published", "all" ]
           }
         }, {
           "description" : "Comma-separated sort fields; a leading '-' reverses one.",
@@ -4292,7 +4624,10 @@
           "name" : "limit",
           "schema" : {
             "type" : "integer",
-            "format" : "int32"
+            "format" : "int64",
+            "default" : 100,
+            "maximum" : 500,
+            "minimum" : 1
           }
         }, {
           "description" : "How many entries to skip. Defaults to 0.",
@@ -4300,7 +4635,9 @@
           "name" : "offset",
           "schema" : {
             "type" : "integer",
-            "format" : "int32"
+            "format" : "int64",
+            "default" : 0,
+            "minimum" : 0
           }
         } ],
         "responses" : {
@@ -4617,18 +4954,20 @@
             "type" : "string"
           }
         }, {
-          "description" : "Version selector. It is only handled for template-fields, template-elements and templates. The allowed values are: 'latest', 'all'",
+          "description" : "Version selector. It is only handled for template-fields, template-elements and templates. The allowed values are: 'latest', 'latest-by-status', 'all'",
           "in" : "query",
           "name" : "version",
           "schema" : {
-            "type" : "string"
+            "type" : "string",
+            "enum" : [ "latest", "latest-by-status", "all" ]
           }
         }, {
           "description" : "Publication status selector. It is only handled for template-fields, template-elements and templates. The allowed values are: 'bibo:draft', 'bibo:published', 'all'",
           "in" : "query",
           "name" : "publication_status",
           "schema" : {
-            "type" : "string"
+            "type" : "string",
+            "enum" : [ "bibo:draft", "bibo:published", "all" ]
           }
         }, {
           "description" : "Template identifier. The search returns the instances of this template. It applies no other selector or filter, so a request that also passes a text query in 'q', 'resource_types', an 'id', a 'sharing' view, a 'mode' or a 'category_id' is refused with a 400. So is one that passes a 'version' or 'publication_status' other than 'all'.",
@@ -4650,7 +4989,10 @@
           "name" : "limit",
           "schema" : {
             "type" : "integer",
-            "format" : "int32"
+            "format" : "int64",
+            "default" : 100,
+            "maximum" : 500,
+            "minimum" : 1
           }
         }, {
           "description" : "How many resources to skip. Defaults to 0.",
@@ -4658,7 +5000,9 @@
           "name" : "offset",
           "schema" : {
             "type" : "integer",
-            "format" : "int32"
+            "format" : "int64",
+            "default" : 0,
+            "minimum" : 0
           }
         }, {
           "description" : "Sharing modifier for the search. Only the artifacts and folder matching the criteria will be returned. With category_id, both filters are applied before sorting, pagination and totalCount, whether q is omitted or q=*.",
@@ -4672,19 +5016,13 @@
           "in" : "query",
           "name" : "mode",
           "schema" : {
-            "type" : "string"
+            "type" : "string",
+            "enum" : [ "special-folders" ]
           }
         }, {
           "description" : "Category Id. All the artifacts in the given category will be returned.",
           "in" : "query",
           "name" : "category_id",
-          "schema" : {
-            "type" : "string"
-          }
-        }, {
-          "description" : "Continuation from a previous answer. Only /search-deep serves one; this route refuses it rather than answering the first page as though the caller had never asked to carry on.",
-          "in" : "query",
-          "name" : "continuation",
           "schema" : {
             "type" : "string"
           }
@@ -4800,18 +5138,20 @@
             "type" : "string"
           }
         }, {
-          "description" : "Version selector. It is only handled for template-fields, template-elements and templates. The allowed values are: 'latest', 'all'",
+          "description" : "Version selector. It is only handled for template-fields, template-elements and templates. The allowed values are: 'latest', 'latest-by-status', 'all'",
           "in" : "query",
           "name" : "version",
           "schema" : {
-            "type" : "string"
+            "type" : "string",
+            "enum" : [ "latest", "latest-by-status", "all" ]
           }
         }, {
           "description" : "Publication status selector. It is only handled for template-fields, template-elements and templates. The allowed values are: 'bibo:draft', 'bibo:published', 'all'",
           "in" : "query",
           "name" : "publication_status",
           "schema" : {
-            "type" : "string"
+            "type" : "string",
+            "enum" : [ "bibo:draft", "bibo:published", "all" ]
           }
         }, {
           "description" : "Template identifier. The search returns the instances of this template. It applies no other selector or filter, so a request that also passes a text query in 'q', 'resource_types', an 'id', a 'sharing' view, a 'mode' or a 'category_id' is refused with a 400. So is one that passes a 'version' or 'publication_status' other than 'all'.",
@@ -4833,7 +5173,10 @@
           "name" : "limit",
           "schema" : {
             "type" : "integer",
-            "format" : "int32"
+            "format" : "int64",
+            "default" : 100,
+            "maximum" : 500,
+            "minimum" : 1
           }
         }, {
           "description" : "How many resources to skip. Defaults to 0. This call walks to the offset a page at a time, so a configured maximum bounds the walk; a larger offset is refused with a 400.",
@@ -4841,7 +5184,9 @@
           "name" : "offset",
           "schema" : {
             "type" : "integer",
-            "format" : "int32"
+            "format" : "int64",
+            "default" : 0,
+            "minimum" : 0
           }
         }, {
           "description" : "Sharing modifier for the search. Only the artifacts and folder matching the criteria will be returned. With category_id, both filters are applied before sorting, pagination and totalCount, whether q is omitted or q=*.",
@@ -4855,7 +5200,8 @@
           "in" : "query",
           "name" : "mode",
           "schema" : {
-            "type" : "string"
+            "type" : "string",
+            "enum" : [ "special-folders" ]
           }
         }, {
           "description" : "Category Id. All the artifacts in the given category will be returned.",
@@ -4984,7 +5330,7 @@
           "required" : true
         },
         "responses" : {
-          "200" : {
+          "201" : {
             "content" : {
               "application/json" : {
                 "schema" : {
@@ -4992,7 +5338,20 @@
                 }
               }
             },
-            "description" : "The new draft template"
+            "description" : "The new draft template",
+            "headers" : {
+              "ETag" : {
+                "$ref" : "#/components/headers/ETag",
+                "style" : "simple"
+              },
+              "Location" : {
+                "description" : "Canonical resource-server read URL of the new draft template.",
+                "schema" : {
+                  "type" : "string"
+                },
+                "style" : "simple"
+              }
+            }
           },
           "400" : {
             "content" : {
@@ -5034,6 +5393,16 @@
             },
             "description" : "Not found"
           },
+          "409" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "The draft identifier already names an artifact; nothing was published and no draft was created"
+          },
           "412" : {
             "content" : {
               "application/json" : {
@@ -5042,7 +5411,17 @@
                 }
               }
             },
-            "description" : "The source template changed, or the draft identifier already names an artifact; nothing was published and no draft was created"
+            "description" : "The source template changed; nothing was published and no draft was created"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
           },
           "428" : {
             "content" : {
@@ -5228,6 +5607,26 @@
               }
             },
             "description" : "Not found"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
           },
           "500" : {
             "content" : {
@@ -5546,11 +5945,6 @@
         } ],
         "requestBody" : {
           "content" : {
-            "application/json" : {
-              "schema" : {
-                "$ref" : "#/components/schemas/ResourceStatePatch"
-              }
-            },
             "application/merge-patch+json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/ResourceStatePatch"
@@ -5619,6 +6013,16 @@
           },
           "412" : {
             "$ref" : "#/components/responses/PreconditionFailed"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
           },
           "428" : {
             "$ref" : "#/components/responses/PreconditionRequired"
@@ -5822,6 +6226,26 @@
           "412" : {
             "$ref" : "#/components/responses/PreconditionFailed"
           },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
           "428" : {
             "$ref" : "#/components/responses/PreconditionRequired"
           },
@@ -5855,9 +6279,11 @@
     },
     "/template-elements/{id}/annotations" : {
       "patch" : {
-        "description" : "Set the DOI annotation of an artifact. The user must have the updateResource capability on the artifact. The resource type must support DOIs, and an existing DOI can not be altered.",
+        "description" : "Set the DOI annotation of an artifact. The user must have the updateResource capability on the artifact. The resource type must support DOIs, and an existing DOI can not be altered. Send the ETag returned by GET /template-elements/{id} in If-Match.",
         "operationId" : "setDOI",
         "parameters" : [ {
+          "$ref" : "#/components/parameters/IfMatch"
+        }, {
           "in" : "path",
           "name" : "id",
           "required" : true,
@@ -5885,7 +6311,13 @@
                 }
               }
             },
-            "description" : "The artifact, carrying its DOI"
+            "description" : "The artifact, carrying its DOI",
+            "headers" : {
+              "ETag" : {
+                "$ref" : "#/components/headers/ETag",
+                "style" : "simple"
+              }
+            }
           },
           "400" : {
             "content" : {
@@ -5926,6 +6358,22 @@
               }
             },
             "description" : "Not found"
+          },
+          "412" : {
+            "$ref" : "#/components/responses/PreconditionFailed"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
+          "428" : {
+            "$ref" : "#/components/responses/PreconditionRequired"
           },
           "500" : {
             "content" : {
@@ -6050,13 +6498,6 @@
           "in" : "path",
           "name" : "id",
           "required" : true,
-          "schema" : {
-            "type" : "string"
-          }
-        }, {
-          "description" : "Desired output format: 'application/json' or 'application/yaml'.",
-          "in" : "header",
-          "name" : "Accept",
           "schema" : {
             "type" : "string"
           }
@@ -6396,6 +6837,16 @@
           "412" : {
             "$ref" : "#/components/responses/PreconditionFailed"
           },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
           "428" : {
             "$ref" : "#/components/responses/PreconditionRequired"
           },
@@ -6501,6 +6952,16 @@
           "412" : {
             "$ref" : "#/components/responses/PreconditionFailed"
           },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
           "428" : {
             "$ref" : "#/components/responses/PreconditionRequired"
           },
@@ -6524,9 +6985,11 @@
     },
     "/template-elements/{id}/publication" : {
       "patch" : {
-        "description" : "Publish artifact. The 'bibo:status' of the artifact will be changed from 'bibo:draft' to 'bibo:published'. The 'pav:version' will be also set.",
+        "description" : "Publish artifact. The 'bibo:status' of the artifact will be changed from 'bibo:draft' to 'bibo:published'. The 'pav:version' will be also set. Send the ETag returned by GET /template-elements/{id} in If-Match.",
         "operationId" : "publishArtifact",
         "parameters" : [ {
+          "$ref" : "#/components/parameters/IfMatch"
+        }, {
           "in" : "path",
           "name" : "id",
           "required" : true,
@@ -6554,7 +7017,13 @@
                 }
               }
             },
-            "description" : "The published artifact"
+            "description" : "The published artifact",
+            "headers" : {
+              "ETag" : {
+                "$ref" : "#/components/headers/ETag",
+                "style" : "simple"
+              }
+            }
           },
           "400" : {
             "content" : {
@@ -6595,6 +7064,22 @@
               }
             },
             "description" : "Not found"
+          },
+          "412" : {
+            "$ref" : "#/components/responses/PreconditionFailed"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
+          "428" : {
+            "$ref" : "#/components/responses/PreconditionRequired"
           },
           "500" : {
             "content" : {
@@ -6714,7 +7199,7 @@
             "content" : {
               "application/json" : {
                 "schema" : {
-                  "$ref" : "#/components/schemas/ResourceListResponse"
+                  "$ref" : "#/components/schemas/VersionListResponse"
                 }
               }
             },
@@ -6924,6 +7409,26 @@
               }
             },
             "description" : "Not found"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
           },
           "500" : {
             "content" : {
@@ -7242,11 +7747,6 @@
         } ],
         "requestBody" : {
           "content" : {
-            "application/json" : {
-              "schema" : {
-                "$ref" : "#/components/schemas/ResourceStatePatch"
-              }
-            },
             "application/merge-patch+json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/ResourceStatePatch"
@@ -7315,6 +7815,16 @@
           },
           "412" : {
             "$ref" : "#/components/responses/PreconditionFailed"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
           },
           "428" : {
             "$ref" : "#/components/responses/PreconditionRequired"
@@ -7518,6 +8028,26 @@
           "412" : {
             "$ref" : "#/components/responses/PreconditionFailed"
           },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
           "428" : {
             "$ref" : "#/components/responses/PreconditionRequired"
           },
@@ -7551,9 +8081,11 @@
     },
     "/template-fields/{id}/annotations" : {
       "patch" : {
-        "description" : "Set the DOI annotation of an artifact. The user must have the updateResource capability on the artifact. The resource type must support DOIs, and an existing DOI can not be altered.",
+        "description" : "Set the DOI annotation of an artifact. The user must have the updateResource capability on the artifact. The resource type must support DOIs, and an existing DOI can not be altered. Send the ETag returned by GET /template-fields/{id} in If-Match.",
         "operationId" : "setDOI_1",
         "parameters" : [ {
+          "$ref" : "#/components/parameters/IfMatch"
+        }, {
           "in" : "path",
           "name" : "id",
           "required" : true,
@@ -7581,7 +8113,13 @@
                 }
               }
             },
-            "description" : "The artifact, carrying its DOI"
+            "description" : "The artifact, carrying its DOI",
+            "headers" : {
+              "ETag" : {
+                "$ref" : "#/components/headers/ETag",
+                "style" : "simple"
+              }
+            }
           },
           "400" : {
             "content" : {
@@ -7622,6 +8160,22 @@
               }
             },
             "description" : "Not found"
+          },
+          "412" : {
+            "$ref" : "#/components/responses/PreconditionFailed"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
+          "428" : {
+            "$ref" : "#/components/responses/PreconditionRequired"
           },
           "500" : {
             "content" : {
@@ -7746,13 +8300,6 @@
           "in" : "path",
           "name" : "id",
           "required" : true,
-          "schema" : {
-            "type" : "string"
-          }
-        }, {
-          "description" : "Desired output format: 'application/json' or 'application/yaml'.",
-          "in" : "header",
-          "name" : "Accept",
           "schema" : {
             "type" : "string"
           }
@@ -8092,6 +8639,16 @@
           "412" : {
             "$ref" : "#/components/responses/PreconditionFailed"
           },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
           "428" : {
             "$ref" : "#/components/responses/PreconditionRequired"
           },
@@ -8197,6 +8754,16 @@
           "412" : {
             "$ref" : "#/components/responses/PreconditionFailed"
           },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
           "428" : {
             "$ref" : "#/components/responses/PreconditionRequired"
           },
@@ -8220,9 +8787,11 @@
     },
     "/template-fields/{id}/publication" : {
       "patch" : {
-        "description" : "Publish artifact. The 'bibo:status' of the artifact will be changed from 'bibo:draft' to 'bibo:published'. The 'pav:version' will be also set.",
+        "description" : "Publish artifact. The 'bibo:status' of the artifact will be changed from 'bibo:draft' to 'bibo:published'. The 'pav:version' will be also set. Send the ETag returned by GET /template-fields/{id} in If-Match.",
         "operationId" : "publishArtifact_1",
         "parameters" : [ {
+          "$ref" : "#/components/parameters/IfMatch"
+        }, {
           "in" : "path",
           "name" : "id",
           "required" : true,
@@ -8250,7 +8819,13 @@
                 }
               }
             },
-            "description" : "The published artifact"
+            "description" : "The published artifact",
+            "headers" : {
+              "ETag" : {
+                "$ref" : "#/components/headers/ETag",
+                "style" : "simple"
+              }
+            }
           },
           "400" : {
             "content" : {
@@ -8291,6 +8866,22 @@
               }
             },
             "description" : "Not found"
+          },
+          "412" : {
+            "$ref" : "#/components/responses/PreconditionFailed"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
+          "428" : {
+            "$ref" : "#/components/responses/PreconditionRequired"
           },
           "500" : {
             "content" : {
@@ -8410,7 +9001,7 @@
             "content" : {
               "application/json" : {
                 "schema" : {
-                  "$ref" : "#/components/schemas/ResourceListResponse"
+                  "$ref" : "#/components/schemas/VersionListResponse"
                 }
               }
             },
@@ -8620,6 +9211,26 @@
               }
             },
             "description" : "Not found"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
           },
           "500" : {
             "content" : {
@@ -8973,11 +9584,6 @@
         } ],
         "requestBody" : {
           "content" : {
-            "application/json" : {
-              "schema" : {
-                "$ref" : "#/components/schemas/ResourceStatePatch"
-              }
-            },
             "application/merge-patch+json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/ResourceStatePatch"
@@ -9046,6 +9652,16 @@
           },
           "412" : {
             "$ref" : "#/components/responses/PreconditionFailed"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
           },
           "428" : {
             "$ref" : "#/components/responses/PreconditionRequired"
@@ -9249,6 +9865,26 @@
           "412" : {
             "$ref" : "#/components/responses/PreconditionFailed"
           },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
           "428" : {
             "$ref" : "#/components/responses/PreconditionRequired"
           },
@@ -9282,9 +9918,11 @@
     },
     "/template-instances/{id}/annotations" : {
       "patch" : {
-        "description" : "Set the DOI annotation of an artifact. The user must have the updateResource capability on the artifact. The resource type must support DOIs, and an existing DOI can not be altered.",
+        "description" : "Set the DOI annotation of an artifact. The user must have the updateResource capability on the artifact. The resource type must support DOIs, and an existing DOI can not be altered. Send the ETag returned by GET /template-instances/{id} in If-Match.",
         "operationId" : "setDOI_2",
         "parameters" : [ {
+          "$ref" : "#/components/parameters/IfMatch"
+        }, {
           "in" : "path",
           "name" : "id",
           "required" : true,
@@ -9312,7 +9950,13 @@
                 }
               }
             },
-            "description" : "The artifact, carrying its DOI"
+            "description" : "The artifact, carrying its DOI",
+            "headers" : {
+              "ETag" : {
+                "$ref" : "#/components/headers/ETag",
+                "style" : "simple"
+              }
+            }
           },
           "400" : {
             "content" : {
@@ -9353,6 +9997,22 @@
               }
             },
             "description" : "Not found"
+          },
+          "412" : {
+            "$ref" : "#/components/responses/PreconditionFailed"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
+          "428" : {
+            "$ref" : "#/components/responses/PreconditionRequired"
           },
           "500" : {
             "content" : {
@@ -9477,13 +10137,6 @@
           "in" : "path",
           "name" : "id",
           "required" : true,
-          "schema" : {
-            "type" : "string"
-          }
-        }, {
-          "description" : "Desired output format: 'application/json' or 'application/yaml'.",
-          "in" : "header",
-          "name" : "Accept",
           "schema" : {
             "type" : "string"
           }
@@ -9858,6 +10511,16 @@
           "412" : {
             "$ref" : "#/components/responses/PreconditionFailed"
           },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
           "428" : {
             "$ref" : "#/components/responses/PreconditionRequired"
           },
@@ -9962,6 +10625,16 @@
           },
           "412" : {
             "$ref" : "#/components/responses/PreconditionFailed"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
           },
           "428" : {
             "$ref" : "#/components/responses/PreconditionRequired"
@@ -10141,6 +10814,16 @@
             },
             "description" : "Not found"
           },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
           "500" : {
             "content" : {
               "application/json" : {
@@ -10305,6 +10988,26 @@
               }
             },
             "description" : "Not found"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
           },
           "500" : {
             "content" : {
@@ -10623,11 +11326,6 @@
         } ],
         "requestBody" : {
           "content" : {
-            "application/json" : {
-              "schema" : {
-                "$ref" : "#/components/schemas/ResourceStatePatch"
-              }
-            },
             "application/merge-patch+json" : {
               "schema" : {
                 "$ref" : "#/components/schemas/ResourceStatePatch"
@@ -10696,6 +11394,16 @@
           },
           "412" : {
             "$ref" : "#/components/responses/PreconditionFailed"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
           },
           "428" : {
             "$ref" : "#/components/responses/PreconditionRequired"
@@ -10899,6 +11607,26 @@
           "412" : {
             "$ref" : "#/components/responses/PreconditionFailed"
           },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
           "428" : {
             "$ref" : "#/components/responses/PreconditionRequired"
           },
@@ -10932,9 +11660,11 @@
     },
     "/templates/{id}/annotations" : {
       "patch" : {
-        "description" : "Set the DOI annotation of an artifact. The user must have the updateResource capability on the artifact. The resource type must support DOIs, and an existing DOI can not be altered.",
+        "description" : "Set the DOI annotation of an artifact. The user must have the updateResource capability on the artifact. The resource type must support DOIs, and an existing DOI can not be altered. Send the ETag returned by GET /templates/{id} in If-Match.",
         "operationId" : "setDOI_3",
         "parameters" : [ {
+          "$ref" : "#/components/parameters/IfMatch"
+        }, {
           "in" : "path",
           "name" : "id",
           "required" : true,
@@ -10962,7 +11692,13 @@
                 }
               }
             },
-            "description" : "The artifact, carrying its DOI"
+            "description" : "The artifact, carrying its DOI",
+            "headers" : {
+              "ETag" : {
+                "$ref" : "#/components/headers/ETag",
+                "style" : "simple"
+              }
+            }
           },
           "400" : {
             "content" : {
@@ -11003,6 +11739,22 @@
               }
             },
             "description" : "Not found"
+          },
+          "412" : {
+            "$ref" : "#/components/responses/PreconditionFailed"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
+          "428" : {
+            "$ref" : "#/components/responses/PreconditionRequired"
           },
           "500" : {
             "content" : {
@@ -11127,13 +11879,6 @@
           "in" : "path",
           "name" : "id",
           "required" : true,
-          "schema" : {
-            "type" : "string"
-          }
-        }, {
-          "description" : "Desired output format: 'application/json' or 'application/yaml'.",
-          "in" : "header",
-          "name" : "Accept",
           "schema" : {
             "type" : "string"
           }
@@ -11473,6 +12218,16 @@
           "412" : {
             "$ref" : "#/components/responses/PreconditionFailed"
           },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
           "428" : {
             "$ref" : "#/components/responses/PreconditionRequired"
           },
@@ -11578,6 +12333,16 @@
           "412" : {
             "$ref" : "#/components/responses/PreconditionFailed"
           },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
           "428" : {
             "$ref" : "#/components/responses/PreconditionRequired"
           },
@@ -11601,9 +12366,11 @@
     },
     "/templates/{id}/publication" : {
       "patch" : {
-        "description" : "Publish artifact. The 'bibo:status' of the artifact will be changed from 'bibo:draft' to 'bibo:published'. The 'pav:version' will be also set.",
+        "description" : "Publish artifact. The 'bibo:status' of the artifact will be changed from 'bibo:draft' to 'bibo:published'. The 'pav:version' will be also set. Send the ETag returned by GET /templates/{id} in If-Match.",
         "operationId" : "publishArtifact_2",
         "parameters" : [ {
+          "$ref" : "#/components/parameters/IfMatch"
+        }, {
           "in" : "path",
           "name" : "id",
           "required" : true,
@@ -11631,7 +12398,13 @@
                 }
               }
             },
-            "description" : "The published artifact"
+            "description" : "The published artifact",
+            "headers" : {
+              "ETag" : {
+                "$ref" : "#/components/headers/ETag",
+                "style" : "simple"
+              }
+            }
           },
           "400" : {
             "content" : {
@@ -11672,6 +12445,22 @@
               }
             },
             "description" : "Not found"
+          },
+          "412" : {
+            "$ref" : "#/components/responses/PreconditionFailed"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
+          "428" : {
+            "$ref" : "#/components/responses/PreconditionRequired"
           },
           "500" : {
             "content" : {
@@ -11791,7 +12580,7 @@
             "content" : {
               "application/json" : {
                 "schema" : {
-                  "$ref" : "#/components/schemas/ResourceListResponse"
+                  "$ref" : "#/components/schemas/VersionListResponse"
                 }
               }
             },
@@ -11865,7 +12654,10 @@
           "name" : "limit",
           "schema" : {
             "type" : "integer",
-            "format" : "int32"
+            "format" : "int64",
+            "default" : 100,
+            "maximum" : 500,
+            "minimum" : 1
           }
         }, {
           "description" : "Rows to skip; defaults to 0",
@@ -11873,7 +12665,9 @@
           "name" : "offset",
           "schema" : {
             "type" : "integer",
-            "format" : "int32"
+            "format" : "int64",
+            "default" : 0,
+            "minimum" : 0
           }
         } ],
         "responses" : {
@@ -12286,21 +13080,6 @@
           }
         }
       },
-      "CategoryAttachRequest" : {
-        "type" : "object",
-        "additionalProperties" : false,
-        "description" : "Parameters of the attach/detach operation.",
-        "properties" : {
-          "artifactId" : {
-            "type" : "string",
-            "description" : "Unique URL identifier representing the artifact."
-          },
-          "categoryId" : {
-            "type" : "string",
-            "description" : "Unique URL identifier representing the category."
-          }
-        }
-      },
       "CategoryCapability" : {
         "type" : "string",
         "description" : "An operation authorized by the current user's effective access to the category.",
@@ -12447,6 +13226,28 @@
           }
         },
         "required" : [ "categories", "currentOffset", "totalCount" ]
+      },
+      "CategoryPatchRequest" : {
+        "type" : "object",
+        "additionalProperties" : false,
+        "description" : "Partial update for a category's name, description and/or identifier.",
+        "minProperties" : 1,
+        "properties" : {
+          "schema:description" : {
+            "type" : "string",
+            "description" : "Null or empty string clears the description.",
+            "nullable" : true
+          },
+          "schema:identifier" : {
+            "type" : "string",
+            "description" : "Null clears the external identifier.",
+            "nullable" : true
+          },
+          "schema:name" : {
+            "type" : "string",
+            "minLength" : 1
+          }
+        }
       },
       "CategoryPermissions" : {
         "type" : "object",
@@ -13019,23 +13820,24 @@
         "additionalProperties" : false,
         "description" : "The parent folder, and the name and description of the folder to create. Name the parent\neither by identifier or by path, not both.\n",
         "properties" : {
-          "description" : {
-            "type" : "string"
-          },
           "folderId" : {
             "type" : "string",
             "format" : "uri-reference",
             "description" : "Parent selector folders/<uuid> or its full IRI. The caller needs the createInFolder capability on it."
           },
-          "name" : {
-            "type" : "string"
-          },
           "path" : {
             "type" : "string",
             "description" : "Normalized path of the parent folder, as an alternative to folderId."
+          },
+          "schema:description" : {
+            "type" : "string"
+          },
+          "schema:name" : {
+            "type" : "string",
+            "minLength" : 1
           }
         },
-        "required" : [ "description", "name" ]
+        "required" : [ "schema:description", "schema:name" ]
       },
       "FolderDetails" : {
         "allOf" : [ {
@@ -13078,23 +13880,23 @@
             "type" : "string",
             "format" : "uri"
           },
-          "description" : {
-            "type" : "string"
-          },
           "folderId" : {
             "type" : "string",
             "format" : "uri-reference",
             "description" : "Parent selector folders/<uuid> or its full IRI."
           },
-          "name" : {
-            "type" : "string",
-            "minLength" : 1
-          },
           "path" : {
             "type" : "string"
+          },
+          "schema:description" : {
+            "type" : "string"
+          },
+          "schema:name" : {
+            "type" : "string",
+            "minLength" : 1
           }
         },
-        "required" : [ "description", "name" ]
+        "required" : [ "schema:description", "schema:name" ]
       },
       "ForceRequest" : {
         "type" : "object",
@@ -13160,10 +13962,12 @@
             "type" : "string"
           },
           "pav:createdOn" : {
-            "type" : "string"
+            "type" : "string",
+            "format" : "date-time"
           },
           "pav:lastUpdatedOn" : {
-            "type" : "string"
+            "type" : "string",
+            "format" : "date-time"
           },
           "resourceType" : {
             "type" : "string",
@@ -13277,10 +14081,12 @@
             "type" : "string"
           },
           "pav:createdOn" : {
-            "type" : "string"
+            "type" : "string",
+            "format" : "date-time"
           },
           "pav:lastUpdatedOn" : {
-            "type" : "string"
+            "type" : "string",
+            "format" : "date-time"
           },
           "resourceType" : {
             "type" : "string",
@@ -13459,6 +14265,26 @@
             "description" : "Display name."
           }
         }
+      },
+      "InstanceWithSchema" : {
+        "type" : "object",
+        "additionalProperties" : false,
+        "description" : "An instance and the template it is validated against.",
+        "properties" : {
+          "instance" : {
+            "allOf" : [ {
+              "$ref" : "#/components/schemas/ArtifactDocument"
+            } ],
+            "description" : "The instance to validate."
+          },
+          "schema" : {
+            "allOf" : [ {
+              "$ref" : "#/components/schemas/ArtifactDocument"
+            } ],
+            "description" : "The template to validate the instance against. It is validated first, and a template\nthat does not itself pass is reported in place of the instance. Omitting it validates\nthe instance against the stored template it names.\n"
+          }
+        },
+        "required" : [ "instance" ]
       },
       "Item" : {
         "type" : "object",
@@ -14318,7 +15144,8 @@
             "description" : "Unique URL identifier representing a specific user."
           },
           "createdOnTS" : {
-            "type" : "number",
+            "type" : "integer",
+            "format" : "int64",
             "description" : "Creation time as Unix timestamp."
           },
           "email" : {
@@ -14334,15 +15161,18 @@
             "description" : "Last name."
           },
           "lastUpdatedOnTS" : {
-            "type" : "number",
+            "type" : "integer",
+            "format" : "int64",
             "description" : "Last update time as Unix timestamp."
           },
           "pav:createdOn" : {
             "type" : "string",
+            "format" : "date-time",
             "description" : "Creation time in xsd:dateTime format."
           },
           "pav:lastUpdatedOn" : {
             "type" : "string",
+            "format" : "date-time",
             "description" : "Last update time in xsd:dateTime format."
           },
           "resourceType" : {
@@ -14475,18 +15305,51 @@
         },
         "required" : [ "canSave", "errors", "findings", "isValid", "validates", "warnings" ]
       },
-      "ValidationRequest" : {
+      "ValidationTarget" : {
+        "description" : "What POST /artifact-validations/{resource_type} accepts as JSON: an artifact, or an instance together with the\ntemplate to validate it against. The composite form is a JSON convenience rather than an\nartifact, so it has no YAML equivalent.\n",
+        "oneOf" : [ {
+          "$ref" : "#/components/schemas/ArtifactDocument"
+        }, {
+          "$ref" : "#/components/schemas/InstanceWithSchema"
+        } ]
+      },
+      "VersionListResponse" : {
         "type" : "object",
-        "additionalProperties" : true,
-        "description" : "The artifact to validate. A template, element, field or instance is sent as itself, so its\nown keys are the top-level keys. An instance can instead be paired with the template to\nvalidate it against, as `schema` and `instance` together.\n",
+        "additionalProperties" : false,
+        "description" : "Unpaged version history of a schema artifact, newest first.",
         "properties" : {
-          "instance" : {
-            "$ref" : "#/components/schemas/InstanceArtifactDocument"
+          "@context" : {
+            "type" : "object",
+            "additionalProperties" : {
+              "type" : "string"
+            }
           },
-          "schema" : {
-            "$ref" : "#/components/schemas/SchemaArtifactDocument"
+          "nodeListQueryType" : {
+            "type" : "string"
+          },
+          "request" : {
+            "type" : "object",
+            "additionalProperties" : false,
+            "properties" : {
+              "id" : {
+                "type" : "string",
+                "format" : "uri"
+              }
+            },
+            "required" : [ "id" ]
+          },
+          "resources" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/ResourceSummary"
+            }
+          },
+          "totalCount" : {
+            "type" : "integer",
+            "format" : "int64"
           }
-        }
+        },
+        "required" : [ "@context", "nodeListQueryType", "request", "resources", "totalCount" ]
       },
       "WarningItem" : {
         "type" : "object",

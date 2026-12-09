@@ -619,7 +619,6 @@ public class ArtifactsAndCategoriesAuthorizationMatrixTest {
         "Attached and detached by anOwnerAttachesAndDetachesOneCategory", null);
     Artifact artifact = artifacts.get(1);
     CedarUntypedArtifactId artifactId = CedarUntypedArtifactId.build(artifact.id());
-    String body = "{\"artifactId\":\"" + artifact.id() + "\",\"categoryId\":\"" + single.getId() + "\"}";
     String attachBody = "{\"artifactId\":\"" + artifact.id() + "\",\"categoryIds\":[\"" + single.getId() + "\"]}";
 
     HttpResponse<String> attached = request("POST", "/command/attach-categories", attachBody, actors.get(OWNER));
@@ -633,12 +632,12 @@ public class ArtifactsAndCategoriesAuthorizationMatrixTest {
     Assertions.assertEquals(1, categories.getAttachedCategoryIds(artifactId).stream()
         .filter(single.getResourceId()::equals).count(), "a second attach must not duplicate the attachment");
 
-    HttpResponse<String> detached = request("POST", "/command/detach-category", body, actors.get(OWNER));
+    HttpResponse<String> detached = request("POST", "/command/detach-categories", attachBody, actors.get(OWNER));
     Assertions.assertEquals(200, detached.statusCode(), detached.body());
     Assertions.assertFalse(categories.getAttachedCategoryIds(artifactId).contains(single.getResourceId()));
 
     // Detaching a category that is no longer attached is the caller's mistake, so it is not found.
-    HttpResponse<String> notAttached = request("POST", "/command/detach-category", body, actors.get(OWNER));
+    HttpResponse<String> notAttached = request("POST", "/command/detach-categories", attachBody, actors.get(OWNER));
     Assertions.assertEquals(404, notAttached.statusCode(), notAttached.body());
     Assertions.assertEquals("unableToDetachCategory",
         JsonMapper.STRICT_MAPPER.readTree(notAttached.body()).get("errorKey").asText());
@@ -656,15 +655,9 @@ public class ArtifactsAndCategoriesAuthorizationMatrixTest {
     String attachOwn = "{\"artifactId\":\"" + artifact.id() + "\",\"categoryIds\":[\"" + categoryId.getId() + "\"]}";
     String attachOthers = "{\"artifactId\":\"" + artifact.id() + "\",\"categoryIds\":[\""
         + inaccessibleCategoryId.getId() + "\"]}";
-    String detachOwn = "{\"artifactId\":\"" + artifact.id() + "\",\"categoryId\":\"" + categoryId.getId() + "\"}";
-    String detachOthers = "{\"artifactId\":\"" + artifact.id() + "\",\"categoryId\":\""
-        + inaccessibleCategoryId.getId() + "\"}";
-
-    // Each command with a body naming the owner's category, one naming user 2's, and one carrying an
-    // extra key.
     List<List<String>> cases = List.of(
         List.of("/command/attach-categories", attachOwn, attachOthers, attachOwn.replace("}", ",\"categoryId\":\"x\"}")),
-        List.of("/command/detach-category", detachOwn, detachOthers, detachOwn.replace("}", ",\"categoryIds\":[]}")));
+        List.of("/command/detach-categories", attachOwn, attachOthers, attachOwn.replace("}", ",\"categoryId\":\"x\"}")));
     for (List<String> each : cases) {
       String command = each.get(0);
       HttpResponse<String> anonymous = request("POST", command, each.get(1), null);

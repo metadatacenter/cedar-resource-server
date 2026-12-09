@@ -188,7 +188,7 @@ class DraftTransitionTest {
       releasePosts.countDown();
       assertTrue(cloneQueued.await(15, TimeUnit.SECONDS), "the abandoned request must complete its graph write");
       var retry = client.send(request(body), HttpResponse.BodyHandlers.ofString());
-      assertEquals(412, retry.statusCode(), retry.body());
+      assertEquals(409, retry.statusCode(), retry.body());
       assertEquals("nodeAlreadyPresent", JsonMapper.STRICT_MAPPER.readTree(retry.body()).path("errorKey").asText());
       assertSingleSuccessor();
       assertEquals(draftId, cloneTargets.get(0), "the draft was not created at the identity the caller chose");
@@ -220,7 +220,7 @@ class DraftTransitionTest {
     }
     var reply = client.send(request(((com.fasterxml.jackson.databind.node.ObjectNode) JsonMapper.STRICT_MAPPER
         .readTree(body)).put("draftId", occupied).toString()), HttpResponse.BodyHandlers.ofString());
-    assertEquals(412, reply.statusCode(), reply.body());
+    assertEquals(409, reply.statusCode(), reply.body());
     assertEquals("nodeAlreadyPresent", JsonMapper.STRICT_MAPPER.readTree(reply.body()).path("errorKey").asText());
     assertEquals(0, writes.get(), "an occupied identity reached the artifact server");
     assertTrue(cloneTargets.isEmpty());

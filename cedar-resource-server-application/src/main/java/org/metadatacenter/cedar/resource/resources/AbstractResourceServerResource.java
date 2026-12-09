@@ -379,7 +379,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     if (!occupied) {
       return null;
     }
-    return CedarResponse.status(CedarResponseStatus.PRECONDITION_FAILED)
+    return CedarResponse.status(CedarResponseStatus.CONFLICT)
         .id(identity)
         .errorKey(CedarErrorKey.NODE_ALREADY_PRESENT)
         .message("The identifier already names an artifact; nothing was written")
@@ -2301,25 +2301,19 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
           .build();
     }
 
-    FolderServerNodeListResponse r = new FolderServerNodeListResponse();
-    NodeListRequest req = new NodeListRequest();
-    req.setId(artifactId.getId());
-    r.setRequest(req);
-
-    NodeListQueryType nlqt = NodeListQueryType.ALL_VERSIONS;
-    r.setNodeListQueryType(nlqt);
-
     List<FolderServerArtifactExtract> resources = folderSession.getVersionHistory(artifactId);
-    r.setResources(resources);
-
-    r.setCurrentOffset(0);
-    r.setTotalCount(resources.size());
-
-    for (FolderServerResourceExtract node : r.getResources()) {
+    for (FolderServerResourceExtract node : resources) {
       ProvenanceNameUtil.addProvenanceDisplayName(node);
     }
 
-    return Response.ok().entity(r).build();
+    Map<String, Object> body = new java.util.LinkedHashMap<>();
+    body.put("resources", resources);
+    body.put("totalCount", (long) resources.size());
+    body.put("nodeListQueryType", NodeListQueryType.ALL_VERSIONS);
+    body.put("request", Map.of("id", artifactId.getId()));
+    body.put("@context", org.metadatacenter.util.FolderServerNodeContext.getContext());
+
+    return Response.ok().entity(body).build();
   }
 
   protected void userMustHaveCapability(ResourcePermissionServiceSession permissionServiceSession,
@@ -2458,6 +2452,8 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       case FOLDER:
         permission = CedarPermission.FOLDER_UPDATE;
         isFolder = true;
+        break;
+      default:
         break;
     }
 
@@ -2604,6 +2600,23 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     return Response.ok(transferred.content())
         .header(HttpHeaders.ETAG, RevisionPreconditionParser.format(transferred.revision()))
         .build();
+  }
+
+  /**
+   * Whether an incoming If-Match header satisfies the artifact's current ETag, handling {@code *},
+   * opaque quoted tags, and numeric revision lists.
+   */
+  protected static boolean etagMatches(String ifMatch, String currentEtag) {
+    if (ifMatch == null || currentEtag == null) {
+      return false;
+    }
+    String trimmed = ifMatch.trim();
+    if ("*".equals(trimmed) || trimmed.equals(currentEtag.trim())) {
+      return true;
+    }
+    var expected = RevisionPreconditionParser.parse(trimmed);
+    var current = RevisionPreconditionParser.parse(currentEtag);
+    return !current.revisions().isEmpty() && current.revisions().stream().anyMatch(expected::matches);
   }
 
 }

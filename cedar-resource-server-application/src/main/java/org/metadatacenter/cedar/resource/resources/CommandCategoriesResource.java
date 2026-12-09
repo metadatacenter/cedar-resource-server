@@ -71,59 +71,95 @@ public class CommandCategoriesResource extends AbstractResourceServerResource {
 
   @POST
   @Timed
-  @Path("/detach-category")
-  @Operation(summary = "Detach category from an artifact", description = "Detach an existing category from an existing artifact. The user must have the updateResource capability on the "
-          + "artifact and the detachCategory capability on the category.", tags = {"Command", "Categories", "Category Operations"})
-  @RequestBody(description = "Parameters of the detach operation", required = true, content = @Content(schema = @Schema(implementation = org.metadatacenter.cedar.resource.resources.swaggermodel.CategoryAttachRequest.class)))
+  @Path("/detach-categories")
+  @Operation(summary = "Detach multiple categories from an artifact", description = "Detach a list of existing categories from an existing artifact. The user must have the updateResource capability on the "
+          + "artifact and the detachCategory capability on every category. Authorization and attachment are checked before any category is detached.",
+      tags = {"Command", "Categories", "Category Operations"})
+  @RequestBody(description = "Parameters of the detach operation", required = true, content = @Content(schema = @Schema(implementation = org.metadatacenter.cedar.resource.resources.swaggermodel.CategoryAttachListRequest.class)))
   @ApiResponses({
-      @ApiResponse(responseCode = "200", description = "The artifact's details, as they stood before the category was detached",
+      @ApiResponse(responseCode = "200", description = "The artifact's details, as they stood before the categories were detached",
           content = @Content(schema = @Schema(ref = "#/components/schemas/ArtifactDetails"))),
       @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
       @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   @Consumes(MediaType.APPLICATION_JSON)
-  public Response detachCategoryFromArtifact() throws CedarException {
+  public Response detachCategoriesFromArtifact() throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
 
-    c.request().getRequestBody().mustHaveOnly("artifactId", "categoryId");
-    CedarParameter artifactIdParam = c.request().getRequestBody().get("artifactId");
-    CedarParameter categoryIdParam = c.request().getRequestBody().get("categoryId");
+    c.must(c.request().getRequestBody()).be(NonEmpty);
+    JsonNode categoryDetachmentRequest = c.request().getRequestBody().asJson();
 
+    CedarResourceBatchAttachCategoryRequest categoryRequest;
+    try {
+      categoryRequest = JsonMapper.STRICT_MAPPER.treeToValue(categoryDetachmentRequest, CedarResourceBatchAttachCategoryRequest.class);
+    } catch (JsonProcessingException e) {
+      return CedarResponse.badRequest()
+          .errorKey(CedarErrorKey.MALFORMED_JSON_REQUEST_BODY)
+          .message("Malformed batch category detachment request")
+          .exception(e)
+          .build();
+    }
+
+    String artifactId = linkedDataUtil.resolveResourceId(categoryRequest.getArtifactId());
+    CedarParameter artifactIdParam = new CedarInPlaceParameter("artifactId", artifactId);
     c.must(artifactIdParam).be(NonEmpty);
-    c.must(categoryIdParam).be(NonEmpty);
 
-    CategoryServiceSession categorySession = dataServices.getCategoryServiceSession(c);
-
-    String artifactId = linkedDataUtil.resolveResourceId(artifactIdParam.stringValue());
-    String categoryId = categoryIdParam.stringValue();
+    if (categoryRequest.getCategoryIds() == null || categoryRequest.getCategoryIds().isEmpty()) {
+      return CedarResponse.badRequest()
+          .errorKey(CedarErrorKey.INVALID_INPUT)
+          .message("categoryIds must contain at least one category identifier")
+          .build();
+    }
 
     CedarUntypedArtifactId aid = CedarUntypedArtifactId.build(artifactId);
 
-    CedarCategoryId ccid = CedarCategoryId.build(categoryId);
-
     userMustHaveCapabilityOnArtifact(c, aid, org.metadatacenter.server.security.model.permission.resource.ResourceCapability.UPDATE_RESOURCE);
-
-    userMustHaveCategoryCapability(c, ccid, CategoryCapability.DETACH_CATEGORY);
 
     FolderServerArtifactCurrentUserReport folderServerResource = getArtifactReport(c, aid);
 
-    boolean attached = categorySession.detachCategoryFromArtifact(ccid, aid);
-    if (attached) {
+    List<CedarCategoryId> categoryIds = new ArrayList<>();
+    for (String categoryId : categoryRequest.getCategoryIds()) {
+      CedarParameter categoryIdParam = new CedarInPlaceParameter("categoryId", categoryId);
+      c.must(categoryIdParam).be(NonEmpty);
+      CedarCategoryId ccid = CedarCategoryId.build(categoryId);
+      userMustHaveCategoryCapability(c, ccid, CategoryCapability.DETACH_CATEGORY);
+      categoryIds.add(ccid);
+    }
+
+    CategoryServiceSession categorySession = dataServices.getCategoryServiceSession(c);
+    List<CedarCategoryId> currentlyAttached = categorySession.getAttachedCategoryIds(aid);
+    for (CedarCategoryId ccid : categoryIds) {
+      if (!currentlyAttached.contains(ccid)) {
+        return CedarResponse.notFound()
+            .errorKey(CedarErrorKey.UNABLE_TO_DETACH_CATEGORY)
+            .message("The category is not attached to the artifact")
+            .parameter("categoryId", ccid.getId())
+            .parameter("artifactId", artifactId)
+            .build();
+      }
+    }
+
+    boolean anyDetached = false;
+    for (CedarCategoryId ccid : categoryIds) {
+      if (categorySession.detachCategoryFromArtifact(ccid, aid)) {
+        anyDetached = true;
+      }
+    }
+    if (anyDetached) {
       FolderServiceSession folderSession = dataServices.getFolderServiceSession(c);
       FolderServerArtifact updatedResource = folderSession.findArtifactById(aid);
       updateIndexResource(updatedResource, c, true);
       return Response.ok().entity(folderServerResource).build();
     } else {
-      // The checks above found both the artifact and the category, so a detach that changed nothing
-      // means the category was not attached. That is the caller's mistake, not the server's.
       return CedarResponse.notFound()
           .errorKey(CedarErrorKey.UNABLE_TO_DETACH_CATEGORY)
           .message("The category is not attached to the artifact")
-          .parameter("categoryId", categoryId)
+          .parameter("categoryIds", categoryRequest.getCategoryIds())
           .parameter("artifactId", artifactId)
           .build();
     }
@@ -143,6 +179,7 @@ public class CommandCategoriesResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
       @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   @Consumes(MediaType.APPLICATION_JSON)

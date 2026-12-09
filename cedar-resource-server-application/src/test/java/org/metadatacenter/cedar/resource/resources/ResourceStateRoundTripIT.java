@@ -321,8 +321,8 @@ public class ResourceStateRoundTripIT {
       HttpResponse<String> response = attached
           ? send("POST", "/command/attach-categories",
               json(Map.of("artifactId", template, "categoryIds", List.of(category.getId()))), user1Auth, null)
-          : send("POST", "/command/detach-category",
-              json(Map.of("artifactId", template, "categoryId", category.getId())), user1Auth, null);
+          : send("POST", "/command/detach-categories",
+              json(Map.of("artifactId", template, "categoryIds", List.of(category.getId()))), user1Auth, null);
       Assertions.assertTrue(response.statusCode() < 300, response.body());
       Assertions.assertEquals(attached, categorized(category.getId(), template),
           "search by category must follow the attachment");
@@ -547,7 +547,7 @@ public class ResourceStateRoundTripIT {
   private static String createFolder(String parent, String label) throws Exception {
     String name = name(label);
     HttpResponse<String> created = send("POST", "/folders",
-        json(Map.of("folderId", parent, "name", name, "description", "Created by ResourceStateRoundTripIT")),
+        json(Map.of("folderId", parent, "schema:name", name, "schema:description", "Created by ResourceStateRoundTripIT")),
         user1Auth, null);
     Assertions.assertEquals(201, created.statusCode(), created.body());
     String id = JsonMapper.STRICT_MAPPER.readTree(created.body()).path("@id").asText();
@@ -644,7 +644,7 @@ public class ResourceStateRoundTripIT {
 
   private static void publish(String id, String version) throws Exception {
     HttpResponse<String> response = send("PATCH", "/" + org.metadatacenter.id.CedarResourceAddress.selector(id) + "/publication",
-        json(Map.of("newVersion", version)), user1Auth, null);
+        json(Map.of("newVersion", version)), user1Auth, "*");
     Assertions.assertEquals(200, response.statusCode(), response.body());
   }
 
@@ -681,9 +681,15 @@ public class ResourceStateRoundTripIT {
 
   private static HttpResponse<String> send(String method, String path, String body, String auth, String ifMatch)
       throws Exception {
+    String contentType = "PATCH".equals(method)
+        && !path.endsWith("/permissions")
+        && !path.endsWith("/publication")
+        && !path.endsWith("/annotations")
+        ? "application/merge-patch+json"
+        : "application/json";
     HttpRequest.Builder builder = HttpRequest.newBuilder()
         .uri(URI.create("http://localhost:" + SERVER.getLocalPort() + path))
-        .header("Content-Type", "application/json")
+        .header("Content-Type", contentType)
         .header("Authorization", auth);
     if (ifMatch != null) {
       builder.header("If-Match", ifMatch);

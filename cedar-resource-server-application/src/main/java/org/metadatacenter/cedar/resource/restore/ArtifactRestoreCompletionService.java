@@ -16,6 +16,7 @@ import org.slf4j.LoggerFactory;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
 import static org.metadatacenter.constant.CedarQueryParameters.QP_VERBATIM;
@@ -42,6 +43,7 @@ public final class ArtifactRestoreCompletionService implements AutoCloseable {
   private final UserService userService;
   private final Neo4jArtifactRestoreOutbox outbox;
   private ScheduledExecutorService executor;
+  private ScheduledFuture<?> relayTask;
 
   public ArtifactRestoreCompletionService(CedarConfig cedarConfig, UserService userService) {
     this(cedarConfig, userService, new Neo4jArtifactRestoreOutbox(cedarConfig));
@@ -88,7 +90,7 @@ public final class ArtifactRestoreCompletionService implements AutoCloseable {
       thread.setDaemon(true);
       return thread;
     });
-    executor.scheduleWithFixedDelay(this::resumeSafely, 5, 5, TimeUnit.SECONDS);
+    relayTask = executor.scheduleWithFixedDelay(this::resumeSafely, 5, 5, TimeUnit.SECONDS);
   }
 
   private void resumeSafely() {
@@ -206,6 +208,10 @@ public final class ArtifactRestoreCompletionService implements AutoCloseable {
 
   @Override
   public synchronized void close() {
+    if (relayTask != null) {
+      relayTask.cancel(false);
+      relayTask = null;
+    }
     if (executor != null) {
       executor.shutdownNow();
       executor = null;

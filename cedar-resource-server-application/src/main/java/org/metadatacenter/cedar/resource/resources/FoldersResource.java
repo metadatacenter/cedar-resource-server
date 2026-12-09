@@ -74,12 +74,13 @@ public class FoldersResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
       @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   @Consumes(MediaType.APPLICATION_JSON)
   public Response createFolder() throws CedarException {
     CedarRequestContext c = buildRequestContext();
-    c.request().getRequestBody().mustHaveOnly("folderId", "path", "name", "description");
+    c.request().getRequestBody().mustHaveOnly("folderId", "path", SCHEMA_ORG_NAME, SCHEMA_ORG_DESCRIPTION);
     CedarFolderId newFolderId = linkedDataUtil.buildNewLinkedDataIdObject(CedarFolderId.class);
     return createFolderWithId(c, newFolderId);
   }
@@ -167,6 +168,7 @@ public class FoldersResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
       @ApiResponse(responseCode = "412", ref = "#/components/responses/PreconditionFailed"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
       @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
@@ -214,7 +216,7 @@ public class FoldersResource extends AbstractResourceServerResource {
         }
       }
       return updateFolderNameAndDescriptionInGraphDb(c, folderId,
-          c.request().getRequestBody().get("name"), c.request().getRequestBody().get("description"), true);
+          c.request().getRequestBody().get(SCHEMA_ORG_NAME), c.request().getRequestBody().get(SCHEMA_ORG_DESCRIPTION), true);
     } else {
       if (c.getIfMatchHeader() != null && !c.getIfMatchHeader().isBlank()) {
         return CedarResponse.status(org.metadatacenter.http.CedarResponseStatus.PRECONDITION_FAILED)
@@ -230,11 +232,11 @@ public class FoldersResource extends AbstractResourceServerResource {
 
   private Response validateFolderReplacement(CedarRequestContext c, String id) throws CedarException {
     JsonNode body = c.request().getRequestBody()
-        .mustHaveOnly(LinkedData.ID, "folderId", "path", "name", "description").asJson();
-    if (body == null || !body.isObject() || !body.path("name").isTextual()
-        || body.path("name").asText().isBlank() || !body.path("description").isTextual()) {
+        .mustHaveOnly(LinkedData.ID, "folderId", "path", SCHEMA_ORG_NAME, SCHEMA_ORG_DESCRIPTION).asJson();
+    if (body == null || !body.isObject() || !body.path(SCHEMA_ORG_NAME).isTextual()
+        || body.path(SCHEMA_ORG_NAME).asText().isBlank() || !body.path(SCHEMA_ORG_DESCRIPTION).isTextual()) {
       return CedarResponse.badRequest().errorKey(CedarErrorKey.INVALID_INPUT)
-          .message("PUT requires name (a nonempty string) and description (a string); use PATCH for partial changes")
+          .message("PUT requires schema:name (a nonempty string) and schema:description (a string); use PATCH for partial changes")
           .build();
     }
     for (String key : java.util.List.of("folderId", "path", LinkedData.ID)) {
@@ -256,7 +258,7 @@ public class FoldersResource extends AbstractResourceServerResource {
   @PATCH
   @Timed
   @Path("/{id}")
-  @Consumes({jakarta.ws.rs.core.MediaType.APPLICATION_JSON, org.metadatacenter.constant.HttpConstants.CONTENT_TYPE_APPLICATION_MERGE_PATCH_JSON})
+  @Consumes(org.metadatacenter.constant.HttpConstants.CONTENT_TYPE_APPLICATION_MERGE_PATCH_JSON)
   @Produces(jakarta.ws.rs.core.MediaType.APPLICATION_JSON)
   @Operation(summary = "Change the name, description or open state of a folder", description = "Set schema:name and/or schema:description, or expose the folder through OpenView, or "
       + "withdraw it, with {\"isOpen\": true} or {\"isOpen\": false}. Use the ETag returned by GET /folders/{id}.",
@@ -273,6 +275,7 @@ public class FoldersResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
       @ApiResponse(responseCode = "412", ref = "#/components/responses/PreconditionFailed"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
       @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
@@ -428,6 +431,7 @@ public class FoldersResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
       @ApiResponse(responseCode = "412", ref = "#/components/responses/PreconditionFailed"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
       @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
@@ -511,7 +515,7 @@ public class FoldersResource extends AbstractResourceServerResource {
 
 
     // get name parameter
-    CedarParameter name = c.request().getRequestBody().get("name");
+    CedarParameter name = c.request().getRequestBody().get(SCHEMA_ORG_NAME);
     name.trim();
     c.must(name).be(NonEmpty);
 
@@ -522,11 +526,11 @@ public class FoldersResource extends AbstractResourceServerResource {
       return CedarResponse.badRequest()
           .errorKey(CedarErrorKey.CREATE_INVALID_FOLDER_NAME)
           .message("The new folder name contains invalid characters!")
-          .parameter("name", name.stringValue())
+          .parameter(SCHEMA_ORG_NAME, name.stringValue())
           .build();
     }
 
-    CedarParameter description = c.request().getRequestBody().get("description");
+    CedarParameter description = c.request().getRequestBody().get(SCHEMA_ORG_DESCRIPTION);
     description.trim();
     c.must(description).be(NonNull);
 
@@ -587,6 +591,7 @@ public class FoldersResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "403", description = "Forbidden", content = @Content(schema = @Schema(implementation = CedarError.class))),
       @ApiResponse(responseCode = "404", description = "Resource not found", content = @Content(schema = @Schema(implementation = CedarError.class))),
       @ApiResponse(responseCode = "412", ref = "#/components/responses/PreconditionFailed"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
       @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
       @ApiResponse(responseCode = "500", description = "Internal server error", content = @Content(schema = @Schema(implementation = CedarError.class)))
   })

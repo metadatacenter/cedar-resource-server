@@ -19,6 +19,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -166,6 +167,7 @@ public final class IndexJobGuard {
   public static final Duration STALL_AFTER = Duration.ofHours(1);
 
   private static ScheduledExecutorService heartbeat;
+  private static ScheduledFuture<?> heartbeatTask;
 
   private static final Map<Index, Entry> ENTRIES = new EnumMap<>(Index.class);
 
@@ -361,11 +363,15 @@ public final class IndexJobGuard {
       thread.setDaemon(true);
       return thread;
     });
-    heartbeat.scheduleWithFixedDelay(IndexJobGuard::writeRecord, 0, HEARTBEAT_EVERY.toSeconds(),
+    heartbeatTask = heartbeat.scheduleWithFixedDelay(IndexJobGuard::writeRecord, 0, HEARTBEAT_EVERY.toSeconds(),
         TimeUnit.SECONDS);
   }
 
   private static synchronized void stopHeartbeat() {
+    if (heartbeatTask != null) {
+      heartbeatTask.cancel(false);
+      heartbeatTask = null;
+    }
     if (heartbeat != null) {
       heartbeat.shutdownNow();
       heartbeat = null;

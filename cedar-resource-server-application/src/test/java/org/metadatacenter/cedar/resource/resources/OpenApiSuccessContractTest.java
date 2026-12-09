@@ -29,13 +29,7 @@ class OpenApiSuccessContractTest {
           // Administrative commands whose only input is the index, import or job they claim.
           "POST /command/generate-empty-search-index",
           "POST /command/load-valuesets-ontology",
-          "POST /jobs/{id}/reset",
-          // Provisions the user's objects for the Keycloak listener, which reads no body back.
-          "POST /command/auth-user-callback 201",
-          // Reached only when the artifact server returns no entity, which leaves nothing to
-          // return. The 201 beside each of these carries the artifact.
-          "POST /command/copy-artifact-to-folder 200",
-          "POST /command/create-draft-artifact 200");
+          "POST /jobs/{id}/reset");
     }
   }
 }

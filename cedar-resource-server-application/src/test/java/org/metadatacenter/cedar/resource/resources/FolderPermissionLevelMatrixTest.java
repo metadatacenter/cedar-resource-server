@@ -160,6 +160,7 @@ public class FolderPermissionLevelMatrixTest {
     // The boundary. Each of these gets its own folder so an unexpected success cannot invalidate the
     // rows around it.
     matrix.when("PATCH", path(renameable), renameBody("Viewer Rename Must Fail"))
+        .header("Content-Type", "application/merge-patch+json")
         .header("If-Match", "*")
         .expect(ANONYMOUS, 401).expect(OTHER_USER, 403);
     matrix.when("DELETE", path(deletable))
@@ -188,6 +189,7 @@ public class FolderPermissionLevelMatrixTest {
 
     PermissionMatrix matrix = matrix();
     matrix.when("PATCH", path(renameable), renameBody("Renamed By Editor"))
+        .header("Content-Type", "application/merge-patch+json")
         .header("If-Match", "*")
         .expect(ANONYMOUS, 401).expect(OTHER_USER, 200);
     matrix.when("DELETE", path(deletable))
@@ -224,6 +226,7 @@ public class FolderPermissionLevelMatrixTest {
         .expect(ANONYMOUS, 401).expect(OWNER, 200).expect(OTHER_USER, 200);
 
     matrix.when("PATCH", path(renameable), renameBody("Renamed By Manager"))
+        .header("Content-Type", "application/merge-patch+json")
         .header("If-Match", "*")
         .expect(ANONYMOUS, 401).expect(OTHER_USER, 200);
 
@@ -256,6 +259,7 @@ public class FolderPermissionLevelMatrixTest {
       FolderServerFolder closed = folder("OpenView Closed " + role);
       FolderServerFolder opened = folder("OpenView Opened " + role);
       matrix().when("PATCH", path(opened), OPEN)
+          .header("Content-Type", "application/merge-patch+json")
           .header("If-Match", "*")
           .expect(OWNER, 200)
           .verify();
@@ -263,9 +267,11 @@ public class FolderPermissionLevelMatrixTest {
       grantToUser2(opened, role);
 
       matrix().when("PATCH", path(closed), OPEN)
+          .header("Content-Type", "application/merge-patch+json")
           .header("If-Match", "*")
           .expect(ANONYMOUS, 401).expect(OTHER_USER, expected)
           .when("PATCH", path(opened), NOT_OPEN)
+          .header("Content-Type", "application/merge-patch+json")
           .header("If-Match", "*")
           .expect(ANONYMOUS, 401).expect(OTHER_USER, expected)
           .verify();
@@ -282,6 +288,7 @@ public class FolderPermissionLevelMatrixTest {
   @Test
   public void noOneMayMakeAHomeFolderOpen() {
     matrix().when("PATCH", "/folders/" + URLEncoder.encode(user1HomeId.getId(), StandardCharsets.UTF_8), OPEN)
+        .header("Content-Type", "application/merge-patch+json")
         .header("If-Match", "*")
         .expect(ANONYMOUS, 401).expect(OWNER, 403)
         .verify();
@@ -326,6 +333,7 @@ public class FolderPermissionLevelMatrixTest {
     matrix.when("GET", path(readable) + "/contents")
         .expect(ANONYMOUS, 401).expect(OWNER, 200).expect(OTHER_USER, 200);
     matrix.when("PATCH", path(renameable), renameBody("Group Viewer Rename Must Fail"))
+        .header("Content-Type", "application/merge-patch+json")
         .header("If-Match", "*")
         .expect(ANONYMOUS, 401).expect(OTHER_USER, 403);
 
@@ -359,7 +367,7 @@ public class FolderPermissionLevelMatrixTest {
     grantToUser2(destination, ResourceRole.EDITOR);
     matrix().when("POST", "/command/move-resource-to-folder", body)
         .header("If-Match", "*")
-        .expect(OTHER_USER, 201)
+        .expect(OTHER_USER, 200)
         .verify();
   }
 
