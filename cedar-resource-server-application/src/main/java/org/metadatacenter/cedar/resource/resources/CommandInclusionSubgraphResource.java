@@ -183,8 +183,10 @@ public class CommandInclusionSubgraphResource extends AbstractResourceServerReso
     Map<String, JsonNode> proposed = new HashMap<>();
     for (InclusionSubgraphTodoElement todo : todoList.getTodoList()) {
       CedarTypedSchemaArtifactId sourceArtifactId = CedarResourceTypeUtil.buildTypedArtifactId(todo.getSourceId());
+      // A source is the requested artifact, which the read check above found, or an artifact the graph
+      // reached from it.
       if (sourceArtifactId == null) {
-        throw new IllegalArgumentException("The source is not an artifact id: " + todo.getSourceId());
+        throw new IllegalStateException("The source is not an artifact id: " + todo.getSourceId());
       }
       // Every target was checked to be an artifact id before anything was written.
       CedarTypedSchemaArtifactId targetArtifactId = CedarResourceTypeUtil.buildTypedArtifactId(todo.getTargetId());
