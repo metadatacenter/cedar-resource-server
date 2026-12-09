@@ -129,8 +129,8 @@ public class DeltaFinder {
         continue;
       }
 
-      FieldSchemaArtifact oldField = oldFields.get(key);
-      FieldSchemaArtifact newField = newFields.get(key);
+      FieldSchemaArtifact oldField = present(oldFields, key);
+      FieldSchemaArtifact newField = present(newFields, key);
 
       // The model's own input type, not the implementing class. getSimpleName() reported the
       // package-private record behind the interface — "TextFieldRecord" for a field the model, the
@@ -148,14 +148,14 @@ public class DeltaFinder {
 
     // Step 4b: Field changes for renamed fields, whose stored values move to the new name
     renamedFields.forEach((oldKey, newKey) ->
-        detectFieldChange(oldFields.get(oldKey), newFields.get(newKey), newKey, delta));
+        detectFieldChange(present(oldFields, oldKey), present(newFields, newKey), newKey, delta));
 
     // Step 5: Recursively handle elements
     Set<String> commonElementKeys = new HashSet<>(oldElements.keySet());
     commonElementKeys.retainAll(newElements.keySet());
     for (String key : commonElementKeys) {
-      ElementSchemaArtifact oldElem = oldElements.get(key);
-      ElementSchemaArtifact newElem = newElements.get(key);
+      ElementSchemaArtifact oldElem = present(oldElements, key);
+      ElementSchemaArtifact newElem = present(newElements, key);
       detectElementChange(oldElem, newElem, key, delta);
       compareSchemas(
           oldElem.fieldSchemas(), oldElem.elementSchemas(),
@@ -168,7 +168,7 @@ public class DeltaFinder {
     // Step 5b: Changes to renamed elements, whose stored values move to the new name. A renamed element has the
     // same contents as before, so there is nothing inside it to compare.
     renamedElements.forEach((oldKey, newKey) ->
-        detectElementChange(oldElements.get(oldKey), newElements.get(newKey), newKey, delta));
+        detectElementChange(present(oldElements, oldKey), present(newElements, newKey), newKey, delta));
 
     // Step 6: Order change detection
     List<String> filteredOldOrder = new ArrayList<>();
@@ -597,4 +597,12 @@ public class DeltaFinder {
   }
 
 
+
+  /** The child under a key the comparison took from the map's own key set. */
+  private static <T> T present(Map<String, T> children, String key) {
+    T child = children.get(key);
+    if (child == null)
+      throw new IllegalStateException("No child is named " + key);
+    return child;
+  }
 }

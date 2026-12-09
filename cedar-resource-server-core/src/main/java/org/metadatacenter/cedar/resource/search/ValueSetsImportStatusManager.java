@@ -10,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.jspecify.annotations.Nullable;
 
 /**
  * One value sets ontology import at a time, and a record of how the last one ended.
@@ -42,8 +43,8 @@ public class ValueSetsImportStatusManager {
    * One import as a caller reads it back. {@code deadlineAt} and {@code overdue} describe a running
    * import and are empty otherwise. {@code abandoned} is true of an import whose claim was reset.
    */
-  public record ImportJob(String jobId, String command, ImportStatus importStatus, String startedAt,
-                          String finishedAt, String deadlineAt, boolean overdue, String failure,
+  public record ImportJob(@Nullable String jobId, @Nullable String command, ImportStatus importStatus, @Nullable String startedAt,
+                          @Nullable String finishedAt, @Nullable String deadlineAt, boolean overdue, @Nullable String failure,
                           boolean abandoned) {
   }
 
@@ -53,18 +54,18 @@ public class ValueSetsImportStatusManager {
   private ImportStatus importStatus;
 
   /** Who holds the import, and the record of what ran once they no longer do. */
-  private JobClaim claim;
+  private @Nullable JobClaim claim;
 
-  private Instant finishedAt;
+  private @Nullable Instant finishedAt;
 
-  private String failure;
+  private @Nullable String failure;
 
   private boolean abandoned;
 
   /** What became of each import that has finished, oldest first, by the identifier of its claim. */
   private final Map<String, ImportJob> finished = new LinkedHashMap<>();
 
-  private static ValueSetsImportStatusManager singleInstance;
+  private static @Nullable ValueSetsImportStatusManager singleInstance;
 
   private ValueSetsImportStatusManager() {
     importStatus = ImportStatus.NOT_YET_INITIATED;
@@ -105,11 +106,11 @@ public class ValueSetsImportStatusManager {
    * overdue, and possibly replaced since — releases nothing, because the job reporting it no longer
    * speaks for the import.
    */
-  public void finish(JobClaim claim, Throwable failure) {
+  public void finish(JobClaim claim, @Nullable Throwable failure) {
     finish(claim, failure, Instant.now());
   }
 
-  public synchronized void finish(JobClaim claim, Throwable failure, Instant now) {
+  public synchronized void finish(JobClaim claim, @Nullable Throwable failure, Instant now) {
     if (importStatus != ImportStatus.IN_PROGRESS || this.claim != claim) {
       log.warn("A value sets ontology import reported after its claim was taken away; ignoring the report");
       return;
@@ -118,7 +119,7 @@ public class ValueSetsImportStatusManager {
     finishedAt = now;
     this.failure = failure == null ? null
         : failure.getClass().getSimpleName() + (failure.getMessage() == null ? "" : ": " + failure.getMessage());
-    remember(now);
+    remember(claim, now);
   }
 
   /**
@@ -131,16 +132,17 @@ public class ValueSetsImportStatusManager {
   }
 
   public synchronized boolean reset(Instant now) {
-    if (importStatus != ImportStatus.IN_PROGRESS || !claim.isOverdue(now)) {
+    JobClaim running = runningClaim();
+    if (running == null || !running.isOverdue(now)) {
       return false;
     }
     log.warn("Resetting the value sets ontology import: the claim taken at {} passed its {}-hour deadline",
-        claim.startedAt(), JobClaim.DEADLINE.toHours());
+        running.startedAt(), JobClaim.DEADLINE.toHours());
     importStatus = ImportStatus.ERROR;
     finishedAt = now;
     failure = "the claim passed its " + JobClaim.DEADLINE.toHours() + "-hour deadline and was reset";
     abandoned = true;
-    remember(now);
+    remember(running, now);
     return true;
   }
 
@@ -160,9 +162,9 @@ public class ValueSetsImportStatusManager {
    * import has replaced the status above. Only a finished import is kept: the running one is rendered
    * as it stands, since {@code overdue} is true of it only from some instant onwards.
    */
-  private void remember(Instant now) {
-    finished.remove(claim.id());
-    finished.put(claim.id(), snapshot(now));
+  private void remember(JobClaim ended, Instant now) {
+    finished.remove(ended.id());
+    finished.put(ended.id(), snapshot(now));
     Iterator<String> oldestFirst = finished.keySet().iterator();
     while (finished.size() > RETAINED_JOBS && oldestFirst.hasNext()) {
       oldestFirst.next();
@@ -197,20 +199,20 @@ public class ValueSetsImportStatusManager {
   }
 
   private ImportJob snapshot(Instant now) {
-    boolean running = importStatus == ImportStatus.IN_PROGRESS;
+    JobClaim running = runningClaim();
     return new ImportJob(claim == null ? null : claim.id(),
         claim == null ? null : claim.command(),
         importStatus,
         claim == null ? null : claim.startedAt().toString(),
         finishedAt == null ? null : finishedAt.toString(),
-        running ? claim.deadlineAt().toString() : null,
-        running && claim.isOverdue(now),
+        running == null ? null : running.deadlineAt().toString(),
+        running != null && running.isOverdue(now),
         failure,
         abandoned);
   }
 
   /** The latest import as a caller can carry it, and null before any import has run. */
-  public synchronized String getJobId() {
+  public synchronized @Nullable String getJobId() {
     return claim == null ? null : claim.id();
   }
 
@@ -218,24 +220,31 @@ public class ValueSetsImportStatusManager {
     return importStatus;
   }
 
-  public synchronized String getStartedAt() {
+  public synchronized @Nullable String getStartedAt() {
     return claim == null ? null : claim.startedAt().toString();
   }
 
-  public synchronized String getFinishedAt() {
+  public synchronized @Nullable String getFinishedAt() {
     return finishedAt == null ? null : finishedAt.toString();
   }
 
   /** When the running import stops being believed, and empty when none is running. */
-  public synchronized String getDeadlineAt() {
-    return importStatus == ImportStatus.IN_PROGRESS ? claim.deadlineAt().toString() : null;
+  public synchronized @Nullable String getDeadlineAt() {
+    JobClaim running = runningClaim();
+    return running == null ? null : running.deadlineAt().toString();
   }
 
   public synchronized boolean isOverdue() {
-    return importStatus == ImportStatus.IN_PROGRESS && claim.isOverdue(Instant.now());
+    JobClaim running = runningClaim();
+    return running != null && running.isOverdue(Instant.now());
   }
 
-  public synchronized String getFailure() {
+  /** The claim of the import that is running, which holds one for as long as it runs. */
+  private @Nullable JobClaim runningClaim() {
+    return importStatus == ImportStatus.IN_PROGRESS ? claim : null;
+  }
+
+  public synchronized @Nullable String getFailure() {
     return failure;
   }
 }

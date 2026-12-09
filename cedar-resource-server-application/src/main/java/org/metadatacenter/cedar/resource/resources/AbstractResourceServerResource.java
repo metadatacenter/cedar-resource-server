@@ -130,6 +130,7 @@ import static org.metadatacenter.constant.CedarQueryParameters.QP_VERBATIM;
 import static org.metadatacenter.model.ModelNodeNames.SCHEMA_ORG_DESCRIPTION;
 import static org.metadatacenter.model.ModelNodeNames.SCHEMA_ORG_NAME;
 import static org.metadatacenter.rest.assertion.GenericAssertions.NonEmpty;
+import org.jspecify.annotations.Nullable;
 
 public abstract class AbstractResourceServerResource extends CedarMicroserviceResource {
 
@@ -144,17 +145,17 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
 
   private static final Logger log = LoggerFactory.getLogger(AbstractResourceServerResource.class);
 
-  protected static NodeIndexingService nodeIndexingService;
-  protected static NodeSearchingService nodeSearchingService;
-  protected static SearchPermissionEnqueueService searchPermissionEnqueueService;
-  protected static ArtifactDeletionCompletionService artifactDeletionCompletionService;
-  protected static ArtifactRestoreCompletionService artifactRestoreCompletionService;
-  protected static org.metadatacenter.server.resource.ArtifactCreateCleanupService artifactCreateCleanupService;
+  protected static @Nullable NodeIndexingService nodeIndexingService;
+  protected static @Nullable NodeSearchingService nodeSearchingService;
+  protected static @Nullable SearchPermissionEnqueueService searchPermissionEnqueueService;
+  protected static @Nullable ArtifactDeletionCompletionService artifactDeletionCompletionService;
+  protected static @Nullable ArtifactRestoreCompletionService artifactRestoreCompletionService;
+  protected static org.metadatacenter.server.resource.@Nullable ArtifactCreateCleanupService artifactCreateCleanupService;
 
   public static void injectArtifactCreateCleanupService(org.metadatacenter.server.resource.ArtifactCreateCleanupService service) {
     artifactCreateCleanupService = service;
   }
-  protected static org.metadatacenter.cedar.resource.version.VersionProjectionService versionProjectionService;
+  protected static org.metadatacenter.cedar.resource.version.@Nullable VersionProjectionService versionProjectionService;
 
   public static void injectVersionProjectionService(org.metadatacenter.cedar.resource.version.VersionProjectionService service) {
     versionProjectionService = service;
@@ -170,11 +171,11 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
   }
 
   protected void completeVersionProjections(CedarRequestContext context, java.util.Collection<String> ids) {
-    if (versionProjectionService != null) versionProjectionService.completeRelated(ids,nodeIndexingService,context);
+    if (versionProjectionService != null) versionProjectionService.completeRelated(ids,nodeIndexingService(),context);
   }
 
 
-  protected Response siblingNameConflictResponse(String name) {
+  protected Response siblingNameConflictResponse(@Nullable String name) {
     return CedarResponse.conflict()
         .errorKey(CedarErrorKey.UNIQUE_CONSTRAINT_COLLISION)
         .message("A sibling with the same name already exists")
@@ -189,6 +190,50 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
 
   public AbstractResourceServerResource(CedarConfig cedarConfig, CedarDataServices dataServices) {
     super(cedarConfig, dataServices);
+  }
+
+
+  // Each service is injected once at startup, before any request. A resource used without it fails here.
+  protected static NodeIndexingService nodeIndexingService() {
+    NodeIndexingService service = nodeIndexingService;
+    if (service == null)
+      throw new IllegalStateException("The resource server's nodeIndexingService was not injected");
+    return service;
+  }
+
+  protected static NodeSearchingService nodeSearchingService() {
+    NodeSearchingService service = nodeSearchingService;
+    if (service == null)
+      throw new IllegalStateException("The resource server's nodeSearchingService was not injected");
+    return service;
+  }
+
+  protected static SearchPermissionEnqueueService searchPermissionEnqueueService() {
+    SearchPermissionEnqueueService service = searchPermissionEnqueueService;
+    if (service == null)
+      throw new IllegalStateException("The resource server's searchPermissionEnqueueService was not injected");
+    return service;
+  }
+
+  protected static ArtifactDeletionCompletionService artifactDeletionCompletionService() {
+    ArtifactDeletionCompletionService service = artifactDeletionCompletionService;
+    if (service == null)
+      throw new IllegalStateException("The resource server's artifactDeletionCompletionService was not injected");
+    return service;
+  }
+
+  protected static ArtifactRestoreCompletionService artifactRestoreCompletionService() {
+    ArtifactRestoreCompletionService service = artifactRestoreCompletionService;
+    if (service == null)
+      throw new IllegalStateException("The resource server's artifactRestoreCompletionService was not injected");
+    return service;
+  }
+
+  protected static org.metadatacenter.server.resource.ArtifactCreateCleanupService artifactCreateCleanupService() {
+    org.metadatacenter.server.resource.ArtifactCreateCleanupService service = artifactCreateCleanupService;
+    if (service == null)
+      throw new IllegalStateException("The resource server's artifactCreateCleanupService was not injected");
+    return service;
   }
 
   public static void injectServices(NodeIndexingService nodeIndexingService,
@@ -220,7 +265,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     return resource;
   }
 
-  protected static void updateNameInObject(JsonNode jsonNode, String name) {
+  protected static void updateNameInObject(JsonNode jsonNode, @Nullable String name) {
     ((ObjectNode) jsonNode).put(ModelNodeNames.SCHEMA_ORG_NAME, name);
   }
 
@@ -246,9 +291,9 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
         String body = EntityUtils.toString(templateProxyResponse.getEntity(), StandardCharsets.UTF_8);
         templateProxyResponse.setEntity(new org.apache.hc.core5.http.io.entity.StringEntity(body,
             org.apache.hc.core5.http.ContentType.APPLICATION_JSON));
-        artifactCreateCleanupService.created(cleanupJob,
+        artifactCreateCleanupService().created(cleanupJob,
             JsonMapper.STRICT_MAPPER.readTree(body).path("@id").asText(), headerValue(templateProxyResponse, HttpHeaders.ETAG));
-      } else artifactCreateCleanupService.rejected(cleanupJob, templateProxyResponse.getCode());
+      } else artifactCreateCleanupService().rejected(cleanupJob, templateProxyResponse.getCode());
       ProxyUtil.proxyResponseHeaders(templateProxyResponse, response);
 
       int statusCode = templateProxyResponse.getCode();
@@ -296,7 +341,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       }
       return putCreate(client, context, resourceType, identity.get(), content, cleanupJob);
     } catch (ArtifactRequestNotSentException notSent) {
-      artifactCreateCleanupService.notSent(cleanupJob);
+      artifactCreateCleanupService().notSent(cleanupJob);
       throw notSent;
     }
   }
@@ -316,7 +361,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
         String etag = headerValue(stored, HttpHeaders.ETAG);
         EntityUtils.consume(stored.getEntity());
         if (stored.getCode() == HttpStatus.SC_OK && etag != null) {
-          artifactCreateCleanupService.created(cleanupJob, identity.getId(), etag);
+          artifactCreateCleanupService().created(cleanupJob, identity.getId(), etag);
         } else {
           // The PUT may still be stored after this read. Its cleanup job holds the identity, and the relay
           // removes what is stored there later unless the graph registers it.
@@ -358,7 +403,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
    * free. A caller retrying a create it is unsure of reads this answer as "look again", since the
    * artifact there may be the one its earlier attempt created.
    */
-  protected Response occupiedIdentityRefusal(CedarRequestContext context, CedarResourceType resourceType,
+  protected @Nullable Response occupiedIdentityRefusal(CedarRequestContext context, CedarResourceType resourceType,
                                              CedarArtifactId identity) throws CedarException {
     boolean occupied = dataServices.getFolderServiceSession(context).findArtifactById(identity) != null;
     if (!occupied) {
@@ -451,7 +496,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     // Intent precedes the content request, including requests whose response never reaches us. A create
     // by PUT records the identity it writes at, so the relay can find a document stored there after a lost
     // answer, and fences this registration before it removes one.
-    String cleanupJob = artifactCreateCleanupService.prepare(resourceType, "create",
+    String cleanupJob = artifactCreateCleanupService().prepare(resourceType, "create",
         artifactId.map(chosen -> CedarArtifactId.build(chosen, resourceType)));
     boolean stored = false;
     String storedId = artifactId.orElse(null);
@@ -471,14 +516,14 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
         }
       } catch (ArtifactRequestNotSentException notSent) {
         // The artifact server never received the create, so it stored nothing for the cleanup to find.
-        artifactCreateCleanupService.notSent(cleanupJob);
+        artifactCreateCleanupService().notSent(cleanupJob);
         throw notSent;
       }
       ProxyUtil.proxyResponseHeaders(templateProxyResponse, response);
 
       int statusCode = templateProxyResponse.getCode();
       if (statusCode != HttpStatus.SC_CREATED) {
-        artifactCreateCleanupService.rejected(cleanupJob, statusCode);
+        artifactCreateCleanupService().rejected(cleanupJob, statusCode);
         return generateStatusResponse(templateProxyResponse);
       } else {
         // artifact was created
@@ -490,7 +535,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
           String id = ModelUtil.extractAtIdFromResource(resourceType, templateJsonNode).getValue();
           storedId = id;
           CedarArtifactId aid = CedarArtifactId.build(id, resourceType);
-          artifactCreateCleanupService.created(cleanupJob, id, headerValue(templateProxyResponse, HttpHeaders.ETAG));
+          artifactCreateCleanupService().created(cleanupJob, id, headerValue(templateProxyResponse, HttpHeaders.ETAG));
 
           JsonPointerValuePair namePair = ModelUtil.extractNameFromResource(resourceType, templateJsonNode);
           JsonPointerValuePair descriptionPair = ModelUtil.extractDescriptionFromResource(resourceType, templateJsonNode);
@@ -593,7 +638,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     } catch (Exception e) {
       throw new CedarProcessingException(e);
     } finally {
-      artifactCreateCleanupService.cleanupNow(cleanupJob, context);
+      artifactCreateCleanupService().cleanupNow(cleanupJob, context);
       if (stored && !registered) {
         undo.set(undoOfUnregisteredCreate(context, resourceType, storedId));
       }
@@ -818,7 +863,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
    * was authored as YAML — the same reason a verbatim YAML write is refused up front.
    */
   protected String artifactRequestBodyAsJson(String requestBody, CedarResourceType resourceType,
-                                             ArtifactYamlTranscoder.TemplateResolver templateResolver)
+                                             ArtifactYamlTranscoder.@Nullable TemplateResolver templateResolver)
       throws CedarException {
     if (ArtifactYamlTranscoder.isYaml(httpHeaders.getMediaType())) {
       try {
@@ -887,7 +932,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     return responseBuilder.build();
   }
 
-  private String representationEtag(String currentEtag, String representation) {
+  private @Nullable String representationEtag(@Nullable String currentEtag, String representation) {
     if (currentEtag == null) {
       return null;
     }
@@ -1011,7 +1056,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
   protected Response executeResourceUpdateOnArtifactServerAndGraphDb(CedarRequestContext context,
                                                                        CedarResourceType resourceType,
                                                                        CedarArtifactId id, String content,
-                                                                       boolean verbatim, String expectedEtag)
+                                                                       boolean verbatim, @Nullable String expectedEtag)
       throws CedarException {
     FolderServiceSession folderSession = dataServices.getFolderServiceSession(context);
     FolderServerArtifact folderServerOldResource = folderSession.findArtifactById(id);
@@ -1094,7 +1139,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
    */
   private Response updateArtifactThenGraph(CedarRequestContext context, CedarResourceType resourceType,
                                            CedarArtifactId id, String content, boolean verbatim,
-                                           String expectedEtag, FolderServiceSession folderSession,
+                                           @Nullable String expectedEtag, FolderServiceSession folderSession,
                                            FolderServerArtifact folderServerOldResource,
                                            AtomicReference<Undo> undo) throws CedarException {
     boolean artifactUpdated = false;
@@ -1156,7 +1201,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       // server that stops between the two writes, and in that window the thing that would do the
       // compensating is what died.
       restoreJob = artifactRestoreCompletionService == null ? null
-          : artifactRestoreCompletionService.prepare(id, resourceType, artifactPreImage.content(),
+          : artifactRestoreCompletionService().prepare(id, resourceType, artifactPreImage.content(),
               replacementEtag, verbatim);
 
       // artifact was updated
@@ -1254,19 +1299,19 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       throw new CedarProcessingException(e);
     } finally {
       if (artifactUpdated && !graphUpdated && !supersededWrite && restoreJob != null) {
-        undo.set(undoOf(artifactRestoreCompletionService.restoreNow(restoreJob, context), replacementEtag));
+        undo.set(undoOf(artifactRestoreCompletionService().restoreNow(restoreJob, context), replacementEtag));
       } else if (artifactUpdated && !graphUpdated && !supersededWrite) {
         undo.set(undoOf(restoreArtifactAfterFailedGraphUpdate(context, resourceType, id, artifactPreImage,
             replacementEtag, verbatim), replacementEtag));
       }
-      if (restoreJob != null && !graphUpdated) artifactRestoreCompletionService.forgetOutcome(restoreJob);
+      if (restoreJob != null && !graphUpdated) artifactRestoreCompletionService().forgetOutcome(restoreJob);
     }
   }
 
-  protected record ArtifactPreImage(String content, String etag) {
+  protected record ArtifactPreImage(@Nullable String content, @Nullable String etag) {
   }
 
-  protected static String headerValue(ClassicHttpResponse response, String name) {
+  protected static @Nullable String headerValue(ClassicHttpResponse response, String name) {
     return Arrays.stream(response.getHeaders())
         .filter(header -> name.equalsIgnoreCase(header.getName()))
         .map(header -> header.getValue())
@@ -1291,8 +1336,8 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
    */
   protected RestoreOutcome restoreArtifactAfterFailedGraphUpdate(CedarRequestContext context,
                                                                  CedarResourceType resourceType,
-                                                                 CedarArtifactId artifactId, ArtifactPreImage preImage,
-                                                                 String replacementEtag, boolean verbatim) {
+                                                                 CedarArtifactId artifactId, @Nullable ArtifactPreImage preImage,
+                                                                 @Nullable String replacementEtag, boolean verbatim) {
     RestoreOutcome notPutBack = new RestoreOutcome(RestoreOutcome.State.NOT_PUT_BACK, null);
     if (preImage == null || replacementEtag == null || replacementEtag.isBlank()) {
       log.error("Failed graph update left {} changed on the artifact server: conditional rollback is unavailable",
@@ -1338,7 +1383,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
    *                    message says it already
    * @param etag        the artifact's ETag after the undo, or null where that is not known
    */
-  protected record Undo(String description, String etag) {
+  protected record Undo(@Nullable String description, @Nullable String etag) {
   }
 
   /**
@@ -1346,7 +1391,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
    * stays current unless a put-back is still to come. A document the put-back did not settle, because a
    * later write replaced it or because the relay still has to put it back, has no ETag this request knows.
    */
-  protected static Undo undoOf(RestoreOutcome outcome, String writeEtag) {
+  protected static Undo undoOf(RestoreOutcome outcome, @Nullable String writeEtag) {
     return switch (outcome.state()) {
       case PUT_BACK -> new Undo("The write was undone, and the artifact's document was put back as it was before "
           + "this request.", outcome.etag());
@@ -1370,7 +1415,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
    * none does where it is not known, and the failure's message says what became of the write. A body that
    * is not a JSON object keeps its text, since there is no message in it to add to.
    */
-  protected Response describeUndo(Response failure, Undo undo) {
+  protected Response describeUndo(Response failure, @Nullable Undo undo) {
     if (undo == null) {
       return failure;
     }
@@ -1418,7 +1463,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
    *                 say
    */
   protected Undo undoOfUnregisteredCreate(CedarRequestContext context, CedarResourceType resourceType,
-                                          String storedId) {
+                                          @Nullable String storedId) {
     if (storedId != null) {
       String url = microserviceUrlUtil.getArtifact().getArtifactTypeWithId(resourceType,
           CedarArtifactId.build(storedId, resourceType));
@@ -1440,7 +1485,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
   }
 
   /** Makes a thrown failure describe the undo, as {@link #describeUndo(Response, Undo)} does an answered one. */
-  protected CedarException describeUndo(CedarException failure, Undo undo) {
+  protected CedarException describeUndo(CedarException failure, @Nullable Undo undo) {
     if (undo == null) {
       return failure;
     }
@@ -1478,7 +1523,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     return CedarResponse.internalServerError().errorKey(notUpdatedKey(resourceType)).message(message).build();
   }
 
-  private static CedarErrorKey notUpdatedKey(CedarResourceType resourceType) {
+  private static @Nullable CedarErrorKey notUpdatedKey(CedarResourceType resourceType) {
     return switch (resourceType) {
       case TEMPLATE -> CedarErrorKey.TEMPLATE_NOT_UPDATED;
       case ELEMENT -> CedarErrorKey.TEMPLATE_ELEMENT_NOT_UPDATED;
@@ -1494,7 +1539,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
    * element or a field that carried the annotation would claim a DOI that nothing else knows of, so the
    * annotation is refused whatever it holds.
    */
-  protected static Response unsupportedDoiRefusal(String content, CedarResourceType resourceType)
+  protected static @Nullable Response unsupportedDoiRefusal(String content, CedarResourceType resourceType)
       throws CedarProcessingException {
     if (resourceType.supportsDOI()) {
       return null;
@@ -1527,7 +1572,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
    * than what it says, and pass. One writes a short numeric version in full, as 1 is 1.0.0. The other
    * drops a predecessor that names no artifact.
    */
-  private static Response verbatimLifecycleRefusal(JsonNode stored, JsonNode requested) {
+  private static @Nullable Response verbatimLifecycleRefusal(JsonNode stored, JsonNode requested) {
     for (String key : List.of(ModelNodeNames.PAV_VERSION, ModelNodeNames.BIBO_STATUS,
         ModelNodeNames.PAV_PREVIOUS_VERSION)) {
       JsonNode before = stated(stored.path(key));
@@ -1547,15 +1592,17 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     return null;
   }
 
-  private static JsonNode stated(JsonNode value) {
+  private static @Nullable JsonNode stated(JsonNode value) {
     return value == null || value.isMissingNode() || value.isNull() ? null : value;
   }
 
-  private static boolean respelled(String key, JsonNode before, JsonNode after) {
+  private static boolean respelled(String key, @Nullable JsonNode before, @Nullable JsonNode after) {
     if (key.equals(ModelNodeNames.PAV_VERSION)) {
-      return before != null && after != null && before.isTextual() && after.isTextual()
-          && fullVersion(before.textValue()) != null
-          && fullVersion(before.textValue()).equals(fullVersion(after.textValue()));
+      if (before == null || after == null || !before.isTextual() || !after.isTextual()) {
+        return false;
+      }
+      String full = fullVersion(before.textValue());
+      return full != null && full.equals(fullVersion(after.textValue()));
     }
     if (key.equals(ModelNodeNames.PAV_PREVIOUS_VERSION)) {
       return before != null && after == null && before.isTextual() && !isAbsoluteIri(before.textValue());
@@ -1564,7 +1611,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
   }
 
   /** The three-part version a numeric version of up to three parts means, or null for anything else. */
-  private static String fullVersion(String version) {
+  private static @Nullable String fullVersion(String version) {
     if (version == null || !SHORT_VERSION.matcher(version).matches()) {
       return null;
     }
@@ -1589,7 +1636,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     }
   }
 
-  private static String emptyToNull(String value) {
+  private static @Nullable String emptyToNull(String value) {
     return value == null || value.isBlank() ? null : value.trim();
   }
 
@@ -1607,7 +1654,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
    * is no audit facility, so a log line is the only trace a repair over other people's artifacts leaves.
    */
   private void logPrivilegedWrite(CedarRequestContext context, CedarArtifactId id, FolderServerArtifact artifact,
-                                  boolean verbatim, String content) {
+                                  boolean verbatim, @Nullable String content) {
     boolean override = context.getCedarUser().has(CedarPermission.WRITE_NOT_WRITABLE_NODE);
     if (!override && !verbatim) {
       return;
@@ -1632,7 +1679,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
   }
 
   /** The oslc:modifiedBy the request states, which on a verbatim write is what gets stored. */
-  private static String statedModifiedBy(String content) {
+  private static @Nullable String statedModifiedBy(@Nullable String content) {
     try {
       JsonNode stated = JsonMapper.STRICT_MAPPER.readTree(content).get(ModelNodeNames.OSLC_MODIFIED_BY);
       return stated == null || !stated.isTextual() ? "nothing" : stated.textValue();
@@ -1642,7 +1689,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
   }
 
   protected void completeArtifactProjection(CedarArtifactId id, CedarRequestContext context) {
-    if (versionProjectionService != null) versionProjectionService.complete(id.getId(), nodeIndexingService, context);
+    if (versionProjectionService != null) versionProjectionService.complete(id.getId(), nodeIndexingService(), context);
   }
 
   /**
@@ -1651,7 +1698,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
    * readings fell either side of a second. Null where the stored document does not state both, so the
    * node stamps its own as before.
    */
-  protected static org.metadatacenter.server.ArtifactModificationProvenance stampedModificationProvenance(Object stored) {
+  protected static org.metadatacenter.server.@Nullable ArtifactModificationProvenance stampedModificationProvenance(@Nullable Object stored) {
     if (!(stored instanceof JsonNode document)) return null;
     try {
       var stated = org.metadatacenter.server.ArtifactModificationProvenance.fromDocument(document);
@@ -1662,7 +1709,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
   }
 
   /** The document an artifact-server write answered with, or null where it sent none or none readable. */
-  protected static JsonNode storedDocument(ClassicHttpResponse artifactResponse) {
+  protected static @Nullable JsonNode storedDocument(ClassicHttpResponse artifactResponse) {
     HttpEntity entity = artifactResponse == null ? null : artifactResponse.getEntity();
     if (entity == null) return null;
     try {
@@ -1680,10 +1727,10 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
 
   /** As above, with the node carrying the modification the artifact server stamped on {@code stored}. */
   protected void applyArtifactUpdateSideEffects(CedarRequestContext context, CedarTypedSchemaArtifactId id, JsonNode newContent,
-                                               String preImage, String replacementEtag, Object stored)
+                                               @Nullable String preImage, String replacementEtag, @Nullable Object stored)
       throws CedarProcessingException {
     var restore = artifactRestoreCompletionService == null ? null
-        : artifactRestoreCompletionService.prepare(id, id.getType(), preImage, replacementEtag, false);
+        : artifactRestoreCompletionService().prepare(id, id.getType(), preImage, replacementEtag, false);
     boolean committed = false;
     boolean superseded = false;
     try {
@@ -1698,11 +1745,11 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       completeArtifactProjection(id, context);
     } finally {
       if (!committed && !superseded) {
-        if (restore != null) artifactRestoreCompletionService.restoreNow(restore, context);
+        if (restore != null) artifactRestoreCompletionService().restoreNow(restore, context);
         else restoreArtifactAfterFailedGraphUpdate(context, id.getType(), id,
             new ArtifactPreImage(preImage, null), replacementEtag, false);
       }
-      if (restore != null && !committed) artifactRestoreCompletionService.forgetOutcome(restore);
+      if (restore != null && !committed) artifactRestoreCompletionService().forgetOutcome(restore);
     }
   }
 
@@ -1710,7 +1757,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     return executeArtifactDelete(c, resourceType, id, c.getIfMatchHeader());
   }
 
-  protected Response executeArtifactDelete(CedarRequestContext c, CedarResourceType resourceType, CedarArtifactId id, String ifMatch) throws CedarException {
+  protected Response executeArtifactDelete(CedarRequestContext c, CedarResourceType resourceType, CedarArtifactId id, @Nullable String ifMatch) throws CedarException {
     // Check delete preconditions
     userMustHaveCapabilityOnArtifact(c, id, ResourceCapability.DELETE_RESOURCE);
     if (RevisionPreconditionParser.isAbsent(ifMatch)) {
@@ -1746,7 +1793,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     // }
 
     CedarSchemaArtifactId previousVersion = null;
-    if (isSchemaArtifact) {
+    if (schemaArtifact != null) {
       previousVersion = schemaArtifact.getPreviousVersion();
     }
 
@@ -1796,7 +1843,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     }
 
     var affectedVersionIds = relatedVersionIds(id.getId());
-    ArtifactDeletionJob deletion = artifactDeletionCompletionService.prepare(id, artifact, artifactEtag,
+    ArtifactDeletionJob deletion = artifactDeletionCompletionService().prepare(id, artifact, artifactEtag,
         previousVersion == null ? null : previousVersion.getId(), artifactAlreadyDeleted);
 
     if (!artifactAlreadyDeleted) {
@@ -1814,7 +1861,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
           if (statusCode != HttpStatus.SC_NO_CONTENT && statusCode != HttpStatus.SC_NOT_FOUND) {
             if (statusCode >= 400 && statusCode < 500) {
               // A refused request is not permission for a background retry after its blocker disappears.
-              artifactDeletionCompletionService.abandon(deletion);
+              artifactDeletionCompletionService().abandon(deletion);
             }
             return generateStatusResponse(proxyResponse);
           }
@@ -1826,13 +1873,13 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       } catch (IOException e) {
         throw new CedarProcessingException(e);
       }
-      artifactDeletionCompletionService.markArtifactDeleted(deletion);
+      artifactDeletionCompletionService().markArtifactDeleted(deletion);
     } else {
       log.warn("Artifact not found on artifact server; resuming durable graph deletion. Id:{}", id);
     }
 
     try {
-      artifactDeletionCompletionService.completeAfterArtifactDeletion(deletion, c);
+      artifactDeletionCompletionService().completeAfterArtifactDeletion(deletion, c);
     } catch (CedarProcessingException e) {
       log.error("Artifact {} was removed from the content store; durable cleanup remains pending", id, e);
       return deletionAccepted(id, "cleanup");
@@ -2007,7 +2054,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
         // The search event commits in the change's own transaction, so the index is never left
         // holding the old permissions of a change that committed without its event.
         backendCallResult = permissionSession.updateResourcePermissions(resourceId, permissionsRequest,
-            RevisionPreconditionParser.parse(ifMatch), searchPermissionEnqueueService.permissionsChangedEvent(
+            RevisionPreconditionParser.parse(ifMatch), searchPermissionEnqueueService().permissionsChangedEvent(
                 resourceId, node.getType() == CedarResourceType.FOLDER));
       } catch (RevisionConflictException e) {
         return CedarResponse.status(CedarResponseStatus.PRECONDITION_FAILED)
@@ -2032,16 +2079,16 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
    */
 
   protected void createIndexArtifact(FolderServerArtifact folderServerArtifact, CedarRequestContext c) throws CedarProcessingException {
-    ArtifactCopyOperations.indexCreatedArtifact(nodeIndexingService, folderServerArtifact, c);
+    ArtifactCopyOperations.indexCreatedArtifact(nodeIndexingService(), folderServerArtifact, c);
   }
 
   protected void createIndexFolder(FolderServerFolder folderServerFolder, CedarRequestContext c) throws CedarProcessingException {
-    nodeIndexingService.indexDocument(folderServerFolder, c);
+    nodeIndexingService().indexDocument(folderServerFolder, c);
   }
 
   protected void updateIndexResource(FolderServerArtifact artifact, CedarRequestContext c) throws CedarProcessingException {
     if (versionProjectionService == null) throw new CedarProcessingException("Artifact projection service unavailable");
-    versionProjectionService.refresh(artifact.getId(), nodeIndexingService, c);
+    versionProjectionService.refresh(artifact.getId(), nodeIndexingService(), c);
   }
 
   protected void updateIndexResource(FolderServerArtifact artifact, CedarRequestContext c, boolean retryRemove) throws CedarProcessingException {
@@ -2133,7 +2180,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     return isOpen.booleanValue();
   }
 
-  private RevisionPrecondition openStatePrecondition(CedarRequestContext c) {
+  private @Nullable RevisionPrecondition openStatePrecondition(CedarRequestContext c) {
     String ifMatch = c.getIfMatchHeader();
     return RevisionPreconditionParser.isAbsent(ifMatch) ? null : RevisionPreconditionParser.parse(ifMatch);
   }
@@ -2153,12 +2200,12 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
   }
 
   protected void updateIndexFolder(FolderServerFolder folderServerFolder, CedarRequestContext c) throws CedarProcessingException {
-    nodeIndexingService.removeDocumentFromIndex(folderServerFolder.getResourceId());
-    nodeIndexingService.indexDocument(folderServerFolder, c);
+    nodeIndexingService().removeDocumentFromIndex(folderServerFolder.getResourceId());
+    nodeIndexingService().indexDocument(folderServerFolder, c);
   }
 
   protected void removeIndexDocument(CedarFilesystemResourceId resourceId) throws CedarProcessingException {
-    nodeIndexingService.removeDocumentFromIndex(resourceId);
+    nodeIndexingService().removeDocumentFromIndex(resourceId);
   }
 
   protected Response updateFolderNameAndDescriptionInGraphDb(CedarRequestContext c, CedarFolderId folderId) throws CedarException {
@@ -2584,7 +2631,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       // The search event commits in the transfer's own transaction, as a permissions change's does.
       result = permissions.transferResourceOwnership(resourceId,
           CedarUserId.build(newOwnerIdParam.stringValue()), RevisionPreconditionParser.parse(ifMatch),
-          searchPermissionEnqueueService.permissionsChangedEvent(resourceId, resourceType == CedarResourceType.FOLDER));
+          searchPermissionEnqueueService().permissionsChangedEvent(resourceId, resourceType == CedarResourceType.FOLDER));
     } catch (RevisionConflictException e) {
       return CedarResponse.status(CedarResponseStatus.PRECONDITION_FAILED)
           .id(resourceId)
@@ -2606,7 +2653,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
    * Whether an incoming If-Match header satisfies the artifact's current ETag, handling {@code *},
    * opaque quoted tags, and numeric revision lists.
    */
-  protected static boolean etagMatches(String ifMatch, String currentEtag) {
+  protected static boolean etagMatches(@Nullable String ifMatch, String currentEtag) {
     if (ifMatch == null || currentEtag == null) {
       return false;
     }

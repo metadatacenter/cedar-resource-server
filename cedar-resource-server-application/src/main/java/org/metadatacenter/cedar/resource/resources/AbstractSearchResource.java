@@ -178,12 +178,12 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
       // held more orphans than one page could show.
       for (int pass = 0; ; pass++) {
         r = searchDeep
-            ? nodeSearchingService.searchDeep(c, queryString, idString, resourceTypeList, version, publicationStatus,
+            ? nodeSearchingService().searchDeep(c, queryString, idString, resourceTypeList, version, publicationStatus,
                 categoryId, sortList, limit, offset, absoluteUrl, modified, sharing)
-            : nodeSearchingService.search(c, queryString, idString, resourceTypeList, version, publicationStatus,
+            : nodeSearchingService().search(c, queryString, idString, resourceTypeList, version, publicationStatus,
                 categoryId, sortList, limit, offset, absoluteUrl, modified, sharing);
         if (!authorizeIndexedHits(c, r) || pass == ORPHAN_REPAIR_PASSES) break;
-        nodeIndexingService.refreshIndex();
+        nodeIndexingService().refreshIndex();
       }
     }
     r.setNodeListQueryType(nlqt);
@@ -213,7 +213,7 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
         ? null
         : SearchContinuation.decode(continuationValue, userId, fingerprint);
 
-    DeepSearchPageResponse page = nodeSearchingService.searchDeepPage(c, queryString, idString, resourceTypeList,
+    DeepSearchPageResponse page = nodeSearchingService().searchDeepPage(c, queryString, idString, resourceTypeList,
         version, publicationStatus, categoryId, sortList, limit,
         current == null ? 0 : current.getRowsSeen(),
         current == null ? 0 : current.getTotalCount(),

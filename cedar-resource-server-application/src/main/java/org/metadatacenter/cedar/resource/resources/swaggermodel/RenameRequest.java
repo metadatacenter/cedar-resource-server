@@ -1,6 +1,7 @@
 package org.metadatacenter.cedar.resource.resources.swaggermodel;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Documentation-only model for the parameters of a rename operation.
@@ -17,13 +18,13 @@ public class RenameRequest {
 
 
   @Schema(name = "schema:name", description = "New name of the resource.")
-  private String name;
+  private @Nullable String name;
 
   @Schema(name = "schema:description", description = "New description of the resource.")
-  private String description;
+  private @Nullable String description;
 
 
-  public String getName() {
+  public @Nullable String getName() {
     return name;
   }
 
@@ -31,7 +32,7 @@ public class RenameRequest {
     this.name = name;
   }
 
-  public String getDescription() {
+  public @Nullable String getDescription() {
     return description;
   }
 

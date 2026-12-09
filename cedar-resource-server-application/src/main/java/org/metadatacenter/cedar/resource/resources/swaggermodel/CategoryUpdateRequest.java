@@ -1,6 +1,7 @@
 package org.metadatacenter.cedar.resource.resources.swaggermodel;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Documentation-only model for the body that updates a category.
@@ -14,15 +15,15 @@ import io.swagger.v3.oas.annotations.media.Schema;
 public class CategoryUpdateRequest {
 
   @Schema(name = "schema:name", description = "Name of the category.")
-  private String name;
+  private @Nullable String name;
 
   @Schema(name = "schema:description", description = "Description of the category.")
-  private String description;
+  private @Nullable String description;
 
   @Schema(name = "schema:identifier", description = "Identifier, used for identifying this object in outside-to-CEDAR systems.")
-  private String identifier;
+  private @Nullable String identifier;
 
-  public String getName() {
+  public @Nullable String getName() {
     return name;
   }
 
@@ -30,7 +31,7 @@ public class CategoryUpdateRequest {
     this.name = name;
   }
 
-  public String getDescription() {
+  public @Nullable String getDescription() {
     return description;
   }
 
@@ -38,7 +39,7 @@ public class CategoryUpdateRequest {
     this.description = description;
   }
 
-  public String getIdentifier() {
+  public @Nullable String getIdentifier() {
     return identifier;
   }
 

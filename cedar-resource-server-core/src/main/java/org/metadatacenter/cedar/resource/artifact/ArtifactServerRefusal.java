@@ -6,6 +6,7 @@ import org.metadatacenter.error.CedarErrorReasonKey;
 import org.metadatacenter.exception.CedarProcessingException;
 import org.metadatacenter.http.CedarResponseStatus;
 import org.metadatacenter.util.json.JsonMapper;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The artifact server's refusal of a request a command made of it, carrying the artifact server's own
@@ -19,7 +20,7 @@ import org.metadatacenter.util.json.JsonMapper;
  */
 public class ArtifactServerRefusal extends CedarProcessingException {
 
-  public ArtifactServerRefusal(int status, String body) {
+  public ArtifactServerRefusal(int status, @Nullable String body) {
     super(reasonOf(status, body));
     CedarResponseStatus relayed = CedarResponseStatus.fromStatusCode(status);
     errorPack.status(relayed != null ? relayed : CedarResponseStatus.BAD_GATEWAY);
@@ -35,13 +36,13 @@ public class ArtifactServerRefusal extends CedarProcessingException {
    * and asking again cannot succeed while the instances remain. The body tells the two apart, since only
    * the refusal names this reason.
    */
-  public static boolean refusesForInstances(int status, String body) {
+  public static boolean refusesForInstances(int status, @Nullable String body) {
     JsonNode node = status == 412 ? parsed(body) : null;
     return node != null && CedarErrorReasonKey.TEMPLATE_REFERENCED_IN_INSTANCES.getValue()
         .equals(node.path("errorReasonKey").asText(null));
   }
 
-  private static JsonNode parsed(String body) {
+  private static @Nullable JsonNode parsed(@Nullable String body) {
     if (body == null || body.isBlank()) {
       return null;
     }
@@ -52,13 +53,13 @@ public class ArtifactServerRefusal extends CedarProcessingException {
     }
   }
 
-  private static String reasonOf(int status, String body) {
+  private static String reasonOf(int status, @Nullable String body) {
     JsonNode node = parsed(body);
     String message = node == null ? null : node.path("message").asText(null);
     return message != null && !message.isBlank() ? message : "The artifact server answered " + status;
   }
 
-  private static CedarErrorKey errorKeyOf(String body) {
+  private static @Nullable CedarErrorKey errorKeyOf(@Nullable String body) {
     JsonNode node = parsed(body);
     String value = node == null ? null : node.path("errorKey").asText(null);
     if (value == null) {

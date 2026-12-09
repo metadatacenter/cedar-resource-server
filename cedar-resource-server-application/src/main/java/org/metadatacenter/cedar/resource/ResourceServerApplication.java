@@ -21,14 +21,12 @@ import org.metadatacenter.server.search.elasticsearch.service.NodeIndexingServic
 import org.metadatacenter.server.search.elasticsearch.service.NodeSearchingService;
 import org.metadatacenter.server.search.permission.SearchPermissionEnqueueService;
 import org.metadatacenter.server.search.util.IndexUtils;
+import org.jspecify.annotations.Nullable;
 
 public class ResourceServerApplication extends CedarMicroserviceApplication<ResourceServerConfiguration> {
 
-  private SearchPermissionEnqueueService searchPermissionEnqueueService;
-  private ArtifactDeletionCompletionService artifactDeletionCompletionService;
-  private ArtifactRestoreCompletionService artifactRestoreCompletionService;
-  private org.metadatacenter.server.resource.ArtifactCreateCleanupService artifactCreateCleanupService;
-  private org.metadatacenter.cedar.resource.version.VersionProjectionService versionProjectionService;
+  /** The services that run in the background, built in initializeApp and started with the server. */
+  private @Nullable Managed backgroundServices;
 
   public static void main(String[] args) throws Exception {
     new ResourceServerApplication().run(args);
@@ -51,16 +49,18 @@ public class ResourceServerApplication extends CedarMicroserviceApplication<Reso
     NodeIndexingService nodeIndexingService = indexUtils.getNodeIndexingService();
     NodeSearchingService nodeSearchingService = indexUtils.getNodeSearchingService();
 
-    searchPermissionEnqueueService = new SearchPermissionEnqueueService(cedarConfig);
+    SearchPermissionEnqueueService searchPermissionEnqueueService = new SearchPermissionEnqueueService(cedarConfig);
 
     CloneInstancesEnqueueService cloneInstanceEnqueueService = new CloneInstancesEnqueueService(cedarConfig);
 
-    artifactDeletionCompletionService = new ArtifactDeletionCompletionService(
+    ArtifactDeletionCompletionService artifactDeletionCompletionService = new ArtifactDeletionCompletionService(
         cedarConfig, userService, nodeIndexingService);
-    artifactRestoreCompletionService = new ArtifactRestoreCompletionService(cedarConfig, userService);
-    artifactCreateCleanupService = new org.metadatacenter.server.resource.ArtifactCreateCleanupService(cedarConfig, userService);
+    ArtifactRestoreCompletionService artifactRestoreCompletionService = new ArtifactRestoreCompletionService(cedarConfig, userService);
+    org.metadatacenter.server.resource.ArtifactCreateCleanupService artifactCreateCleanupService =
+        new org.metadatacenter.server.resource.ArtifactCreateCleanupService(cedarConfig, userService);
     AbstractResourceServerResource.injectArtifactCreateCleanupService(artifactCreateCleanupService);
-    versionProjectionService = new org.metadatacenter.cedar.resource.version.VersionProjectionService(cedarConfig, userService, nodeIndexingService);
+    org.metadatacenter.cedar.resource.version.VersionProjectionService versionProjectionService =
+        new org.metadatacenter.cedar.resource.version.VersionProjectionService(cedarConfig, userService, nodeIndexingService);
     AbstractResourceServerResource.injectVersionProjectionService(versionProjectionService);
 
     CommandGenericResource.injectUserService(userService);
@@ -69,22 +69,7 @@ public class ResourceServerApplication extends CedarMicroserviceApplication<Reso
         searchPermissionEnqueueService);
     AbstractResourceServerResource.injectArtifactDeletionCompletionService(artifactDeletionCompletionService);
     AbstractResourceServerResource.injectArtifactRestoreCompletionService(artifactRestoreCompletionService);
-
-    CommandVersionResource.injectCloneInstancesEnqueueServices(cloneInstanceEnqueueService);
-
-    // Both this server and the worker write to the search index, so the record of a rebuild in
-    // progress has to be visible to both or the worker mirrors nothing into it.
-    IndexRebuildRegistry.install(new RedisIndexRebuildStore(cedarConfig.getCacheConfig().getPersistent()));
-
-    // Must follow the install above: it reads the record through the store.
-    IndexJobGuard.recoverFromStore();
-
-    IndexCreator.ensureSearchIndexExists(cedarConfig);
-  }
-
-  @Override
-  public void runApp(ResourceServerConfiguration configuration, Environment environment) {
-    environment.lifecycle().manage(new Managed() {
+    backgroundServices = new Managed() {
       @Override
       public void start() {
         searchPermissionEnqueueService.start();
@@ -102,7 +87,26 @@ public class ResourceServerApplication extends CedarMicroserviceApplication<Reso
         artifactDeletionCompletionService.close();
         searchPermissionEnqueueService.close();
       }
-    });
+    };
+
+    CommandVersionResource.injectCloneInstancesEnqueueServices(cloneInstanceEnqueueService);
+
+    // Both this server and the worker write to the search index, so the record of a rebuild in
+    // progress has to be visible to both or the worker mirrors nothing into it.
+    IndexRebuildRegistry.install(new RedisIndexRebuildStore(cedarConfig.getCacheConfig().getPersistent()));
+
+    // Must follow the install above: it reads the record through the store.
+    IndexJobGuard.recoverFromStore();
+
+    IndexCreator.ensureSearchIndexExists(cedarConfig);
+  }
+
+  @Override
+  public void runApp(ResourceServerConfiguration configuration, Environment environment) {
+    Managed services = backgroundServices;
+    if (services == null)
+      throw new IllegalStateException("The background services are built in initializeApp, which runs first");
+    environment.lifecycle().manage(services);
 
     final CedarMicroserviceIndexResource index =
         new CedarMicroserviceIndexResource(cedarConfig, getServerName());

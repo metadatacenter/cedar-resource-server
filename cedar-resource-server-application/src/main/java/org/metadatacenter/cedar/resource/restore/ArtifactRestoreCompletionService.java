@@ -20,6 +20,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
 import static org.metadatacenter.constant.CedarQueryParameters.QP_VERBATIM;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Puts an artifact back when the graph update it belonged to did not commit.
@@ -42,8 +43,8 @@ public final class ArtifactRestoreCompletionService implements AutoCloseable {
   private final CedarConfig cedarConfig;
   private final UserService userService;
   private final Neo4jArtifactRestoreOutbox outbox;
-  private ScheduledExecutorService executor;
-  private ScheduledFuture<?> relayTask;
+  private @Nullable ScheduledExecutorService executor;
+  private @Nullable ScheduledFuture<?> relayTask;
 
   public ArtifactRestoreCompletionService(CedarConfig cedarConfig, UserService userService) {
     this(cedarConfig, userService, new Neo4jArtifactRestoreOutbox(cedarConfig));
@@ -64,10 +65,10 @@ public final class ArtifactRestoreCompletionService implements AutoCloseable {
    * report a write that did happen as one that did not. A failure to record leaves the compensation
    * where it was before any of this -- in the request alone -- and says so.
    */
-  public ArtifactRestoreJob prepare(CedarArtifactId id,
+  public @Nullable ArtifactRestoreJob prepare(CedarArtifactId id,
                                     CedarResourceType resourceType,
-                                    String preImage,
-                                    String replacementEtag,
+                                    @Nullable String preImage,
+                                    @Nullable String replacementEtag,
                                     boolean verbatim) {
     if (preImage == null || replacementEtag == null || replacementEtag.isBlank()) {
       return null;
@@ -154,7 +155,7 @@ public final class ArtifactRestoreCompletionService implements AutoCloseable {
   }
 
   /** What the artifact server answered a put-back with. */
-  private record Answer(int status, String etag, String body) {
+  private record Answer(int status, @Nullable String etag, @Nullable String body) {
   }
 
   private Answer restore(ArtifactRestoreJob job, CedarRequestContext admin) throws Exception {
@@ -181,7 +182,7 @@ public final class ArtifactRestoreCompletionService implements AutoCloseable {
    *
    * @return whether the graph now describes the draft
    */
-  public boolean returnToDraft(ArtifactRestoreJob job, CedarArtifactId id, String publishedVersion,
+  public boolean returnToDraft(@Nullable ArtifactRestoreJob job, CedarArtifactId id, String publishedVersion,
                                String draftVersion, String updatedBy) {
     return outbox.returnToDraft(job == null ? null : job.jobId(), id.getId(), publishedVersion, draftVersion,
         updatedBy);

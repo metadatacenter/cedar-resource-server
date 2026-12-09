@@ -287,7 +287,7 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
                                     Optional<CedarArtifactId> copyId, String originalDocument,
                                     FolderServiceSession folderSession, AtomicReference<Undo> undo)
       throws CedarException {
-    String cleanupJob = artifactCreateCleanupService.prepare(resourceType, "copy", copyId);
+    String cleanupJob = artifactCreateCleanupService().prepare(resourceType, "copy", copyId);
     boolean stored = false;
     String storedId = copyId.map(CedarArtifactId::getId).orElse(null);
     boolean registered = false;
@@ -298,7 +298,7 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
 
       int statusCode = templateProxyResponse.getCode();
       if (statusCode != HttpStatus.SC_CREATED) {
-        artifactCreateCleanupService.rejected(cleanupJob, statusCode);
+        artifactCreateCleanupService().rejected(cleanupJob, statusCode);
         return generateStatusResponse(templateProxyResponse);
       } else {
         // artifact was created
@@ -311,7 +311,7 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
         storedId = createdId;
         CedarArtifactId newId = CedarArtifactId.build(createdId, resourceType);
         Header validator = templateProxyResponse.getFirstHeader(HttpHeaders.ETAG);
-        artifactCreateCleanupService.created(cleanupJob, createdId, validator == null ? null : validator.getValue());
+        artifactCreateCleanupService().created(cleanupJob, createdId, validator == null ? null : validator.getValue());
 
         FolderServerArtifact folderServerCreatedResource =
             ArtifactCopyOperations.registerCopy(folderSession, sourceArtifactId, newId, targetFolderId,
@@ -338,7 +338,7 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
     } catch (Exception e) {
       throw new CedarProcessingException(e);
     } finally {
-      artifactCreateCleanupService.cleanupNow(cleanupJob, c);
+      artifactCreateCleanupService().cleanupNow(cleanupJob, c);
       if (stored && !registered) {
         undo.set(undoOfUnregisteredCreate(c, resourceType, storedId));
       }
@@ -438,11 +438,10 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
     // Check delete permission
     c.must(c.user()).have(permissionDelete);
 
-    FolderServerFolder sourceFolder = null;
-    FolderServerArtifact sourceResource = null;
+    String sourceName;
     // Check if the source resource exists
     if (sourceResourceType == CedarResourceType.FOLDER) {
-      sourceFolder = folderSession.findFolderById(sourceId.asFolderId());
+      FolderServerFolder sourceFolder = folderSession.findFolderById(sourceId.asFolderId());
       if (sourceFolder == null) {
         return CedarResponse.badRequest()
             .errorKey(CedarErrorKey.SOURCE_FOLDER_NOT_FOUND)
@@ -450,8 +449,9 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
             .parameter("@id", sourceId)
             .build();
       }
+      sourceName = sourceFolder.getName();
     } else {
-      sourceResource = folderSession.findArtifactById(sourceId.asArtifactId());
+      FolderServerArtifact sourceResource = folderSession.findArtifactById(sourceId.asArtifactId());
       if (sourceResource == null) {
         return CedarResponse.badRequest()
             .errorKey(CedarErrorKey.SOURCE_RESOURCE_NOT_FOUND)
@@ -459,6 +459,7 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
             .parameter("@id", sourceId)
             .build();
       }
+      sourceName = sourceResource.getName();
     }
 
     // Check if the target folder exists
@@ -493,8 +494,7 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
         moved = folderSession.moveResource(sourceArtifactId, targetFolderId, precondition);
       }
     } catch (SiblingNameConflictException e) {
-      return siblingNameConflictResponse(sourceResourceType == CedarResourceType.FOLDER
-          ? sourceFolder.getName() : sourceResource.getName());
+      return siblingNameConflictResponse(sourceName);
     } catch (RevisionConflictException e) {
       return CedarResponse.status(CedarResponseStatus.PRECONDITION_FAILED)
           .id(sourceId)
@@ -510,9 +510,9 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
       throw new CedarBackendException(backendCallResult);
     } else {
       if (sourceResourceType == CedarResourceType.FOLDER) {
-        searchPermissionEnqueueService.folderMoved(sourceId.getId());
+        searchPermissionEnqueueService().folderMoved(sourceId.getId());
       } else {
-        searchPermissionEnqueueService.resourceMoved(sourceId.getId());
+        searchPermissionEnqueueService().resourceMoved(sourceId.getId());
       }
       FileSystemResource movedNode = folderSession.findResourceById(sourceId);
       return Response.ok().header(HttpHeaders.ETAG, RevisionPreconditionParser.format(moved.revision()))

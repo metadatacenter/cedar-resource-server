@@ -51,6 +51,7 @@ import java.util.stream.Stream;
 import static org.metadatacenter.constant.CedarPathParameters.PP_ID;
 import static org.metadatacenter.constant.CedarQueryParameters.*;
 import static org.metadatacenter.rest.assertion.GenericAssertions.LoggedIn;
+import org.jspecify.annotations.Nullable;
 
 @Path("/folders")
 @Produces(MediaType.APPLICATION_JSON)
@@ -302,8 +303,8 @@ public class FolderContentsResource extends AbstractResourceServerResource {
 
     CategoryServiceSession categorySession = dataServices.getCategoryServiceSession(c);
     for (Map<String, Object> resourceMap : r.getResources()) {
-      String resourceId = resourceMap.get("@id").toString();
-      String resourceTypeString = resourceMap.get("resourceType").toString();
+      String resourceId = listed(resourceMap, "@id");
+      String resourceTypeString = listed(resourceMap, "resourceType");
       if (readCategories) {
         CedarResourceType resourceType = CedarResourceType.forValue(resourceTypeString);
         if (resourceType != CedarResourceType.FOLDER) {
@@ -321,7 +322,7 @@ public class FolderContentsResource extends AbstractResourceServerResource {
     return Response.ok(r).build();
   }
 
-  protected static List<String> getAndCheckFieldNames(Optional<String> fieldNames) throws CedarAssertionException {
+  protected static @Nullable List<String> getAndCheckFieldNames(Optional<String> fieldNames) throws CedarAssertionException {
     if (fieldNames != null && fieldNames.isPresent()) {
       return Arrays.asList(fieldNames.get().split(","));
     }
@@ -331,7 +332,7 @@ public class FolderContentsResource extends AbstractResourceServerResource {
 
   private FolderServerNodeMapListResponse findFolderContentsAsMaps(FolderServiceSession folderSession, CedarFolderId folderId, String absoluteUrl,
                                                                    List<FolderServerResourceExtract> pathInfo,
-                                                                   PagedSortedTypedQuery pagedSortedTypedQuery, List<String> fieldNameList) {
+                                                                   PagedSortedTypedQuery pagedSortedTypedQuery, @Nullable List<String> fieldNameList) {
     FolderServerNodeMapListResponse r = new FolderServerNodeMapListResponse();
     r.setNodeListQueryType(NodeListQueryType.FOLDER_CONTENT);
 
@@ -360,4 +361,12 @@ public class FolderContentsResource extends AbstractResourceServerResource {
     return r;
   }
 
+
+  /** A property every resource in a folder listing carries. */
+  private static String listed(Map<String, Object> resource, String key) {
+    Object value = resource.get(key);
+    if (value == null)
+      throw new IllegalStateException("A folder listing holds a resource without " + key);
+    return value.toString();
+  }
 }

@@ -43,6 +43,7 @@ import java.util.Optional;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Supplier;
+import org.jspecify.annotations.Nullable;
 
 
 @Path("/command")
@@ -52,7 +53,7 @@ import java.util.function.Supplier;
 public class CommandSearchResource extends AbstractResourceServerResource {
 
   private static final Logger log = LoggerFactory.getLogger(CommandSearchResource.class);
-  private static UserService userService;
+  private static @Nullable UserService userService;
 
   private static final String QUEUED_DESCRIPTION =
       " The work is asynchronous, so this answers as soon as the job is queued rather than once it has been "

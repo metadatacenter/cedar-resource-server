@@ -3,6 +3,7 @@ package org.metadatacenter.cedar.resource.search;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.UUID;
+import org.jspecify.annotations.Nullable;
 
 /**
  * A claim on work that only one job may run at a time, and the deadline past which the claim is no

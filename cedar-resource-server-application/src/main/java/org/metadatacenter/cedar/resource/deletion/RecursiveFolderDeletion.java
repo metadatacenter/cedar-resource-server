@@ -4,6 +4,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.*;
 import org.metadatacenter.util.json.JsonMapper;
+import org.jspecify.annotations.Nullable;
 
 /**
  * A fixed, optimistic deletion plan. Inventory is unfiltered; the public projection redacts unreadable
@@ -14,9 +15,9 @@ public final class RecursiveFolderDeletion {
   /** previousVersionId is the version this one was made from, or null when it has none. */
   public record Entry(String id, String name, String type, String parentId, int depth,
                       long graphRevision, String etag, boolean readable, boolean deletable,
-                      boolean protectedFolder, String previousVersionId) {}
+                      boolean protectedFolder, @Nullable String previousVersionId) {}
   public record Inventory(List<Entry> entries, Map<String, List<String>> references) {}
-  public record Item(String id, String name, String type, String parentId, int depth,
+  public record Item(@Nullable String id, @Nullable String name, String type, @Nullable String parentId, int depth,
                      boolean deletable, boolean protectedFolder, long instancesInside, long instancesOutside) {}
   public record Plan(String token, boolean allowed, Map<String, Long> counts, List<Item> items,
                      long restrictedItems, long protectedFolders, long templatesWithInstances,

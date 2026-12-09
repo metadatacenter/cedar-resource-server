@@ -1,6 +1,7 @@
 package org.metadatacenter.cedar.resource.resources.swaggermodel;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Documentation-only model for the info about the publishing process.
@@ -17,10 +18,10 @@ public class PublishArtifactRequest {
 
 
   @Schema(name = "newVersion", description = "Version string. Must have three positive decimal numbers, separated by period.")
-  private String newVersion;
+  private @Nullable String newVersion;
 
 
-  public String getNewVersion() {
+  public @Nullable String getNewVersion() {
     return newVersion;
   }
 

@@ -38,6 +38,7 @@ import static org.metadatacenter.constant.CedarQueryParameters.QP_KIND;
 import static org.metadatacenter.constant.CedarQueryParameters.QP_LIMIT;
 import static org.metadatacenter.constant.CedarQueryParameters.QP_OFFSET;
 import static org.metadatacenter.rest.assertion.GenericAssertions.LoggedIn;
+import org.jspecify.annotations.Nullable;
 
 /**
  * The jobs this server runs: search index rebuilds and value sets ontology imports.
@@ -61,7 +62,7 @@ public class JobsResource extends AbstractResourceServerResource {
   }
 
   /** Where a caller polls one job, whether it started the job or was refused by it. */
-  public static URI jobUri(String jobId) {
+  public static URI jobUri(@Nullable String jobId) {
     return URI.create("/jobs/" + jobId);
   }
 

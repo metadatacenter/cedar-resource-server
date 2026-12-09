@@ -9,6 +9,7 @@ import org.metadatacenter.model.ResourceVersion;
 import org.metadatacenter.model.folderserver.extract.FolderServerResourceExtract;
 import org.metadatacenter.model.folderserver.extract.FolderServerSchemaArtifactExtract;
 import org.metadatacenter.server.neo4j.cypher.NodeProperty;
+import org.jspecify.annotations.Nullable;
 
 /** The complete public representation of one child in an open folder listing. */
 @Schema(name = "OpenResourceSummary")
@@ -17,11 +18,11 @@ public class OpenResourceSummary {
   private final String id;
   private final CedarResourceType resourceType;
   private final String name;
-  private final String version;
-  private final String publicationStatus;
+  private final @Nullable String version;
+  private final @Nullable String publicationStatus;
 
-  private OpenResourceSummary(String id, CedarResourceType resourceType, String name, String version,
-                              String publicationStatus) {
+  private OpenResourceSummary(String id, CedarResourceType resourceType, String name, @Nullable String version,
+                              @Nullable String publicationStatus) {
     this.id = id;
     this.resourceType = resourceType;
     this.name = name;
@@ -59,13 +60,13 @@ public class OpenResourceSummary {
 
   @JsonProperty(NodeProperty.Label.VERSION)
   @JsonInclude(JsonInclude.Include.NON_NULL)
-  public String getVersion() {
+  public @Nullable String getVersion() {
     return version;
   }
 
   @JsonProperty(NodeProperty.Label.PUBLICATION_STATUS)
   @JsonInclude(JsonInclude.Include.NON_NULL)
-  public String getPublicationStatus() {
+  public @Nullable String getPublicationStatus() {
     return publicationStatus;
   }
 }

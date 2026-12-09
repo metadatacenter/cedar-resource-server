@@ -1,6 +1,7 @@
 package org.metadatacenter.cedar.resource.resources.swaggermodel;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import org.jspecify.annotations.Nullable;
 
 /** Documentation model for an ownership-transfer command body. */
 @Schema(name = "TransferOwnershipRequest",
@@ -10,10 +11,10 @@ public class TransferOwnershipRequest {
 
 
   @Schema(description = "Identifier of the user who will become the owner.", requiredMode = Schema.RequiredMode.REQUIRED)
-  private String newOwnerId;
+  private @Nullable String newOwnerId;
 
 
-  public String getNewOwnerId() {
+  public @Nullable String getNewOwnerId() {
     return newOwnerId;
   }
 

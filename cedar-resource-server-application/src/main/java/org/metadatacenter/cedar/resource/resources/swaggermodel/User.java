@@ -1,6 +1,7 @@
 package org.metadatacenter.cedar.resource.resources.swaggermodel;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Documentation-only model for a CEDAR user.
@@ -15,45 +16,45 @@ import io.swagger.v3.oas.annotations.media.Schema;
 public class User {
 
   @Schema(name = "@id", description = "Unique URL identifier representing a specific user.")
-  private String id;
+  private @Nullable String id;
 
   @Schema(name = "firstName", description = "First name.")
-  private String firstName;
+  private @Nullable String firstName;
 
   @Schema(name = "lastName", description = "Last name.")
-  private String lastName;
+  private @Nullable String lastName;
 
   @Schema(name = "email", description = "Email.")
-  private String email;
+  private @Nullable String email;
 
   @Schema(name = "pav:createdOn", format = "date-time", description = "Creation time in xsd:dateTime format.")
-  private String createdOn;
+  private @Nullable String createdOn;
 
   @Schema(name = "createdOnTS", description = "Creation time as Unix timestamp.")
-  private Long createdOnTS;
+  private @Nullable Long createdOnTS;
 
   @Schema(name = "pav:lastUpdatedOn", format = "date-time", description = "Last update time in xsd:dateTime format.")
-  private String lastUpdatedOn;
+  private @Nullable String lastUpdatedOn;
 
   @Schema(name = "lastUpdatedOnTS", description = "Last update time as Unix timestamp.")
-  private Long lastUpdatedOnTS;
+  private @Nullable Long lastUpdatedOnTS;
 
   @Schema(name = "sourceHash", description = "Reserved for further use. Currently null.", nullable = true)
-  private String sourceHash;
+  private @Nullable String sourceHash;
 
   @Schema(name = "schema:identifier", description = "Reserved for further use. Currently null.", nullable = true)
-  private String identifier;
+  private @Nullable String identifier;
 
   @Schema(name = "schema:name", description = "Display name.")
-  private String name;
+  private @Nullable String name;
 
   @Schema(name = "schema:description", description = "Reserved for further use. Currently null.", nullable = true)
-  private String description;
+  private @Nullable String description;
 
   @Schema(name = "resourceType", description = "The value \"user\"")
-  private String resourceType;
+  private @Nullable String resourceType;
 
-  public String getId() {
+  public @Nullable String getId() {
     return id;
   }
 
@@ -61,7 +62,7 @@ public class User {
     this.id = id;
   }
 
-  public String getFirstName() {
+  public @Nullable String getFirstName() {
     return firstName;
   }
 
@@ -69,7 +70,7 @@ public class User {
     this.firstName = firstName;
   }
 
-  public String getLastName() {
+  public @Nullable String getLastName() {
     return lastName;
   }
 
@@ -77,7 +78,7 @@ public class User {
     this.lastName = lastName;
   }
 
-  public String getEmail() {
+  public @Nullable String getEmail() {
     return email;
   }
 
@@ -85,7 +86,7 @@ public class User {
     this.email = email;
   }
 
-  public String getCreatedOn() {
+  public @Nullable String getCreatedOn() {
     return createdOn;
   }
 
@@ -93,7 +94,7 @@ public class User {
     this.createdOn = createdOn;
   }
 
-  public Long getCreatedOnTS() {
+  public @Nullable Long getCreatedOnTS() {
     return createdOnTS;
   }
 
@@ -101,7 +102,7 @@ public class User {
     this.createdOnTS = createdOnTS;
   }
 
-  public String getLastUpdatedOn() {
+  public @Nullable String getLastUpdatedOn() {
     return lastUpdatedOn;
   }
 
@@ -109,7 +110,7 @@ public class User {
     this.lastUpdatedOn = lastUpdatedOn;
   }
 
-  public Long getLastUpdatedOnTS() {
+  public @Nullable Long getLastUpdatedOnTS() {
     return lastUpdatedOnTS;
   }
 
@@ -117,7 +118,7 @@ public class User {
     this.lastUpdatedOnTS = lastUpdatedOnTS;
   }
 
-  public String getSourceHash() {
+  public @Nullable String getSourceHash() {
     return sourceHash;
   }
 
@@ -125,7 +126,7 @@ public class User {
     this.sourceHash = sourceHash;
   }
 
-  public String getIdentifier() {
+  public @Nullable String getIdentifier() {
     return identifier;
   }
 
@@ -133,7 +134,7 @@ public class User {
     this.identifier = identifier;
   }
 
-  public String getName() {
+  public @Nullable String getName() {
     return name;
   }
 
@@ -141,7 +142,7 @@ public class User {
     this.name = name;
   }
 
-  public String getDescription() {
+  public @Nullable String getDescription() {
     return description;
   }
 
@@ -149,7 +150,7 @@ public class User {
     this.description = description;
   }
 
-  public String getResourceType() {
+  public @Nullable String getResourceType() {
     return resourceType;
   }
 

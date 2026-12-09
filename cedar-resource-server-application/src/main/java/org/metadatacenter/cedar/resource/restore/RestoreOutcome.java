@@ -1,6 +1,7 @@
 package org.metadatacenter.cedar.resource.restore;
 
 import org.metadatacenter.cedar.resource.artifact.ArtifactServerRefusal;
+import org.jspecify.annotations.Nullable;
 
 /**
  * What one attempt to put an artifact's document back did.
@@ -12,7 +13,7 @@ import org.metadatacenter.cedar.resource.artifact.ArtifactServerRefusal;
  * @param etag  the document's ETag after it was put back, or null when the attempt did not put it back
  *              or the answer carried none
  */
-public record RestoreOutcome(State state, String etag) {
+public record RestoreOutcome(State state, @Nullable String etag) {
 
   public enum State {
     /** The document is back to what it was before the write. */
@@ -43,7 +44,7 @@ public record RestoreOutcome(State state, String etag) {
    * @param recorded whether the restore outbox holds the put-back, which it then keeps: for the relay to
    *                 retry after an outage, and for a person after a refusal on its merits
    */
-  public static RestoreOutcome answered(int status, String etag, String body, boolean recorded) {
+  public static RestoreOutcome answered(int status, @Nullable String etag, @Nullable String body, boolean recorded) {
     if (status == 200 || status == 201) {
       return new RestoreOutcome(State.PUT_BACK, etag);
     }

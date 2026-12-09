@@ -21,6 +21,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import org.jspecify.annotations.Nullable;
 
 /**
  * One index rebuild at a time per index, and a record of how the last one ended.
@@ -90,9 +91,9 @@ public final class IndexJobGuard {
    * rendered rather than held so that this reads the same over HTTP as it does in Java;
    * {@code deadlineAt} and {@code overdue} describe a running job and are empty otherwise.
    */
-  public record Status(String jobId, State state, String command, String startedAt, String finishedAt,
-                       String deadlineAt, boolean overdue, String failure,
-                       IndexingProgress.Snapshot progress) {
+  public record Status(@Nullable String jobId, State state, @Nullable String command, @Nullable String startedAt, @Nullable String finishedAt,
+                       @Nullable String deadlineAt, boolean overdue, @Nullable String failure,
+                       IndexingProgress.@Nullable Snapshot progress) {
   }
 
   /**
@@ -100,8 +101,8 @@ public final class IndexJobGuard {
    * the record of what ran. {@code claim} is the identity a release must present, and it is the
    * current holder only while the state is {@link State#RUNNING}.
    */
-  private record Entry(State state, JobClaim claim, Instant finishedAt, String failure,
-                       IndexingProgress progress) {
+  private record Entry(State state, @Nullable JobClaim claim, @Nullable Instant finishedAt, @Nullable String failure,
+                       @Nullable IndexingProgress progress) {
 
     static Entry idle() {
       return new Entry(State.IDLE, null, null, null, null);
@@ -112,8 +113,18 @@ public final class IndexJobGuard {
      * heartbeat, so it moves forward as the job works, rather than from when it started.
      */
     Instant stallsAt() {
-      Instant lastHeard = progress == null ? claim.startedAt() : progress.getLastUpdatedAt();
-      return lastHeard.plus(STALL_AFTER);
+      if (progress != null) {
+        return progress.getLastUpdatedAt().plus(STALL_AFTER);
+      }
+      if (claim == null) {
+        throw new IllegalStateException("A job that holds no claim has no deadline");
+      }
+      return claim.startedAt().plus(STALL_AFTER);
+    }
+
+    /** The claim of the job that is running, which holds one for as long as it runs. */
+    @Nullable JobClaim runningClaim() {
+      return state == State.RUNNING ? claim : null;
     }
 
     boolean isStalled(Instant now) {
@@ -166,8 +177,8 @@ public final class IndexJobGuard {
    */
   public static final Duration STALL_AFTER = Duration.ofHours(1);
 
-  private static ScheduledExecutorService heartbeat;
-  private static ScheduledFuture<?> heartbeatTask;
+  private static @Nullable ScheduledExecutorService heartbeat;
+  private static @Nullable ScheduledFuture<?> heartbeatTask;
 
   private static final Map<Index, Entry> ENTRIES = new EnumMap<>(Index.class);
 
@@ -201,6 +212,15 @@ public final class IndexJobGuard {
    * caller is most likely to be polling, and evicting it would answer "no such job" about a rebuild
    * that is under way.
    */
+  /** What the guard holds for an index. Every index has an entry from the start. */
+  private static Entry entry(Index index) {
+    Entry entry = ENTRIES.get(index);
+    if (entry == null) {
+      throw new IllegalStateException("The guard holds nothing for the " + index + " index");
+    }
+    return entry;
+  }
+
   private static void hold(Index index, Entry entry) {
     // A job over this index is now the answer to "what happened here", so whatever the previous
     // process left is no longer reported.
@@ -231,7 +251,7 @@ public final class IndexJobGuard {
 
   /** The claim instant is supplied so a test can place a claim on either side of its deadline. */
   static synchronized Optional<JobClaim> tryStart(Index index, String command, Instant now) {
-    if (ENTRIES.get(index).state() == State.RUNNING) {
+    if (entry(index).state() == State.RUNNING) {
       return Optional.empty();
     }
     JobClaim claim = new JobClaim(command, now);
@@ -263,12 +283,12 @@ public final class IndexJobGuard {
    * claim that is no longer the one held — reset as overdue, and possibly replaced since — releases
    * nothing and is logged, because the job reporting it no longer speaks for this index.
    */
-  public static void finish(Index index, JobClaim claim, Throwable failure) {
+  public static void finish(Index index, JobClaim claim, @Nullable Throwable failure) {
     finish(index, claim, failure, Instant.now());
   }
 
-  static synchronized void finish(Index index, JobClaim claim, Throwable failure, Instant now) {
-    Entry entry = ENTRIES.get(index);
+  static synchronized void finish(Index index, JobClaim claim, @Nullable Throwable failure, Instant now) {
+    Entry entry = entry(index);
     if (entry.state() != State.RUNNING || entry.claim() != claim) {
       log.warn("A {} job reported on the {} index after its claim was taken away; ignoring the report",
           claim.command(), index.name().toLowerCase(Locale.ROOT));
@@ -306,14 +326,15 @@ public final class IndexJobGuard {
    * {@link ValueSetsImportStatusManager#reset(Instant)} is used for the import.
    */
   public static synchronized boolean reset(Index index, Instant now) {
-    Entry entry = ENTRIES.get(index);
-    if (entry.state() != State.RUNNING || !entry.isStalled(now)) {
+    Entry entry = entry(index);
+    JobClaim running = entry.runningClaim();
+    if (running == null || !entry.isStalled(now)) {
       return false;
     }
     log.warn("Resetting the {} index: the {} job claimed at {} has reported no progress for over {}"
-            + " minutes", index.name().toLowerCase(Locale.ROOT), entry.claim().command(), entry.claim().startedAt(),
+            + " minutes", index.name().toLowerCase(Locale.ROOT), running.command(), running.startedAt(),
         STALL_AFTER.toMinutes());
-    hold(index, new Entry(State.ABANDONED, entry.claim(), now,
+    hold(index, new Entry(State.ABANDONED, running, now,
         "the job reported no progress for over " + STALL_AFTER.toMinutes() + " minutes and was reset",
         entry.progress()));
     if (index == Index.SEARCH) {
@@ -331,7 +352,8 @@ public final class IndexJobGuard {
   public static synchronized boolean reset(String jobId, Instant now) {
     for (Map.Entry<Index, Entry> held : ENTRIES.entrySet()) {
       Entry entry = held.getValue();
-      if (entry.state() == State.RUNNING && entry.claim().id().equals(jobId)) {
+      JobClaim running = entry.runningClaim();
+      if (running != null && running.id().equals(jobId)) {
         return reset(held.getKey(), now);
       }
     }
@@ -446,7 +468,7 @@ public final class IndexJobGuard {
     if (recovered != null) {
       return recovered;
     }
-    return ENTRIES.get(index).render(now);
+    return entry(index).render(now);
   }
 
   /**

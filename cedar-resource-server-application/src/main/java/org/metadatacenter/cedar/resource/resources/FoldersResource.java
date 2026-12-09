@@ -51,6 +51,7 @@ import static org.metadatacenter.constant.CedarPathParameters.PP_ID;
 import static org.metadatacenter.model.ModelNodeNames.SCHEMA_ORG_DESCRIPTION;
 import static org.metadatacenter.model.ModelNodeNames.SCHEMA_ORG_NAME;
 import static org.metadatacenter.rest.assertion.GenericAssertions.*;
+import org.jspecify.annotations.Nullable;
 
 @Path("/folders")
 @Tag(name = "Folders")
@@ -230,7 +231,7 @@ public class FoldersResource extends AbstractResourceServerResource {
     }
   }
 
-  private Response validateFolderReplacement(CedarRequestContext c, String id) throws CedarException {
+  private @Nullable Response validateFolderReplacement(CedarRequestContext c, String id) throws CedarException {
     JsonNode body = c.request().getRequestBody()
         .mustHaveOnly(LinkedData.ID, "folderId", "path", SCHEMA_ORG_NAME, SCHEMA_ORG_DESCRIPTION).asJson();
     if (body == null || !body.isObject() || !body.path(SCHEMA_ORG_NAME).isTextual()

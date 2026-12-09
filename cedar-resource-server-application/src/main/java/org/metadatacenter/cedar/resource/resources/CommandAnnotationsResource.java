@@ -58,6 +58,7 @@ import java.util.Optional;
 
 import static org.metadatacenter.rest.assertion.GenericAssertions.LoggedIn;
 import static org.metadatacenter.rest.assertion.GenericAssertions.NonEmpty;
+import org.jspecify.annotations.Nullable;
 
 @Path("/")
 @Produces(MediaType.APPLICATION_JSON)
@@ -203,7 +204,7 @@ public class CommandAnnotationsResource extends AbstractResourceServerResource {
       // Recorded before the graph update, for the same reason as on the artifact update path: in
       // the window between the two writes, the thing that would compensate is what dies.
       restoreJob = artifactRestoreCompletionService == null ? null
-          : artifactRestoreCompletionService.prepare(artifactId, resourceType, artifactPreImage.content(),
+          : artifactRestoreCompletionService().prepare(artifactId, resourceType, artifactPreImage.content(),
               replacementEtag, false);
 
       FolderServerArtifact updatedResource;
@@ -233,15 +234,15 @@ public class CommandAnnotationsResource extends AbstractResourceServerResource {
       throw new CedarProcessingException(e);
     } finally {
       if (artifactUpdated && !graphUpdated && !supersededWrite && restoreJob != null) {
-        artifactRestoreCompletionService.restoreNow(restoreJob, c);
+        artifactRestoreCompletionService().restoreNow(restoreJob, c);
       } else if (artifactUpdated && !graphUpdated && !supersededWrite) {
         restoreArtifactAfterFailedGraphUpdate(c, resourceType, artifactId, artifactPreImage, replacementEtag, false);
       }
-      if (restoreJob != null && !graphUpdated) artifactRestoreCompletionService.forgetOutcome(restoreJob);
+      if (restoreJob != null && !graphUpdated) artifactRestoreCompletionService().forgetOutcome(restoreJob);
     }
   }
 
-  private static Response withOptionalEtag(Response.ResponseBuilder builder, String etag) {
+  private static Response withOptionalEtag(Response.ResponseBuilder builder, @Nullable String etag) {
     if (etag != null && !etag.isBlank()) {
       builder.header(jakarta.ws.rs.core.HttpHeaders.ETAG, etag);
     }

@@ -58,6 +58,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 import static org.metadatacenter.rest.assertion.GenericAssertions.LoggedIn;
+import org.jspecify.annotations.Nullable;
 
 @Path("/")
 @Produces(MediaType.APPLICATION_JSON)
@@ -293,8 +294,8 @@ public class CommandInclusionSubgraphResource extends AbstractResourceServerReso
     request.setTemplates(normalizeKeys(request.getTemplates(), CedarResourceType.TEMPLATE));
   }
 
-  private Map<String, org.metadatacenter.model.request.inclusionsubgraph.InclusionSubgraphElement> normalizeElements(
-      Map<String, org.metadatacenter.model.request.inclusionsubgraph.InclusionSubgraphElement> elements)
+  private @Nullable Map<String, org.metadatacenter.model.request.inclusionsubgraph.InclusionSubgraphElement> normalizeElements(
+      @Nullable Map<String, org.metadatacenter.model.request.inclusionsubgraph.InclusionSubgraphElement> elements)
       throws CedarBadRequestException {
     var resolved = normalizeKeys(elements, CedarResourceType.ELEMENT);
     if (resolved != null) for (var element : resolved.values()) {
@@ -311,7 +312,7 @@ public class CommandInclusionSubgraphResource extends AbstractResourceServerReso
    * refused in the shared error body, with the message naming the second. A BadRequestException
    * without an entity reached the client as a 400 whose body carried no message.
    */
-  private <T> Map<String, T> normalizeKeys(Map<String, T> selectors, CedarResourceType type)
+  private <T> @Nullable Map<String, T> normalizeKeys(@Nullable Map<String, T> selectors, CedarResourceType type)
       throws CedarBadRequestException {
     if (selectors == null) return null;
     Map<String, T> resolved = new java.util.LinkedHashMap<>();
@@ -327,5 +328,5 @@ public class CommandInclusionSubgraphResource extends AbstractResourceServerReso
   }
 
   private record PreparedUpdate(InclusionSubgraphTodoElement todo, CedarTypedSchemaArtifactId targetId,
-                                JsonNode document, String etag, boolean requireNoInstances, String preImage) { }
+                                JsonNode document, @Nullable String etag, boolean requireNoInstances, @Nullable String preImage) { }
 }
