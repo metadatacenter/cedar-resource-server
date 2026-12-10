@@ -1,14 +1,15 @@
 package org.metadatacenter.cedar.resource.deletion;
 
 import org.metadatacenter.model.CedarResourceType;
+import org.jspecify.annotations.Nullable;
 
 /** Durable state needed to finish a deletion after the initiating HTTP request has gone away. */
 public record ArtifactDeletionJob(String jobId,
                                   String resourceId,
                                   CedarResourceType resourceType,
-                                  String artifactEtag,
+                                  @Nullable String artifactEtag,
                                   String graphSnapshotJson,
-                                  String previousVersionId,
+                                  @Nullable String previousVersionId,
                                   boolean artifactDeleted,
                                   boolean graphDeleted) {
 

@@ -1,5 +1,6 @@
 package org.metadatacenter.cedar.resource.resources;
 
+import org.jspecify.annotations.Nullable;
 import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.Response;
 import org.metadatacenter.bridge.CedarDataServices;
@@ -178,12 +179,12 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
       // held more orphans than one page could show.
       for (int pass = 0; ; pass++) {
         r = searchDeep
-            ? nodeSearchingService.searchDeep(c, queryString, idString, resourceTypeList, version, publicationStatus,
+            ? nodeSearchingService().searchDeep(c, queryString, idString, resourceTypeList, version, publicationStatus,
                 categoryId, sortList, limit, offset, absoluteUrl, modified, sharing)
-            : nodeSearchingService.search(c, queryString, idString, resourceTypeList, version, publicationStatus,
+            : nodeSearchingService().search(c, queryString, idString, resourceTypeList, version, publicationStatus,
                 categoryId, sortList, limit, offset, absoluteUrl, modified, sharing);
         if (!authorizeIndexedHits(c, r) || pass == ORPHAN_REPAIR_PASSES) break;
-        nodeIndexingService.refreshIndex();
+        nodeIndexingService().refreshIndex();
       }
     }
     r.setNodeListQueryType(nlqt);
@@ -198,9 +199,9 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
    * the token the previous one answered with, and the walk ends when a page comes back without one.
    */
   private Response continuationPage(CedarRequestContext c, PagedSortedTypedSearchQuery pagedSearchQuery,
-                                    String continuationValue, String queryString, String idString,
+                                    String continuationValue, @Nullable String queryString, @Nullable String idString,
                                     List<String> resourceTypeList, ResourceVersionFilter version,
-                                    ResourcePublicationStatusFilter publicationStatus, String categoryId,
+                                    ResourcePublicationStatusFilter publicationStatus, @Nullable String categoryId,
                                     List<String> sortList, int limit, String absoluteUrl,
                                     NodeListQueryType nlqt, SearchSharingFilter sharing) throws CedarException {
     ModifiedDateRange modified = pagedSearchQuery.getModified();
@@ -213,7 +214,7 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
         ? null
         : SearchContinuation.decode(continuationValue, userId, fingerprint);
 
-    DeepSearchPageResponse page = nodeSearchingService.searchDeepPage(c, queryString, idString, resourceTypeList,
+    DeepSearchPageResponse page = nodeSearchingService().searchDeepPage(c, queryString, idString, resourceTypeList,
         version, publicationStatus, categoryId, sortList, limit,
         current == null ? 0 : current.getRowsSeen(),
         current == null ? 0 : current.getTotalCount(),
@@ -223,10 +224,12 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
 
     FolderServerNodeListResponse r = page.response();
     String nextContinuation = null;
-    if (page.hasMore()) {
+    String resumePointInTimeId = page.pointInTimeId();
+    Object[] resumeSearchAfter = page.nextSearchAfter();
+    if (resumePointInTimeId != null && resumeSearchAfter != null) {
       long rowsSeen = r.getCurrentOffset() + r.getResources().size();
       nextContinuation = SearchContinuation
-          .of(page.pointInTimeId(), page.nextSearchAfter(), userId, fingerprint, rowsSeen, r.getTotalCount())
+          .of(resumePointInTimeId, resumeSearchAfter, userId, fingerprint, rowsSeen, r.getTotalCount())
           .encode();
       r.setContinuation(nextContinuation);
     }
@@ -299,12 +302,12 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
   private FolderServerNodeListResponse performGraphDbSearch(CedarRequestContext c,
                                                             PagedSortedTypedSearchQuery pagedSearchQuery,
                                                             NodeListQueryType nlqt,
-                                                            String q,
-                                                            String id,
+                                                            @Nullable String q,
+                                                            @Nullable String id,
                                                             ResourceVersionFilter version,
                                                             ResourcePublicationStatusFilter publicationStatus,
-                                                            String isBasedOn,
-                                                            String mode,
+                                                            @Nullable String isBasedOn,
+                                                            @Nullable String mode,
                                                             List<String> sortList,
                                                             int limit,
                                                             int offset) throws CedarException {
@@ -425,7 +428,7 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
    * <p>{@link CedarPermission#READ_NOT_READABLE_NODE} reads everything, exactly as it turns the Cypher
    * permission conditions off for every other search served here.
    */
-  private FolderServerResourceExtract readableOrRedacted(CedarRequestContext c,
+  private @Nullable FolderServerResourceExtract readableOrRedacted(CedarRequestContext c,
                                                          ResourcePermissionServiceSession permissionSession,
                                                          FolderServerResourceExtract extract) {
     if (c.getCedarUser().has(CedarPermission.READ_NOT_READABLE_NODE)) {

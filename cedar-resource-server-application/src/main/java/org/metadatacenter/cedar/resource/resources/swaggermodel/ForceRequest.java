@@ -1,6 +1,7 @@
 package org.metadatacenter.cedar.resource.resources.swaggermodel;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Documentation-only model indicating whether to force an operation.
@@ -14,9 +15,9 @@ import io.swagger.v3.oas.annotations.media.Schema;
 public class ForceRequest {
 
   @Schema(name = "force", description = "Force the regeneration, or not")
-  private Boolean force;
+  private @Nullable Boolean force;
 
-  public Boolean getForce() {
+  public @Nullable Boolean getForce() {
     return force;
   }
 

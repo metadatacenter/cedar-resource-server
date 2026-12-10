@@ -16,6 +16,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.jspecify.annotations.Nullable;
 
 /**
  * A durable record that one artifact is ahead of the graph and has to be put back.
@@ -231,7 +232,7 @@ public final class Neo4jArtifactRestoreOutbox implements AutoCloseable {
    * What one put-back attempt received: the artifact server's status, and the reason to park the job
    * rather than settle or retry it, when the answer is a refusal that asking again cannot change.
    */
-  public record Attempt(int status, String parkingReason) {
+  public record Attempt(int status, @Nullable String parkingReason) {
   }
 
   /**
@@ -307,7 +308,7 @@ public final class Neo4jArtifactRestoreOutbox implements AutoCloseable {
    *
    * @return whether the graph now describes the draft
    */
-  public boolean returnToDraft(String jobId, String resourceId, String publishedVersion, String draftVersion,
+  public boolean returnToDraft(@Nullable String jobId, String resourceId, String publishedVersion, String draftVersion,
                                String updatedBy) {
     java.time.Instant now = java.time.Instant.now();
     Map<String, Object> parameters = new HashMap<>();
@@ -382,15 +383,15 @@ public final class Neo4jArtifactRestoreOutbox implements AutoCloseable {
 
   private static ArtifactRestoreJob fromProperties(Map<String, Object> properties) {
     return new ArtifactRestoreJob(
-        (String) properties.get("jobId"),
-        (String) properties.get("resourceId"),
-        CedarResourceType.forValue((String) properties.get("resourceType")),
-        (String) properties.get("preImage"),
-        (String) properties.get("conditionEtag"),
+        required(properties, "jobId"),
+        required(properties, "resourceId"),
+        CedarResourceType.forValue(required(properties, "resourceType")),
+        required(properties, "preImage"),
+        required(properties, "conditionEtag"),
         Boolean.TRUE.equals(properties.get("verbatim")));
   }
 
-  private static long contentRevision(String etag) {
+  private static long contentRevision(@Nullable String etag) {
     var parsed = org.metadatacenter.util.http.RevisionPreconditionParser.parse(etag == null ? "" : etag);
     if (parsed.anyCurrentRevision() || parsed.revisions().size() != 1) {
       throw new IllegalArgumentException("The artifact write must return a numeric revision ETag");
@@ -411,5 +412,12 @@ public final class Neo4jArtifactRestoreOutbox implements AutoCloseable {
   @Override
   public void close() {
     driver.close();
+  }
+
+  /** A property every restore entry is written with. */
+  private static String required(Map<String, Object> properties, String key) {
+    if (!(properties.get(key) instanceof String value))
+      throw new IllegalStateException("A restore outbox entry carries no " + key);
+    return value;
   }
 }

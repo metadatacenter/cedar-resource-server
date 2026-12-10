@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.databind.JsonNode;
 import io.swagger.v3.oas.annotations.media.Schema;
 import org.metadatacenter.util.http.CedarError;
+import org.jspecify.annotations.Nullable;
 
 /**
  * What happened to one target of an inclusion subgraph propagation.
@@ -26,11 +27,11 @@ public class InclusionSubgraphUpdateOutcome {
   private final String sourceId;
   private final String targetId;
   private final Status status;
-  private final Integer artifactServerStatus;
-  private final JsonNode artifactServerAnswer;
+  private final @Nullable Integer artifactServerStatus;
+  private final @Nullable JsonNode artifactServerAnswer;
 
-  private InclusionSubgraphUpdateOutcome(String sourceId, String targetId, Status status, Integer artifactServerStatus,
-                                         JsonNode artifactServerAnswer) {
+  private InclusionSubgraphUpdateOutcome(String sourceId, String targetId, Status status, @Nullable Integer artifactServerStatus,
+                                         @Nullable JsonNode artifactServerAnswer) {
     this.sourceId = sourceId;
     this.targetId = targetId;
     this.status = status;
@@ -52,7 +53,7 @@ public class InclusionSubgraphUpdateOutcome {
    * the answer tells it apart from a write that lost a race.
    */
   public static InclusionSubgraphUpdateOutcome failed(String sourceId, String targetId, int artifactServerStatus,
-                                                      JsonNode artifactServerAnswer) {
+                                                      @Nullable JsonNode artifactServerAnswer) {
     return new InclusionSubgraphUpdateOutcome(sourceId, targetId, Status.FAILED, artifactServerStatus,
         artifactServerAnswer);
   }
@@ -70,7 +71,7 @@ public class InclusionSubgraphUpdateOutcome {
   }
 
   /** The status the artifact server answered, or null where no write was attempted. */
-  public Integer getArtifactServerStatus() {
+  public @Nullable Integer getArtifactServerStatus() {
     return artifactServerStatus;
   }
 
@@ -78,7 +79,7 @@ public class InclusionSubgraphUpdateOutcome {
   @JsonInclude(JsonInclude.Include.NON_NULL)
   @Schema(implementation = CedarError.class, nullable = true,
       description = "The artifact server's answer to a refused write, as it gave it")
-  public JsonNode getArtifactServerAnswer() {
+  public @Nullable JsonNode getArtifactServerAnswer() {
     return artifactServerAnswer;
   }
 }

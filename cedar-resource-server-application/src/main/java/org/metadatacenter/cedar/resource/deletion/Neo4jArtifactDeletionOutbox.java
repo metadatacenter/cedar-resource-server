@@ -14,6 +14,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import org.jspecify.annotations.Nullable;
 
 /**
  * A durable saga record for cross-store artifact deletion.
@@ -52,9 +53,9 @@ public final class Neo4jArtifactDeletionOutbox implements AutoCloseable {
 
   public ArtifactDeletionJob prepare(String resourceId,
                                      CedarResourceType resourceType,
-                                     String artifactEtag,
+                                     @Nullable String artifactEtag,
                                      String graphSnapshotJson,
-                                     String previousVersionId,
+                                     @Nullable String previousVersionId,
                                      boolean artifactDeleted) {
     String query = "MERGE (e:" + LABEL + " {resourceId: $resourceId}) "
         + "ON CREATE SET e.jobId = $jobId, e.resourceType = $resourceType, e.artifactEtag = $artifactEtag, "
@@ -201,11 +202,11 @@ public final class Neo4jArtifactDeletionOutbox implements AutoCloseable {
 
   private static ArtifactDeletionJob fromProperties(Map<String, Object> properties) {
     return new ArtifactDeletionJob(
-        (String) properties.get("jobId"),
-        (String) properties.get("resourceId"),
-        CedarResourceType.forValue((String) properties.get("resourceType")),
+        required(properties, "jobId"),
+        required(properties, "resourceId"),
+        CedarResourceType.forValue(required(properties, "resourceType")),
         (String) properties.get("artifactEtag"),
-        (String) properties.get("graphSnapshotJson"),
+        required(properties, "graphSnapshotJson"),
         (String) properties.get("previousVersionId"),
         Boolean.TRUE.equals(properties.get("artifactDeleted")),
         Boolean.TRUE.equals(properties.get("graphDeleted")));
@@ -226,5 +227,12 @@ public final class Neo4jArtifactDeletionOutbox implements AutoCloseable {
   @Override
   public void close() {
     driver.close();
+  }
+
+  /** A property every deletion entry is written with. */
+  private static String required(Map<String, Object> properties, String key) {
+    if (!(properties.get(key) instanceof String value))
+      throw new IllegalStateException("A deletion outbox entry carries no " + key);
+    return value;
   }
 }

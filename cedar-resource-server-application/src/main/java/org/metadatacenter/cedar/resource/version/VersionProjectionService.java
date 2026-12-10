@@ -22,18 +22,20 @@ import org.neo4j.driver.*;
 import org.slf4j.LoggerFactory;
 import java.util.*;
 import java.util.concurrent.*;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Recovers artifact inclusion, search and recommender work, version links and instance reindexes.
  * Every job is committed with the graph mutation; failures leave it available after restart.
  */
 public final class VersionProjectionService implements AutoCloseable {
-  private final CedarConfig config;
-  private final UserService users;
+  // Absent only in the constructors tests use, which write links and contents through their own writers.
+  private final @Nullable CedarConfig config;
+  private final @Nullable UserService users;
   private final NodeIndexingService index;
   private final Driver driver;
-  private ScheduledExecutorService executor;
-  private ScheduledFuture<?> relayTask;
+  private @Nullable ScheduledExecutorService executor;
+  private @Nullable ScheduledFuture<?> relayTask;
   private final LinkWriter links;
   private final ContentWriter contents;
 
@@ -41,7 +43,7 @@ public final class VersionProjectionService implements AutoCloseable {
   interface ContentWriter { void write(FolderServerArtifact artifact, JsonNode content, CedarRequestContext context) throws Exception; }
 
   @FunctionalInterface
-  interface LinkWriter { void write(FolderServerArtifact artifact, String previous) throws Exception; }
+  interface LinkWriter { void write(FolderServerArtifact artifact, @Nullable String previous) throws Exception; }
 
   VersionProjectionService(Driver driver, NodeIndexingService index, LinkWriter links) {
     this(driver, index, links, (artifact, content, context) -> {});
@@ -125,7 +127,7 @@ public final class VersionProjectionService implements AutoCloseable {
 
   private enum Outcome { DONE, DEFERRED, FAILED }
   private enum Settled { REMOVED, MOVED_ON, ARTIFACT_DELETED, TAKEN_OVER }
-  private record Claimed(Map<String,Object> job, Map<String,Object> artifact, boolean busy) {}
+  private record Claimed(Map<String,Object> job, @Nullable Map<String,Object> artifact, boolean busy) {}
 
   /** Longer than any bounded downstream call, so a live writer is never taken for a dead one. */
   static final long CLAIM_MILLIS=TimeUnit.MINUTES.toMillis(2);
@@ -196,7 +198,7 @@ public final class VersionProjectionService implements AutoCloseable {
   }
 
   /** Reads the job and the artifact state it describes in one locked transaction, and claims the job. */
-  private Claimed claim(String id, String claim) {
+  private @Nullable Claimed claim(String id, String claim) {
     return locked(tx -> {
       var pending=tx.run("MATCH (j:CedarVersionProjection {resourceId:$id}) RETURN properties(j) AS job, timestamp() AS now",Map.of("id",id));
       if (!pending.hasNext()) return null;
@@ -214,32 +216,37 @@ public final class VersionProjectionService implements AutoCloseable {
 
   /** Removes the job if it still describes what was written out, and says what happened if not. */
   private Settled settle(String id, String claim, long generation) {
-    return locked(tx -> {
-      var current=tx.run("MATCH (j:CedarVersionProjection {resourceId:$id}) RETURN j.claim AS claim, "
-          + "coalesce(j.generation,0) AS generation",Map.of("id",id));
-      Settled settled;
-      if (!current.hasNext()) {
-        // Deleting an artifact removes its job with it. Any other absence is a successor's work.
-        settled=tx.run("MATCH (a:Artifact {_id:$id}) RETURN a._id AS id LIMIT 1",Map.of("id",id)).hasNext()
-            ? Settled.TAKEN_OVER : Settled.ARTIFACT_DELETED;
-      } else {
-        var row=current.next();
-        if (row.get("claim").isNull() || !claim.equals(row.get("claim").asString())) settled=Settled.TAKEN_OVER;
-        else if (row.get("generation").asLong()!=generation) settled=Settled.MOVED_ON;
-        else {
-          tx.run("MATCH (j:CedarVersionProjection {resourceId:$id}) DELETE j",Map.of("id",id)).consume();
-          settled=Settled.REMOVED;
-        }
+    Settled settled = locked(tx -> settleLocked(tx, id, claim, generation));
+    if (settled == null)
+      throw new IllegalStateException("Settling the projection of " + id + " reached no outcome");
+    return settled;
+  }
+
+  private Settled settleLocked(Transaction tx, String id, String claim, long generation) {
+    var current=tx.run("MATCH (j:CedarVersionProjection {resourceId:$id}) RETURN j.claim AS claim, "
+        + "coalesce(j.generation,0) AS generation",Map.of("id",id));
+    Settled settled;
+    if (!current.hasNext()) {
+      // Deleting an artifact removes its job with it. Any other absence is a successor's work.
+      settled=tx.run("MATCH (a:Artifact {_id:$id}) RETURN a._id AS id LIMIT 1",Map.of("id",id)).hasNext()
+          ? Settled.TAKEN_OVER : Settled.ARTIFACT_DELETED;
+    } else {
+      var row=current.next();
+      if (row.get("claim").isNull() || !claim.equals(row.get("claim").asString())) settled=Settled.TAKEN_OVER;
+      else if (row.get("generation").asLong()!=generation) settled=Settled.MOVED_ON;
+      else {
+        tx.run("MATCH (j:CedarVersionProjection {resourceId:$id}) DELETE j",Map.of("id",id)).consume();
+        settled=Settled.REMOVED;
       }
-      return settled;
-    });
+    }
+    return settled;
   }
 
   /** A caller's work at the lifecycle lock, and what came of it once its transaction committed. */
   private static final class Turn<T> {
     final java.util.function.Function<Transaction,T> work;
-    T result;
-    RuntimeException failure;
+    @Nullable T result;
+    @Nullable RuntimeException failure;
     volatile boolean done;
     Turn(java.util.function.Function<Transaction,T> work) { this.work=work; }
     void run(Transaction tx) { result=work.apply(tx); }
@@ -268,7 +275,7 @@ public final class VersionProjectionService implements AutoCloseable {
    * thread, as it did when every caller had its own transaction. After the wait, a caller takes a
    * turn of its own beside the one in front.
    */
-  private <T> T locked(java.util.function.Function<Transaction,T> work) {
+  private <T> @Nullable T locked(java.util.function.Function<Transaction,T> work) {
     Turn<T> mine=new Turn<>(work);
     waiting.add(mine);
     while (!mine.done) {
@@ -350,8 +357,21 @@ public final class VersionProjectionService implements AutoCloseable {
         Map.of("id",id,"claim",claim,"failed",failed), GraphTransactionTimeouts.request()).consume();
   }
 
-  private void syncPrevious(FolderServerArtifact artifact,String previous) throws Exception {
-    var admin=CedarRequestContextFactory.fromAdminUser(config,users);
+  private CedarConfig config() {
+    CedarConfig config = this.config;
+    if (config == null) throw new IllegalStateException("This projection service was built without a configuration");
+    return config;
+  }
+
+  private UserService users() {
+    UserService users = this.users;
+    if (users == null) throw new IllegalStateException("This projection service was built without a user service");
+    return users;
+  }
+
+  private void syncPrevious(FolderServerArtifact artifact,@Nullable String previous) throws Exception {
+    CedarConfig config = config();
+    var admin=CedarRequestContextFactory.fromAdminUser(config,users());
     String url=config.getMicroserviceUrlUtil().getArtifact().getArtifactTypeWithId(artifact.getType(),org.metadatacenter.id.CedarArtifactId.build(artifact.getId(),artifact.getType()));
     var client=new ArtifactServiceClient(config);
     ObjectNode body; String etag;
@@ -373,7 +393,7 @@ public final class VersionProjectionService implements AutoCloseable {
     if (executor!=null) return;
     executor=Executors.newSingleThreadScheduledExecutor(r -> { var t=new Thread(r,"version-projection-relay"); t.setDaemon(true); return t; });
     relayTask=executor.scheduleWithFixedDelay(() -> {
-      try { completePending(index,CedarRequestContextFactory.fromAdminUser(config,users)); }
+      try { completePending(index,CedarRequestContextFactory.fromAdminUser(config(),users())); }
       catch (Exception e) { LoggerFactory.getLogger(getClass()).warn("Cannot resume version projections",e); }
     },5,5,TimeUnit.SECONDS);
   }

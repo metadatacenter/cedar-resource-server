@@ -1,6 +1,7 @@
 package org.metadatacenter.cedar.resource.resources.swaggermodel;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Documentation-only model for the info about the draft creation process.
@@ -16,29 +17,29 @@ import io.swagger.v3.oas.annotations.media.Schema;
 public class CreateDraftArtifactRequest {
 
   @Schema(name = "@id", description = "Unique URL identifier representing the source artifact.")
-  private String id;
+  private @Nullable String id;
 
   @Schema(name = "newVersion", description = "Version string. Must have three positive decimal numbers, separated by period.")
-  private String newVersion;
+  private @Nullable String newVersion;
 
   @Schema(name = "folderId", description = "Unique URL identifier representing the target folder that the new artifact will be created in.")
-  private String folderId;
+  private @Nullable String folderId;
 
   @Schema(name = "propagateSharing", description = "Copy sharing settings, or leave the new artifact unshared")
-  private Boolean propagateSharing;
+  private @Nullable Boolean propagateSharing;
 
   @Schema(name = "newFolderName", description = "For a template, the name of a new folder to copy its instances "
       + "into, as instances of the draft. Optional. Without it, no instance is copied.")
-  private String newFolderName;
+  private @Nullable String newFolderName;
 
   @Schema(name = "draftId", description = "The full identifier the draft is to have, in the source artifact's "
       + "collection. Optional. A caller that may lose the answer chooses it, so that it can read the outcome by "
       + "it rather than draft again: a repeat finds the identifier taken and answers 412. Example: "
       + "https://repo.metadatacenter.org/templates/8bc64ab5-df6b-48c8-8c61-6c016245918e. Without it, the "
       + "server chooses one.")
-  private String draftId;
+  private @Nullable String draftId;
 
-  public String getId() {
+  public @Nullable String getId() {
     return id;
   }
 
@@ -46,7 +47,7 @@ public class CreateDraftArtifactRequest {
     this.id = id;
   }
 
-  public String getNewVersion() {
+  public @Nullable String getNewVersion() {
     return newVersion;
   }
 
@@ -54,7 +55,7 @@ public class CreateDraftArtifactRequest {
     this.newVersion = newVersion;
   }
 
-  public String getFolderId() {
+  public @Nullable String getFolderId() {
     return folderId;
   }
 
@@ -62,7 +63,7 @@ public class CreateDraftArtifactRequest {
     this.folderId = folderId;
   }
 
-  public Boolean getPropagateSharing() {
+  public @Nullable Boolean getPropagateSharing() {
     return propagateSharing;
   }
 
@@ -70,7 +71,7 @@ public class CreateDraftArtifactRequest {
     this.propagateSharing = propagateSharing;
   }
 
-  public String getNewFolderName() {
+  public @Nullable String getNewFolderName() {
     return newFolderName;
   }
 
@@ -78,7 +79,7 @@ public class CreateDraftArtifactRequest {
     this.newFolderName = newFolderName;
   }
 
-  public String getDraftId() {
+  public @Nullable String getDraftId() {
     return draftId;
   }
 

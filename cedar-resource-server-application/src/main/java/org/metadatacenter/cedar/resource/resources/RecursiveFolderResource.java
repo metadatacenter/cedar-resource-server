@@ -29,6 +29,7 @@ import org.metadatacenter.util.json.JsonMapper;
 import java.util.*;
 import static org.metadatacenter.constant.CedarPathParameters.PP_ID;
 import static org.metadatacenter.rest.assertion.GenericAssertions.LoggedIn;
+import org.jspecify.annotations.Nullable;
 
 /** Explicit recursive API; the historical DELETE endpoint remains empty-folder-only. */
 @Path("/folders/{id}/deletion")
@@ -267,7 +268,7 @@ public final class RecursiveFolderResource extends AbstractResourceServerResourc
       }
     }, c.getCedarUser().getId(), root);
   }
-  private static boolean sameGraph(Entry a, Entry b) {
+  private static boolean sameGraph(Entry a, @Nullable Entry b) {
     return b != null && a.id().equals(b.id()) && a.type().equals(b.type()) && a.parentId().equals(b.parentId())
         && a.graphRevision() == b.graphRevision() && a.readable() == b.readable() && a.deletable() == b.deletable()
         && a.protectedFolder() == b.protectedFolder();

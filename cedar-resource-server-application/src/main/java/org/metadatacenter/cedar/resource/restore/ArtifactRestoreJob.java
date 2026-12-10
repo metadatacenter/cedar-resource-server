@@ -1,6 +1,7 @@
 package org.metadatacenter.cedar.resource.restore;
 
 import org.metadatacenter.model.CedarResourceType;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Durable state needed to put an artifact back after the graph update it belonged to did not

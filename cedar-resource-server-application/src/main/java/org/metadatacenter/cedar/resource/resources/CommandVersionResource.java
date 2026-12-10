@@ -104,6 +104,7 @@ import static org.metadatacenter.constant.CedarQueryParameters.QP_RESOURCE_TYPES
 import static org.metadatacenter.model.ModelNodeNames.*;
 import static org.metadatacenter.model.ModelPaths.AT_ID;
 import static org.metadatacenter.rest.assertion.GenericAssertions.LoggedIn;
+import org.jspecify.annotations.Nullable;
 
 @Path("/")
 @Produces(MediaType.APPLICATION_JSON)
@@ -118,7 +119,14 @@ public class CommandVersionResource extends AbstractResourceServerResource {
   private static final String NEW_FOLDER_NAME = "newFolderName";
   private static final String TEMPLATE = "template";
 
-  private static CloneInstancesEnqueueService cloneInstanceEnqueueService;
+  private static @Nullable CloneInstancesEnqueueService cloneInstanceEnqueueService;
+
+  private static CloneInstancesEnqueueService cloneInstanceEnqueueService() {
+    CloneInstancesEnqueueService service = cloneInstanceEnqueueService;
+    if (service == null)
+      throw new IllegalStateException("The resource server's clone-instances service was not injected");
+    return service;
+  }
 
   public CommandVersionResource(CedarConfig cedarConfig) {
     super(cedarConfig);
@@ -175,8 +183,8 @@ public class CommandVersionResource extends AbstractResourceServerResource {
    * needs it if that step fails.
    */
   private Response publishArtifact(CedarRequestContext c, CedarUntypedSchemaArtifactId aid,
-                                   ResourceVersion newVersion, ArtifactServerUtil.ArtifactContent source,
-                                   AtomicReference<Publication> published, boolean requireIfMatch) throws CedarException {
+                                   ResourceVersion newVersion, ArtifactServerUtil.@Nullable ArtifactContent source,
+                                   @Nullable AtomicReference<Publication> published, boolean requireIfMatch) throws CedarException {
     userMustHaveCapabilityOnArtifact(c, aid, org.metadatacenter.server.security.model.permission.resource.ResourceCapability.READ_RESOURCE);
 
     FolderServerArtifactCurrentUserReport folderServerResourceOld = getArtifactReport(c, aid);
@@ -204,7 +212,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
     c.must(c.user()).have(updatePermission);
 
     String ifMatch = requireIfMatch ? c.getIfMatchHeader() : null;
-    if (requireIfMatch && RevisionPreconditionParser.isAbsent(ifMatch)) {
+    if (requireIfMatch && (ifMatch == null || RevisionPreconditionParser.isAbsent(ifMatch))) {
       return CedarResponse.preconditionRequired()
           .id(aid.getId())
           .errorKey(CedarErrorKey.ARTIFACT_PRECONDITION_REQUIRED)
@@ -232,11 +240,9 @@ public class CommandVersionResource extends AbstractResourceServerResource {
         getJsonNode = JsonMapper.STRICT_MAPPER.readTree(getResponse);
         if (getJsonNode != null) {
 
-          ResourceVersion oldVersion = null;
-          JsonNode oldVersionNode = getJsonNode.at(ModelPaths.PAV_VERSION);
-          if (oldVersionNode != null) {
-            oldVersion = ResourceVersion.forValueWithValidation(oldVersionNode.textValue());
-          }
+          // at() answers a missing node, never null, and a missing version reads as an invalid one.
+          ResourceVersion oldVersion =
+              ResourceVersion.forValueWithValidation(getJsonNode.at(ModelPaths.PAV_VERSION).textValue());
 
           if (newVersion.isBefore(oldVersion)) {
             return CedarResponse.badRequest()
@@ -294,7 +300,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
             org.metadatacenter.cedar.resource.restore.ArtifactRestoreJob restoreJob = null;
             try {
               if (artifactRestoreCompletionService != null) {
-                restoreJob = artifactRestoreCompletionService.prepare(aid, resourceType, getResponse,
+                restoreJob = artifactRestoreCompletionService().prepare(aid, resourceType, getResponse,
                     putResponse.getHeaderString(HttpHeaders.ETAG), false);
               }
               // publish in Neo4j server
@@ -349,10 +355,10 @@ public class CommandVersionResource extends AbstractResourceServerResource {
             } finally {
               if (!graphUpdated && !supersededWrite) {
                 String publishedEtag = putResponse.getHeaderString(HttpHeaders.ETAG);
-                undo.set(undoOf(restoreJob != null ? artifactRestoreCompletionService.restoreNow(restoreJob, c)
+                undo.set(undoOf(restoreJob != null ? artifactRestoreCompletionService().restoreNow(restoreJob, c)
                     : restorePublishedArtifact(c, resourceType, aid, getResponse, publishedEtag), publishedEtag));
               }
-              if (restoreJob != null && !graphUpdated) artifactRestoreCompletionService.forgetOutcome(restoreJob);
+              if (restoreJob != null && !graphUpdated) artifactRestoreCompletionService().forgetOutcome(restoreJob);
             }
 
           }
@@ -406,7 +412,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
     FolderServiceSession folderSession = dataServices.getFolderServiceSession(context);
     long instanceCount = folderSession.getNumberOfInstances(CedarTemplateId.build(oldId.getId()));
     if (instanceCount > 0) {
-      cloneInstanceEnqueueService.cloneInstances(oldId, newId, newFolderName);
+      cloneInstanceEnqueueService().cloneInstances(oldId, newId, newFolderName);
     }
   }
 
@@ -457,8 +463,8 @@ public class CommandVersionResource extends AbstractResourceServerResource {
    */
   private Response createDraftArtifact(CedarRequestContext c, CedarUntypedSchemaArtifactId aid,
                                        ResourceVersion newVersion, CedarFolderId fid, boolean propagateSharing,
-                                       String newFolderName, Optional<String> requestedDraftId,
-                                       AtomicReference<ArtifactServerUtil.ArtifactContent> created)
+                                       @Nullable String newFolderName, Optional<String> requestedDraftId,
+                                       @Nullable AtomicReference<ArtifactServerUtil.ArtifactContent> created)
       throws CedarException {
 
     userMustHaveCapabilityOnArtifact(c, aid, org.metadatacenter.server.security.model.permission.resource.ResourceCapability.READ_RESOURCE);
@@ -525,11 +531,9 @@ public class CommandVersionResource extends AbstractResourceServerResource {
                 .build();
           }
 
-          ResourceVersion oldVersion = null;
-          JsonNode oldVersionNode = getJsonNode.at(ModelPaths.PAV_VERSION);
-          if (oldVersionNode != null) {
-            oldVersion = ResourceVersion.forValueWithValidation(oldVersionNode.textValue());
-          }
+          // at() answers a missing node, never null, and a missing version reads as an invalid one.
+          ResourceVersion oldVersion =
+              ResourceVersion.forValueWithValidation(getJsonNode.at(ModelPaths.PAV_VERSION).textValue());
 
           if (!oldVersion.isBefore(newVersion)) {
             return CedarResponse.badRequest()
@@ -546,7 +550,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
 
           String artifactServerPostRequestBodyAsString = JsonMapper.STRICT_MAPPER.writeValueAsString(newDocument);
 
-          String cleanupJob = artifactCreateCleanupService.prepare(artifactType, "draft", draftId);
+          String cleanupJob = artifactCreateCleanupService().prepare(artifactType, "draft", draftId);
           boolean stored = false;
           String storedId = draftId.map(CedarArtifactId::getId).orElse(null);
           boolean registered = false;
@@ -615,7 +619,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
               throw new ArtifactServerRefusal(artifactServerPostStatus, artifactServerPostBody);
             }
           } finally {
-            artifactCreateCleanupService.cleanupNow(cleanupJob, c);
+            artifactCreateCleanupService().cleanupNow(cleanupJob, c);
             if (stored && !registered) {
               undo.set(undoOfUnregisteredCreate(c, artifactType, storedId));
             }
@@ -981,7 +985,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
    * PUT's on them, storing nothing. A cheaper check, such as the validate command, judges the bare
    * definition and so disagrees with the PUT about a field the PUT would give an identifier.
    */
-  private Response refusalOfTheDefinition(CedarRequestContext c, CedarArtifactId draftId, ObjectNode draftDocument,
+  private @Nullable Response refusalOfTheDefinition(CedarRequestContext c, CedarArtifactId draftId, ObjectNode draftDocument,
                                           ObjectNode submitted) throws CedarException {
     ObjectNode replacement = submitted.deepCopy();
     applyDefinitionToDraft(replacement, draftDocument);
@@ -1013,10 +1017,10 @@ public class CommandVersionResource extends AbstractResourceServerResource {
    * @return what the undoing left the template as, for the failure the command is answered with, or null
    *     when the command had committed nothing
    */
-  private Undo undoPublicationAndDraft(CedarRequestContext c, CedarTemplateId sourceId, ResourceVersion version,
-                                       Publication publication, CedarArtifactId draftId,
-                                       ArtifactServerUtil.ArtifactContent createdDraft,
-                                       ArtifactServerUtil.ArtifactContent storedDraft) {
+  private @Nullable Undo undoPublicationAndDraft(CedarRequestContext c, CedarTemplateId sourceId, ResourceVersion version,
+                                       @Nullable Publication publication, CedarArtifactId draftId,
+                                       ArtifactServerUtil.@Nullable ArtifactContent createdDraft,
+                                       ArtifactServerUtil.@Nullable ArtifactContent storedDraft) {
     try {
       if (!removeDraftOfFailedCommand(c, draftId, createdDraft, storedDraft)) {
         log.error("Publishing {} and drafting {} failed, and the draft could not be removed; the template "
@@ -1043,8 +1047,8 @@ public class CommandVersionResource extends AbstractResourceServerResource {
    * is lost.
    */
   private boolean removeDraftOfFailedCommand(CedarRequestContext c, CedarArtifactId draftId,
-                                             ArtifactServerUtil.ArtifactContent createdDraft,
-                                             ArtifactServerUtil.ArtifactContent storedDraft) throws CedarException {
+                                             ArtifactServerUtil.@Nullable ArtifactContent createdDraft,
+                                             ArtifactServerUtil.@Nullable ArtifactContent storedDraft) throws CedarException {
     FolderServiceSession folderSession = dataServices.getFolderServiceSession(c);
     if (folderSession.findArtifactById(draftId) == null) {
       return true;
@@ -1066,7 +1070,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
       log.warn("The draft {} of a failed command could not be read before its removal", draftId, e);
       return false;
     }
-    if (RevisionPreconditionParser.isAbsent(condition)) {
+    if (condition == null || RevisionPreconditionParser.isAbsent(condition)) {
       return false;
     }
     Response deleted = executeArtifactDelete(c, CedarResourceType.TEMPLATE, draftId, condition);
@@ -1084,7 +1088,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
    * and gives a full creation record to each child the update had removed. The comparison leaves out
    * those provenance values and keeps everything an author could have written.
    */
-  private static boolean sameDraft(String content, ArtifactServerUtil.ArtifactContent known) {
+  private static boolean sameDraft(@Nullable String content, ArtifactServerUtil.@Nullable ArtifactContent known) {
     if (content == null || known == null || known.content() == null) {
       return false;
     }
@@ -1146,32 +1150,34 @@ public class CommandVersionResource extends AbstractResourceServerResource {
     }
     String restoredEtag = restored.getHeaderString(HttpHeaders.ETAG);
     ArtifactRestoreJob restoreJob = artifactRestoreCompletionService == null ? null
-        : artifactRestoreCompletionService.prepare(sourceId, CedarResourceType.TEMPLATE,
+        : artifactRestoreCompletionService().prepare(sourceId, CedarResourceType.TEMPLATE,
             publication.publishedDocument(), restoredEtag, false);
     boolean returned = false;
     RestoreOutcome republished = null;
     try {
-      returned = artifactRestoreCompletionService != null && artifactRestoreCompletionService.returnToDraft(
+      returned = artifactRestoreCompletionService != null && artifactRestoreCompletionService().returnToDraft(
           restoreJob, sourceId, version.getValue(), version.getValue(), c.getCedarUser().getId());
     } finally {
       if (!returned) {
         log.error("The failed publication of {} could not be undone in the graph; its published document is "
             + "being put back", sourceId);
         if (restoreJob != null) {
-          republished = artifactRestoreCompletionService.restoreNow(restoreJob, c);
+          republished = artifactRestoreCompletionService().restoreNow(restoreJob, c);
         } else {
           republished = restorePublishedArtifact(c, CedarResourceType.TEMPLATE, sourceId,
               publication.publishedDocument(), restoredEtag);
         }
       }
       if (restoreJob != null && !returned) {
-        artifactRestoreCompletionService.forgetOutcome(restoreJob);
+        artifactRestoreCompletionService().forgetOutcome(restoreJob);
       }
       completeVersionProjections(c, relatedVersionIds(sourceId.getId()));
     }
     if (returned) {
       return new Undo("The template's publication was undone, and no draft of it remains.", restoredEtag);
     }
+    if (republished == null)
+      throw new IllegalStateException("A publication the graph kept was not put back: " + sourceId);
     String kept = "No draft of the template remains. The graph kept the template published";
     return switch (republished.state()) {
       case PUT_BACK, SETTLED -> new Undo(kept + ", so its published document was put back and it stays published.",
@@ -1204,7 +1210,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
    * was a 500, after the command had already looked up the stored template, and check-update said such
    * a body could replace a template that had no instances, without reading it at all.
    */
-  private static ObjectNode submittedTemplate(JsonNode definition, String source) throws CedarException {
+  private static ObjectNode submittedTemplate(@Nullable JsonNode definition, String source) throws CedarException {
     if (!(definition instanceof ObjectNode submitted)) {
       throw new CedarBadRequestException(new CedarErrorPack()
           .message(source + " must be the template definition, as a JSON object"));

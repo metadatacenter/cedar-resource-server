@@ -24,6 +24,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import org.jspecify.annotations.Nullable;
 
 /** Completes durable artifact-deletion jobs synchronously and after process restart. */
 public final class ArtifactDeletionCompletionService implements AutoCloseable {
@@ -40,8 +41,8 @@ public final class ArtifactDeletionCompletionService implements AutoCloseable {
   private final UserService userService;
   private final NodeIndexingService nodeIndexingService;
   private final Neo4jArtifactDeletionOutbox outbox;
-  private ScheduledExecutorService executor;
-  private ScheduledFuture<?> relayTask;
+  private @Nullable ScheduledExecutorService executor;
+  private @Nullable ScheduledFuture<?> relayTask;
 
   public ArtifactDeletionCompletionService(CedarConfig cedarConfig,
                                            UserService userService,
@@ -61,8 +62,8 @@ public final class ArtifactDeletionCompletionService implements AutoCloseable {
 
   public ArtifactDeletionJob prepare(CedarArtifactId id,
                                      FolderServerArtifact artifact,
-                                     String artifactEtag,
-                                     String previousVersionId,
+                                     @Nullable String artifactEtag,
+                                     @Nullable String previousVersionId,
                                      boolean artifactDeleted) throws CedarProcessingException {
     try {
       return outbox.prepare(id.getId(), artifact.getType(), artifactEtag,

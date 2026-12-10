@@ -1,6 +1,7 @@
 package org.metadatacenter.cedar.resource.resources.swaggermodel;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Documentation-only model for the parameters of an attach/detach category operation.
@@ -14,12 +15,12 @@ import io.swagger.v3.oas.annotations.media.Schema;
 public class CategoryAttachRequest {
 
   @Schema(name = "artifactId", description = "Unique URL identifier representing the artifact.")
-  private String artifactId;
+  private @Nullable String artifactId;
 
   @Schema(name = "categoryId", description = "Unique URL identifier representing the category.")
-  private String categoryId;
+  private @Nullable String categoryId;
 
-  public String getArtifactId() {
+  public @Nullable String getArtifactId() {
     return artifactId;
   }
 
@@ -27,7 +28,7 @@ public class CategoryAttachRequest {
     this.artifactId = artifactId;
   }
 
-  public String getCategoryId() {
+  public @Nullable String getCategoryId() {
     return categoryId;
   }
 

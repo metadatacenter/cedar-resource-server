@@ -59,6 +59,7 @@ import java.util.Optional;
 import static org.metadatacenter.constant.CedarQueryParameters.QP_FORMAT;
 import static org.metadatacenter.constant.CedarQueryParameters.QP_RESOURCE_TYPE;
 import static org.metadatacenter.rest.assertion.GenericAssertions.LoggedIn;
+import org.jspecify.annotations.Nullable;
 
 @Path("/")
 @Produces(MediaType.APPLICATION_JSON)
@@ -67,7 +68,14 @@ import static org.metadatacenter.rest.assertion.GenericAssertions.LoggedIn;
 public class CommandGenericResource extends AbstractResourceServerResource {
 
   private static final Logger log = LoggerFactory.getLogger(CommandGenericResource.class);
-  private static UserService userService;
+  private static @Nullable UserService userService;
+
+  private static UserService userService() {
+    UserService service = userService;
+    if (service == null)
+      throw new IllegalStateException("The resource server's user service was not injected");
+    return service;
+  }
 
   public CommandGenericResource(CedarConfig cedarConfig) {
     super(cedarConfig);
@@ -113,7 +121,7 @@ public class CommandGenericResource extends AbstractResourceServerResource {
         CedarUserExtract targetUser = JsonMapper.STRICT_MAPPER.treeToValue(jsonBody.get("eventUser"), CedarUserExtract.class);
 
         if (event.hasClient()) {
-          CedarUser user = createUserRelatedObjects(userService, targetUser);
+          CedarUser user = createUserRelatedObjects(userService(), targetUser);
           CedarRequestContext userContext = CedarRequestContextFactory.fromUser(user);
 
           UserServiceSession userSession = dataServices.getUserServiceSession(userContext);
@@ -122,7 +130,7 @@ public class CommandGenericResource extends AbstractResourceServerResource {
           FolderServiceSession folderSession = dataServices.getFolderServiceSession(userContext);
           folderSession.ensureUserHomeExists();
 
-          updateHomeFolderId(userContext, userService, user);
+          updateHomeFolderId(userContext, userService(), user);
         }
       } catch (Exception e) {
         throw new CedarProcessingException(e);
@@ -146,7 +154,11 @@ public class CommandGenericResource extends AbstractResourceServerResource {
 
     CedarUser user = CedarUserUtil.createUserFromBlueprint(cedarConfig.getBlueprintUserProfile(), eventUser, CedarSuperRole.NORMAL, cedarConfig,
         null);
-    return userService.createUser(user);
+    CedarUser created = userService.createUser(user);
+    if (created == null) {
+      throw new CedarProcessingException("The user " + user.getId() + " could not be created");
+    }
+    return created;
   }
 
   private void updateHomeFolderId(CedarRequestContext cedarRequestContext, UserService userService, CedarUser user) {

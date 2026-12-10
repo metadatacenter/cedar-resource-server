@@ -1,6 +1,7 @@
 package org.metadatacenter.cedar.resource.resources.swaggermodel;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Documentation-only model for the parameters of a move operation.
@@ -16,12 +17,12 @@ import io.swagger.v3.oas.annotations.media.Schema;
 public class MoveRequest {
 
   @Schema(name = "@id", description = "Unique URL identifier representing the source resource.")
-  private String id;
+  private @Nullable String id;
 
   @Schema(name = "targetFolderId", description = "Unique URL identifier representing the target folder where the resource will be moved.")
-  private String targetFolderId;
+  private @Nullable String targetFolderId;
 
-  public String getId() {
+  public @Nullable String getId() {
     return id;
   }
 
@@ -29,7 +30,7 @@ public class MoveRequest {
     this.id = id;
   }
 
-  public String getTargetFolderId() {
+  public @Nullable String getTargetFolderId() {
     return targetFolderId;
   }
 

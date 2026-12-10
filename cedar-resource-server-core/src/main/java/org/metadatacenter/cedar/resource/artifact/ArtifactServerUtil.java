@@ -17,14 +17,15 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.Response;
 import java.nio.charset.StandardCharsets;
+import org.jspecify.annotations.Nullable;
 
 public class ArtifactServerUtil {
 
-  public record ArtifactContent(String content, String etag) {
+  public record ArtifactContent(String content, @Nullable String etag) {
   }
 
   public static String getSchemaArtifactFromArtifactServer(CedarResourceType resourceType, CedarSchemaArtifactId id, CedarRequestContext context, CedarConfig cedarConfig,
-                                                           HttpServletResponse response) throws CedarProcessingException {
+                                                           @Nullable HttpServletResponse response) throws CedarProcessingException {
     return getSchemaArtifactWithEtagFromArtifactServer(resourceType, id, context, cedarConfig, response).content();
   }
 
@@ -32,7 +33,7 @@ public class ArtifactServerUtil {
                                                                               CedarSchemaArtifactId id,
                                                                               CedarRequestContext context,
                                                                               CedarConfig cedarConfig,
-                                                                              HttpServletResponse response)
+                                                                              @Nullable HttpServletResponse response)
       throws CedarProcessingException {
     String url = cedarConfig.getMicroserviceUrlUtil().getArtifact().getArtifactTypeWithId(resourceType, id);
     // An outage is thrown as one and keeps its 503; wrapping it made every unreachable artifact
@@ -49,6 +50,9 @@ public class ArtifactServerUtil {
     if (status < 200 || status >= 300) {
       throw new ArtifactServerRefusal(status, content);
     }
+    if (content == null) {
+      throw new CedarProcessingException("The artifact server answered " + status + " with no document");
+    }
     if (response != null) {
       ProxyUtil.proxyResponseHeaders(proxyResponse, response);
     }
@@ -59,14 +63,14 @@ public class ArtifactServerUtil {
 
   public static Response putSchemaArtifactToArtifactServer(CedarResourceType resourceType, CedarSchemaArtifactId id,
                                                            CedarRequestContext context, String content,
-                                                           CedarConfig cedarConfig, String expectedEtag)
+                                                           CedarConfig cedarConfig, @Nullable String expectedEtag)
       throws CedarProcessingException {
     return putSchemaArtifactToArtifactServer(resourceType, id, context, content, cedarConfig, expectedEtag, false);
   }
 
   public static Response putSchemaArtifactToArtifactServer(CedarResourceType resourceType, CedarSchemaArtifactId id,
                                                            CedarRequestContext context, String content,
-                                                           CedarConfig cedarConfig, String expectedEtag,
+                                                           CedarConfig cedarConfig, @Nullable String expectedEtag,
                                                            boolean requireNoInstances) throws CedarProcessingException {
     String url = cedarConfig.getMicroserviceUrlUtil().getArtifact().getArtifactTypeWithId(resourceType, id);
     if (requireNoInstances) {

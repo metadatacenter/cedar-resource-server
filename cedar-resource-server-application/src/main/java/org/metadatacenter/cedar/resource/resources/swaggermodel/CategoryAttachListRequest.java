@@ -3,6 +3,7 @@ package org.metadatacenter.cedar.resource.resources.swaggermodel;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Documentation-only model for the parameters of a multiple-category attach operation.
@@ -16,12 +17,12 @@ import java.util.List;
 public class CategoryAttachListRequest {
 
   @Schema(name = "artifactId", description = "Unique URL identifier representing the artifact.")
-  private String artifactId;
+  private @Nullable String artifactId;
 
   @Schema(name = "categoryIds", description = "Unique URL identifier list representing the categories.")
-  private List<String> categoryIds;
+  private @Nullable List<String> categoryIds;
 
-  public String getArtifactId() {
+  public @Nullable String getArtifactId() {
     return artifactId;
   }
 
@@ -29,7 +30,7 @@ public class CategoryAttachListRequest {
     this.artifactId = artifactId;
   }
 
-  public List<String> getCategoryIds() {
+  public @Nullable List<String> getCategoryIds() {
     return categoryIds;
   }
 

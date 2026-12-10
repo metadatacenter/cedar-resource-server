@@ -1,6 +1,7 @@
 package org.metadatacenter.cedar.resource.resources.swaggermodel;
 
 import io.swagger.v3.oas.annotations.media.Schema;
+import org.jspecify.annotations.Nullable;
 
 /** Documentation model for the body of the DOI annotation command. */
 @Schema(name = "SetDoiRequest", description = "The artifact and the DOI to annotate it with.",
@@ -10,10 +11,10 @@ public class SetDoiRequest {
 
   @Schema(description = "The DOI to record. An artifact that already carries a different DOI is refused.",
       requiredMode = Schema.RequiredMode.REQUIRED)
-  private String doi;
+  private @Nullable String doi;
 
 
-  public String getDoi() {
+  public @Nullable String getDoi() {
     return doi;
   }
 

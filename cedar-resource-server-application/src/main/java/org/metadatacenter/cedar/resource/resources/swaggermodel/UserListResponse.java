@@ -3,6 +3,7 @@ package org.metadatacenter.cedar.resource.resources.swaggermodel;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 import java.util.List;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Documentation-only model for the response of the users endpoint.
@@ -14,9 +15,9 @@ import java.util.List;
 public class UserListResponse extends org.metadatacenter.util.http.PagedListResponse {
 
   @Schema(name = "users", description = "The users, ordered by identifier.")
-  private List<User> users;
+  private @Nullable List<User> users;
 
-  public List<User> getUsers() {
+  public @Nullable List<User> getUsers() {
     return users;
   }
 

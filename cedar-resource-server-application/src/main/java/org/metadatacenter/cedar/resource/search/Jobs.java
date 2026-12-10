@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Optional;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Every job this server runs, read as one collection.
@@ -48,7 +49,7 @@ public final class Jobs {
   }
 
   /** Compared as instants. As text, two in the same second sort wrongly when only one has a fraction. */
-  private static Instant startedAt(JobStatus job) {
+  private static @Nullable Instant startedAt(JobStatus job) {
     return job.startedAt() == null ? null : Instant.parse(job.startedAt());
   }
 
@@ -57,18 +58,19 @@ public final class Jobs {
    * while it runs, so a finished job has nothing to reset.
    */
   public static ResetOutcome reset(JobStatus job) {
-    if (job.state() != JobStatus.State.RUNNING) {
+    String jobId = job.jobId();
+    if (job.state() != JobStatus.State.RUNNING || jobId == null) {
       return ResetOutcome.NOT_RUNNING;
     }
     Instant now = Instant.now();
     boolean reset = job.kind().equals(JobStatus.SEARCH_INDEX)
-        ? IndexJobGuard.reset(job.jobId(), now)
-        : ValueSetsImportStatusManager.getInstance().reset(job.jobId(), now);
+        ? IndexJobGuard.reset(jobId, now)
+        : ValueSetsImportStatusManager.getInstance().reset(jobId, now);
     if (reset) {
       return ResetOutcome.RESET;
     }
     // The job may have finished between the read and the reset, which is not the deadline's doing.
-    return find(job.jobId()).filter(again -> again.state() == JobStatus.State.RUNNING).isPresent()
+    return find(jobId).filter(again -> again.state() == JobStatus.State.RUNNING).isPresent()
         ? ResetOutcome.WITHIN_DEADLINE : ResetOutcome.NOT_RUNNING;
   }
 }
