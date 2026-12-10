@@ -731,7 +731,7 @@ public class CommandFileSystemResourceTest {
 
   /**
    * A copy repeated at the identity its caller chose, as after a lost answer, finds the identity taken
-   * and answers 412 instead of making a second copy.
+   * and answers 409 instead of making a second copy.
    */
   @Test
   @Order(10)

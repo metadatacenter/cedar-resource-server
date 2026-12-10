@@ -319,11 +319,11 @@ public class ArtifactServerAnswerMatrixTest {
     return send("POST", path, body);
   }
 
-  /** Every write names the revision it means as "whatever is there now"; the stub does not version. */  private static HttpResponse<String> patch(String path, String body) throws Exception {
+  private static HttpResponse<String> patch(String path, String body) throws Exception {
     return send("PATCH", path, body);
   }
 
-  /** Every write names the revision it means as "whatever is there now"; the stub does not version. */
+  /** Every write names the revision it means as "whatever is there now"; the stub does not check preconditions. */
   private static HttpResponse<String> send(String method, String path, String body) throws Exception {
     HttpRequest.Builder request = HttpRequest.newBuilder()
         .uri(URI.create("http://localhost:" + SERVER.getLocalPort() + path))

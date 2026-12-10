@@ -295,7 +295,7 @@ public class CommandSearchResource extends AbstractResourceServerResource {
    * would then be held on behalf of a job that never started, so every subsequent rebuild is refused
    * with a 409 naming a job that is not running until the claim passes its deadline hours later.
    *
-   * <p>A failure to start is reported rather than swallowed. Answering 200 for a rebuild that was
+   * <p>A failure to start is reported rather than swallowed. Answering 202 for a rebuild that was
    * never scheduled tells the caller the opposite of what happened.
    */
   private static void submitClaimedIndexJob(IndexJobGuard.Index index, JobClaim claim, String description,

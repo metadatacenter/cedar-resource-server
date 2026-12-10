@@ -314,8 +314,6 @@ public class SearchByIdPermissionTest {
     }
   }
 
-  // ── helpers ────────────────────────────────────────────────────────────────
-
   @Test
   public void identifierLookupHonorsOffsetAndRefusesAnUnusableContinuation() throws Exception {
     for (String route : java.util.List.of("/search", "/search-deep")) {
@@ -332,6 +330,8 @@ public class SearchByIdPermissionTest {
       Assertions.assertEquals(400, token.statusCode(), token.body());
     }
   }
+
+  // ── helpers ────────────────────────────────────────────────────────────────
 
   private static HttpResponse<String> send(String pathAndQuery, String authHeader) throws Exception {
     return CLIENT.send(HttpRequest.newBuilder(URI.create("http://localhost:" + SERVER.getLocalPort() + pathAndQuery))

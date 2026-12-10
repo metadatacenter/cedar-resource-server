@@ -10,7 +10,7 @@ import org.jspecify.annotations.Nullable;
  * thin bean exists purely to reproduce the {@code CreateDraftArtifactRequest} schema that the
  * hand-authored spec exposed. It mirrors that schema exactly. Properties whose JSON names are not
  * legal Java identifiers (e.g. {@code @id}) are mapped via the {@code name} attribute of
- * {@link ApiModelProperty}.</p>
+ * {@link Schema}.</p>
  */
 @Schema(name = "CreateDraftArtifactRequest", description = "Info about the creation process.",
     additionalProperties = Schema.AdditionalPropertiesValue.FALSE)

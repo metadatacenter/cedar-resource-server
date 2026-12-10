@@ -168,8 +168,8 @@ public class OpenStatePatchTest {
   }
 
   /**
-   * The patch body is closed. It carries isOpen as a JSON boolean and nothing else, so a caller
-   * cannot mistake a property the route ignores for one it acts on.
+   * The patch body is closed: an open-state patch carries isOpen as a JSON boolean (with no
+   * undeclared properties), so a caller cannot mistake a property the route ignores for one it acts on.
    */
   @Test
   void anOpenStatePatchRefusesAnyOtherBody() throws Exception {

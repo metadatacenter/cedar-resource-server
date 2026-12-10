@@ -710,7 +710,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
 
       // The version this call reports as "old", and the next version it predicts, both come from the
       // stored template. Reading them off the submitted body instead made the prediction a function
-      // of what the client sent: /publish-create-draft-template derives the same pair from the
+      // of what the client sent: POST /template-drafts/{id} derives the same pair from the
       // stored document, so a client whose submitted pav:version differed from what is stored was
       // told one next version here and given another when it published.
       ResourceVersion oldVersion =

@@ -536,7 +536,7 @@ public class FoldersResource extends AbstractResourceServerResource {
     description.trim();
     c.must(description).be(NonNull);
 
-    // check existence of parent folder
+    // check for an existing resource with the same name in the parent folder
     FolderServerFolder newFolder = null;
     FileSystemResource newFolderCandidate = folderSession.findFilesystemResourceByParentFolderIdAndName(parentFolder.getResourceId(), nameV);
     if (newFolderCandidate != null) {

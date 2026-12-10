@@ -681,8 +681,6 @@ public class CategoriesResource extends AbstractResourceServerResource {
           .build();
     }
 
-    //searchPermissionEnqueueService().groupDeleted(id);
-
     // TODO: if there will be a search index for this, handle that as well. Throughout the whole process.
 
     return Response.noContent().build();

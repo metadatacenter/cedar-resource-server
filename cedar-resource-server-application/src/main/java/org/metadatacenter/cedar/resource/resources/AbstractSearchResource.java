@@ -162,7 +162,7 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
 
     } else {
       List<String> resourceTypeList = pagedSearchQuery.getResourceTypeAsStringList();
-      // If sortParam was empty, set sortList to empty too instead of using the default sorting applied by the validator, to keep ElasticSearch-generated ranking
+      // If sortParam was empty, set sortList to empty too instead of using the default sorting applied by the validator, to keep OpenSearch-generated ranking
       if (sortParam.isEmpty()) {
         sortList = new ArrayList<>();
       }

@@ -152,8 +152,7 @@ public class FolderPermissionLevelMatrixTest {
     matrix.when("GET", path(readable) + "/contents")
         .expect(ANONYMOUS, 401).expect(OWNER, 200).expect(OTHER_USER, 200);
 
-    // A Viewer may read a folder's ACL. Categories have a separate permission model in which the
-    // analogous operation requires category WRITE; this row prevents the two models from drifting.
+    // A Viewer may read a folder's ACL.
     matrix.when("GET", path(readable) + "/permissions")
         .expect(ANONYMOUS, 401).expect(OWNER, 200).expect(OTHER_USER, 200);
 

@@ -206,12 +206,6 @@ public final class IndexJobGuard {
   private IndexJobGuard() {
   }
 
-  /**
-   * Record an index's job as both the index's current entry and the job's own, so it can be found by
-   * either. A running job is never pushed out of the by-identifier window: it is the one entry a
-   * caller is most likely to be polling, and evicting it would answer "no such job" about a rebuild
-   * that is under way.
-   */
   /** What the guard holds for an index. Every index has an entry from the start. */
   private static Entry entry(Index index) {
     Entry entry = ENTRIES.get(index);
@@ -221,6 +215,12 @@ public final class IndexJobGuard {
     return entry;
   }
 
+  /**
+   * Record an index's job as both the index's current entry and the job's own, so it can be found by
+   * either. A running job is never pushed out of the by-identifier window: it is the one entry a
+   * caller is most likely to be polling, and evicting it would answer "no such job" about a rebuild
+   * that is under way.
+   */
   private static void hold(Index index, Entry entry) {
     // A job over this index is now the answer to "what happened here", so whatever the previous
     // process left is no longer reported.

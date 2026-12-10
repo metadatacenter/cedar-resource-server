@@ -173,7 +173,7 @@ public class RepresentationMatrixTest {
    */
   private enum Stored { READABLE, UNREADABLE, DOCUMENT_GONE, ABSENT, OUTAGE }
 
-  /** A way to read an artifact: a GET of it, or of its download. Only the GET of an instance has N-Quads. */
+  /** A way to read an artifact: a GET of it, or of its download. Only an instance has N-Quads. */
   private enum Endpoint { GET, DOWNLOAD }
 
   private static final String TEMPLATE_YAML = """

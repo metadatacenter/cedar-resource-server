@@ -49,8 +49,8 @@ import java.util.Map;
  * An instance moved from one template to another, through the resource server.
  *
  * <p>The template an instance is based on lives in two places: the stored document says it in
- * {@code schema:isBasedOn}, and the graph node carries it as the edge every count, listing and
- * recommender read. An edit that changes the document and leaves the node alone is reported as a
+ * {@code schema:isBasedOn}, and the graph node carries it as the edge every count and listing
+ * read. An edit that changes the document and leaves the node alone is reported as a
  * success, and afterwards the two stores name different templates.
  *
  * <p>The artifact server is a stub on an OS-assigned port and the graph is embedded, so the graph is

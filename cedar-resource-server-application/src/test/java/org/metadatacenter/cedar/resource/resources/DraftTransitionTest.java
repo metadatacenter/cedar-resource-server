@@ -173,7 +173,7 @@ class DraftTransitionTest {
   }
   /**
    * A caller that chose the draft's identity can lose the answer and ask again. The draft is created at
-   * that identity once; the retry finds the identity taken and answers 412, which a caller reads as "look
+   * that identity once; the retry finds the identity taken and answers 409, which a caller reads as "look
    * again", before the rule that a drafted source cannot be drafted again answers with a refusal that
    * would read as a failure.
    */

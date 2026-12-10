@@ -203,7 +203,6 @@ public class CommandGenericResource extends AbstractResourceServerResource {
       @QueryParam(QP_FORMAT) Optional<String> format) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
-    //c.must(c.user()).have(CedarPermission.TEMPLATE_INSTANCE_READ); // XXX Need a permission to convert?
 
     OutputFormatType formatType = OutputFormatTypeDetector.detectFormat(format);
     JsonNode resourceNode = c.request().getRequestBody().requireJson();
@@ -245,7 +244,6 @@ public class CommandGenericResource extends AbstractResourceServerResource {
       @Parameter(hidden = true) String requestBody) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
-    //c.must(c.user()).have(CedarPermission.TEMPLATE_INSTANCE_CREATE); // XXX Permission for validation?
 
     String url = microserviceUrlUtil.getArtifact().getValidateCommand(resourceType);
 

@@ -89,7 +89,7 @@ class ArtifactDeletionCompletionServiceTest {
     driver = GraphDatabase.driver(neo4j.getUri(), AuthTokens.basic(neo4j.getUserName(), neo4j.getUserPassword()));
     // Other classes share this JVM's embedded graph and can leave pending deletions behind.
     // Clear that private test outbox before this server starts: a 25-job relay batch otherwise
-    // mixes those jobs with this fixture and gives its six jobs different retry histories.
+    // mixes those jobs with this fixture and gives its seven jobs different retry histories.
     try (Session session = driver.session()) {
       session.run("MATCH (e:" + LABEL + ") DELETE e").consume();
     }
@@ -99,7 +99,7 @@ class ArtifactDeletionCompletionServiceTest {
     folders = CedarDataServices.getInstance().getFolderServiceSession(
         CedarRequestContextFactory.fromUser(TestAuthUtil.getTestUser1(config)));
     home = folders.findHomeFolderOf().getResourceId();
-    // Hold the fixture until all six jobs exist, then make them due together below.
+    // Hold the fixture until all seven jobs exist, then make them due together below.
     outbox = new Neo4jArtifactDeletionOutbox(driver, 60_000);
   }
 

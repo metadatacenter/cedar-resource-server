@@ -1709,12 +1709,6 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
   }
 
   /**
-   * Records a write to an artifact the caller does not own and could not otherwise reach, which the
-   * filesystem-administrator override permits. Provenance names the caller as the last modifier, but it
-   * cannot say that an owner was overridden, and there is no audit facility that can. A log line is what
-   * exists; it is the only place a bulk repair over other people's artifacts leaves a trace.
-   */
-  /**
    * Records a write that the ordinary permissions would not allow, or that states its own provenance.
    * <p>
    * Provenance names the caller as the last modifier, but it cannot say that an owner was overridden, and
@@ -1852,14 +1846,6 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     // guide no longer claims a published artifact is permanent, and the backend runbook records this
     // under "Artifact write and diagnostic contracts". The re-publish guard is separate and IS
     // enforced (see CommandVersionResource).
-    // if (isSchemaArtifact && schemaArtifact.getPublicationStatus() == BiboStatus.PUBLISHED) {
-    //   return CedarResponse.badRequest()
-    //       .errorKey(CedarErrorKey.PUBLISHED_ARTIFACT_CAN_NOT_BE_DELETED)
-    //       .message("Published artifacts can not be deleted!")
-    //       .parameter("id", id)
-    //       .parameter("name", schemaArtifact.getName())
-    //       .build();
-    // }
 
     CedarSchemaArtifactId previousVersion = null;
     if (schemaArtifact != null) {
@@ -2142,10 +2128,6 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
           .entity(permissions.content()).build();
     }
   }
-
-  /**
-   * Private methods: move these into a separate service
-   */
 
   protected void createIndexArtifact(FolderServerArtifact folderServerArtifact, CedarRequestContext c) throws CedarProcessingException {
     ArtifactCopyOperations.indexCreatedArtifact(nodeIndexingService(), folderServerArtifact, c);
@@ -2588,7 +2570,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
           .build();
     }
 
-    // Check read permission
+    // Check update permission
     c.must(c.user()).have(permission);
 
     String expectedEtag = c.getIfMatchHeader();
@@ -2606,7 +2588,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       ClassicHttpResponse templateCurrentProxyResponse = new ArtifactServiceClient(cedarConfig).get(artifactServerUrl, c);
       int currentStatusCode = templateCurrentProxyResponse.getCode();
       if (currentStatusCode != HttpStatus.SC_OK) {
-        // artifact was not created
+        // artifact could not be retrieved
         return generateStatusResponse(templateCurrentProxyResponse);
       } else {
         HttpEntity currentTemplateEntity = templateCurrentProxyResponse.getEntity();
