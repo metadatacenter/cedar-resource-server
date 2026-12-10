@@ -269,7 +269,7 @@ public class DeltaFinder {
       return false;
     }
 
-    // 3. If TextValueConstraints, compare minLength, maxLength, regex
+    // 3. If TextValueConstraints, compare minLength, maxLength, regex, literals
     if (oldVC.isTextValueConstraint() && newVC.isTextValueConstraint()) {
       var oldTextVC = oldVC.asTextValueConstraints();
       var newTextVC = newVC.asTextValueConstraints();

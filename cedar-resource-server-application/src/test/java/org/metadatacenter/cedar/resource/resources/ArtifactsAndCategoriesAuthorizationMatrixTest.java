@@ -130,6 +130,7 @@ public class ArtifactsAndCategoriesAuthorizationMatrixTest {
    *
    * @param label     the type, for assertion messages
    * @param path      the encoded path to this artifact, e.g. {@code /template-elements/<encoded id>}
+   * @param id        the artifact's identifier
    * @param name      its {@code schema:name}, so a denied write can be shown to have changed nothing
    * @param versioned whether the type exposes {@code /versions}: instances do not, since they are
    *                  not versioned, while templates, elements and fields are
@@ -293,9 +294,8 @@ public class ArtifactsAndCategoriesAuthorizationMatrixTest {
       }
 
       // Taking over the ACL is the most valuable single request available here: it would convert a
-      // read denial into permanent access. An authenticated stranger is refused with 403, like every
-      // other write row. This denial reaches the call-result path, which once defaulted to 401 (see
-      // the category row below); it now carries CedarErrorType.PERMISSION, so it answers 403 to match.
+      // read denial into permanent access. An authenticated stranger is refused with 403
+      // (CedarErrorType.PERMISSION), like every other write row.
       matrix.when("PUT", artifact.path() + "/permissions", permissionsBody)
           .header("If-Match", "*")
           .expect(ANONYMOUS, 401)
@@ -607,7 +607,7 @@ public class ArtifactsAndCategoriesAuthorizationMatrixTest {
   }
 
   /**
-   * One category attached through the list command and detached through the single-category command.
+   * One category attached and detached through the list commands.
    * Attaching is a graph MERGE, so attaching a second time leaves one attachment rather than failing.
    * The category is this test's own and ends detached, because the batch test above expects the
    * shared category to stay off the shared artifact.

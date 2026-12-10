@@ -2,7 +2,6 @@ package org.metadatacenter.cedar.resource.resources;
 
 import com.codahale.metrics.annotation.Timed;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.github.jsonldjava.core.JsonLdError;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -26,6 +25,7 @@ import org.metadatacenter.exception.CedarProcessingException;
 import org.metadatacenter.model.folderserver.basic.FolderServerFolder;
 import org.metadatacenter.model.request.OutputFormatType;
 import org.metadatacenter.model.request.OutputFormatTypeDetector;
+import org.metadatacenter.model.rdf.RdfConversionException;
 import org.metadatacenter.model.trimmer.JsonLdDocument;
 import org.metadatacenter.rest.context.CedarRequestContext;
 import org.metadatacenter.rest.context.CedarRequestContextFactory;
@@ -102,7 +102,7 @@ public class CommandGenericResource extends AbstractResourceServerResource {
   private static String getRdfString(JsonNode resourceNode) throws CedarException {
     try {
       return new JsonLdDocument(resourceNode).asRdf();
-    } catch (JsonLdError e) {
+    } catch (RdfConversionException e) {
       throw new CedarProcessingException("Error while converting the instance to RDF", e);
     }
   }
@@ -203,10 +203,9 @@ public class CommandGenericResource extends AbstractResourceServerResource {
       @QueryParam(QP_FORMAT) Optional<String> format) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
-    //c.must(c.user()).have(CedarPermission.TEMPLATE_INSTANCE_READ); // XXX Need a permission to convert?
 
     OutputFormatType formatType = OutputFormatTypeDetector.detectFormat(format);
-    JsonNode resourceNode = c.request().getRequestBody().asJson();
+    JsonNode resourceNode = c.request().getRequestBody().requireJson();
 
     return doConvert(resourceNode, formatType);
   }
@@ -245,7 +244,6 @@ public class CommandGenericResource extends AbstractResourceServerResource {
       @Parameter(hidden = true) String requestBody) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
-    //c.must(c.user()).have(CedarPermission.TEMPLATE_INSTANCE_CREATE); // XXX Permission for validation?
 
     String url = microserviceUrlUtil.getArtifact().getValidateCommand(resourceType);
 

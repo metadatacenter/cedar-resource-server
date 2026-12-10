@@ -216,7 +216,7 @@ public final class RecursiveFolderResource extends AbstractResourceServerResourc
         }
         boolean readable = permissions.userHasCapability(id, ResourceCapability.READ_RESOURCE);
         boolean deletable = permissions.userHasCapability(id, ResourceCapability.DELETE_RESOURCE)
-            && c.getCedarUser().has(deletePermission(node.getType()));
+            && c.requireCedarUser().has(deletePermission(node.getType()));
         String previousVersion = node instanceof FolderServerSchemaArtifact version && version.getPreviousVersion() != null
             ? version.getPreviousVersion().getId() : null;
         return new Entry(node.getId(), node.getName(), node.getType().getValue(), parent, index,
@@ -249,7 +249,11 @@ public final class RecursiveFolderResource extends AbstractResourceServerResourc
         // A transfer must revoke the former owner's recursive operation, even if editor access remains.
         if (!permissions.userIsOwnerOfResource(CedarFolderId.build(root)))
           return new Step(false, Reason.NOT_OWNER);
-        var id = CedarFilesystemResourceId.build(expected.id(), CedarResourceType.forValue(expected.type()));
+        CedarResourceType expectedType = CedarResourceType.forValue(expected.type());
+        if (expectedType == null) {
+          throw new IllegalStateException("The entry " + expected.id() + " has the unknown type " + expected.type());
+        }
+        var id = filesystemResourceId(expected.id(), expectedType);
         var node = folders.findResourceById(id);
         if (node == null || folders.findNodePathExtract(node).stream().noneMatch(p -> p.getId().equals(root))
             || !sameGraph(expected, entry(node, false)))
@@ -266,7 +270,7 @@ public final class RecursiveFolderResource extends AbstractResourceServerResourc
               response.getStatus() == 202 ? Reason.CLEANUP_PENDING : Reason.ARTIFACT_REFUSED);
         }
       }
-    }, c.getCedarUser().getId(), root);
+    }, c.requireCedarUser().getId(), root);
   }
   private static boolean sameGraph(Entry a, @Nullable Entry b) {
     return b != null && a.id().equals(b.id()) && a.type().equals(b.type()) && a.parentId().equals(b.parentId())

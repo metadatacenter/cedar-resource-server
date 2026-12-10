@@ -307,6 +307,9 @@ public class FolderContentsResource extends AbstractResourceServerResource {
       String resourceTypeString = listed(resourceMap, "resourceType");
       if (readCategories) {
         CedarResourceType resourceType = CedarResourceType.forValue(resourceTypeString);
+        if (resourceType == null) {
+          throw new IllegalStateException("The folder listing names the unknown resource type " + resourceTypeString);
+        }
         if (resourceType != CedarResourceType.FOLDER) {
           CedarArtifactId caid = CedarArtifactId.build(resourceId, resourceType);
           List<CedarCategoryId> categories = categorySession.getAttachedCategoryIds(caid);

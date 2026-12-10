@@ -101,8 +101,8 @@ public class FoldersResourceTest {
     adminSession.createUniqueConstraint(NodeLabel.CATEGORY,
         List.of(NodeProperty.PARENT_CATEGORY_ID, NodeProperty.NAME_LOWER));
 
-    // These tests run without OpenSearch: indexing becomes a no-op, the queue-backed services
-    // stay real (Redis), and the searching service is never exercised by the folder endpoints
+    // These tests run without OpenSearch: indexing becomes a no-op, the search-permission service
+    // is unstarted (outbox only), and the searching service is never exercised by the folder endpoints
     AbstractResourceServerResource.injectServices(
         new NoOpNodeIndexingService(cedarConfig),
         new IndexUtils(cedarConfig).getNodeSearchingService(),
@@ -150,16 +150,6 @@ public class FoldersResourceTest {
     return URLEncoder.encode(id, StandardCharsets.UTF_8);
   }
 
-  /**
-   * Also the regression guard for provenance-name degradation. Reading a folder decorates it with
-   * the creator's, owner's and last-updater's display names, which UserSummaryCache resolves by
-   * calling the user server. No user server runs here, so no summary can be resolved — and this
-   * request must still succeed, serving the folder without those names. It previously answered 500:
-   * Guava's cache reports "loader returned null" with an unchecked exception, which escaped
-   * UserSummaryCache.getUser and reached the generic exception mapper. In production the same fault
-   * turned every read of a resource whose owner could not be resolved — a user server blip, a
-   * deleted account — into a 500.
-   */
   @Test
   public void jsonWritesRefuseAnUnrelatedMediaType() throws Exception {
     HttpResponse<String> response = CLIENT.send(HttpRequest.newBuilder()
@@ -188,6 +178,16 @@ public class FoldersResourceTest {
     }
   }
 
+  /**
+   * Also the regression guard for provenance-name degradation. Reading a folder decorates it with
+   * the creator's, owner's and last-updater's display names, which UserSummaryCache resolves by
+   * calling the user server. No user server runs here, so no summary can be resolved — and this
+   * request must still succeed, serving the folder without those names. It previously answered 500:
+   * Guava's cache reports "loader returned null" with an unchecked exception, which escaped
+   * UserSummaryCache.getUser and reached the generic exception mapper. In production the same fault
+   * turned every read of a resource whose owner could not be resolved — a user server blip, a
+   * deleted account — into a 500.
+   */
   @Test
   public void homeFolderIsServedToItsOwner() throws Exception {
     HttpResponse<String> response = request("GET", "/folders/" + encode(homeFolderId), null, authHeaderUser1);
@@ -825,8 +825,8 @@ public class FoldersResourceTest {
   }
 
   /**
-   * A folder's name and description change under its current ETag, through the folder route or the rename
-   * command. Each refusal names what is wrong, and a home folder keeps its name.
+   * A folder's name and description change under its current ETag, through the folder route.
+   * Each refusal names what is wrong, and a home folder keeps its name.
    */
   @Test
   public void folderUpdateRefusalsNameWhatIsWrong() throws Exception {

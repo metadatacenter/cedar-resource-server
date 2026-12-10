@@ -151,10 +151,6 @@ public class InclusionSubgraphAuthorizationTest {
     SERVER.after();
   }
 
-  /**
-   * The preview must show user 2 only what they may read. The unreadable template still includes the
-   * element and still comes back from the graph query, so its absence here is the endpoint filtering.
-   */
   @Test
   void literalNullIsRefusedBeforeReadingOrUpdatingAnInclusionTree() throws Exception {
     for (String path : List.of("/inclusion-subgraphs/query", "/command/update-inclusion-subgraph")) {
@@ -164,6 +160,10 @@ public class InclusionSubgraphAuthorizationTest {
     }
   }
 
+  /**
+   * The preview must show user 2 only what they may read. The unreadable template still includes the
+   * element, so its absence here shows that the permission conditions omit it.
+   */
   @Test
   public void previewOmitsTheArtifactsTheCallerCannotRead() throws Exception {
     HttpResponse<String> response = post("/inclusion-subgraphs/query", requestBody());

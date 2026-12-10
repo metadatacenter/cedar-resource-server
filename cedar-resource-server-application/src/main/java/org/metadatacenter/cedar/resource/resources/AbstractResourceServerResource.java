@@ -85,6 +85,7 @@ import org.metadatacenter.server.resource.ArtifactCopyOperations;
 import org.metadatacenter.server.cache.user.ProvenanceNameUtil;
 import org.metadatacenter.server.neo4j.cypher.NodeProperty;
 import org.metadatacenter.server.result.BackendCallResult;
+import org.metadatacenter.server.security.model.user.CedarUser;
 import org.metadatacenter.server.search.elasticsearch.service.NodeIndexingService;
 import org.metadatacenter.server.search.elasticsearch.service.NodeSearchingService;
 import org.metadatacenter.server.search.permission.SearchPermissionEnqueueService;
@@ -269,12 +270,50 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     ((ObjectNode) jsonNode).put(ModelNodeNames.SCHEMA_ORG_NAME, name);
   }
 
-  protected static void updateDescriptionInObject(JsonNode jsonNode, String description) {
+  protected static void updateDescriptionInObject(JsonNode jsonNode, @Nullable String description) {
     if (description == null) {
       ((ObjectNode) jsonNode).remove(ModelNodeNames.SCHEMA_ORG_DESCRIPTION);
     } else {
       ((ObjectNode) jsonNode).put(ModelNodeNames.SCHEMA_ORG_DESCRIPTION, description);
     }
+  }
+
+  /** The value of a parameter that an assertion has already required to be present and non-empty. */
+  protected static String presentValue(CedarParameter parameter) {
+    String value = parameter.stringValue();
+    if (value == null) {
+      throw new IllegalStateException("The parameter " + parameter.getName() + " has no value");
+    }
+    return value;
+  }
+
+  /** The identifier of a resource whose type has been checked to be an artifact type. */
+  protected static CedarArtifactId artifactId(String id, CedarResourceType resourceType) {
+    CedarArtifactId artifactId = CedarArtifactId.build(id, resourceType);
+    if (artifactId == null) {
+      throw new IllegalStateException("The resource " + id + " has the type " + resourceType
+          + ", which is not an artifact type");
+    }
+    return artifactId;
+  }
+
+  /** The identifier of a resource whose type has been checked to be a folder or an artifact type. */
+  protected static CedarFilesystemResourceId filesystemResourceId(String id, CedarResourceType resourceType) {
+    CedarFilesystemResourceId resourceId = CedarFilesystemResourceId.build(id, resourceType);
+    if (resourceId == null) {
+      throw new IllegalStateException("The resource " + id + " has the type " + resourceType
+          + ", which is neither a folder nor an artifact type");
+    }
+    return resourceId;
+  }
+
+  /** The payload of a backend call that has already been checked not to be an error. */
+  protected static <T> T payloadOf(BackendCallResult<T> result) {
+    T payload = result.getPayload();
+    if (payload == null) {
+      throw new IllegalStateException("A successful backend call returned no result");
+    }
+    return payload;
   }
 
   /**
@@ -395,7 +434,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
               + collection + " followed by an identifier of the caller's choosing")
           .parameter(parameter, value));
     }
-    return CedarArtifactId.build(value, resourceType);
+    return artifactId(value, resourceType);
   }
 
   /**
@@ -443,7 +482,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
 
     CedarParameter folderIdP = context.request().wrapQueryParam(QP_FOLDER_ID, folderId);
     if (folderIdP.isEmpty()) {
-      folderIdS = context.getCedarUser().getHomeFolderId();
+      folderIdS = context.requireCedarUser().getHomeFolderId();
     } else {
       folderIdS = linkedDataUtil.resolveResourceId(CedarResourceType.FOLDER, folderIdP.stringValue());
     }
@@ -533,8 +572,11 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
           String templateEntityContent = EntityUtils.toString(templateProxyResponseEntity, StandardCharsets.UTF_8);
           JsonNode templateJsonNode = JsonMapper.STRICT_MAPPER.readTree(templateEntityContent);
           String id = ModelUtil.extractAtIdFromResource(resourceType, templateJsonNode).getValue();
+          if (id == null) {
+            throw new IllegalStateException("The artifact server answered a create with no identifier");
+          }
           storedId = id;
-          CedarArtifactId aid = CedarArtifactId.build(id, resourceType);
+          CedarArtifactId aid = artifactId(id, resourceType);
           artifactCreateCleanupService().created(cleanupJob, id, headerValue(templateProxyResponse, HttpHeaders.ETAG));
 
           JsonPointerValuePair namePair = ModelUtil.extractNameFromResource(resourceType, templateJsonNode);
@@ -569,13 +611,15 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
           }
 
           String versionString = versionP.stringValue();
-          ResourceVersion version = ResourceVersion.forValue(versionString);
+          // Only a versioned artifact carries a version, which the assertion above requires.
+          ResourceVersion version = versionString == null ? null : ResourceVersion.forValue(versionString);
 
           String publicationStatusString = publicationStatusP.stringValue();
           BiboStatus publicationStatus = BiboStatus.forValue(publicationStatusString);
 
           String isBasedOnString = isBasedOnP.stringValue();
-          CedarTemplateId ibo = CedarTemplateId.build(isBasedOnString);
+          // Only an instance is based on a template, which the assertion above requires.
+          CedarTemplateId ibo = isBasedOnString == null ? null : CedarTemplateId.build(isBasedOnString);
 
           CedarParameter description = new CedarInPlaceParameter("description", descriptionPair.getValue());
           description.trim();
@@ -584,7 +628,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
 
           // Later we will guarantee some kind of uniqueness for the artifact names
           // Currently we allow duplicate names, the id is the PK
-          FolderServerArtifact brandNewResource = GraphDbObjectBuilder.forResourceType(resourceType, aid, name.stringValue(), description.stringValue(), identifier.stringValue(), version,
+          FolderServerArtifact brandNewResource = GraphDbObjectBuilder.forResourceType(resourceType, aid, presentValue(name), description.stringValue(), identifier.stringValue(), version,
               publicationStatus);
           if (brandNewResource instanceof FolderServerSchemaArtifact schemaArtifact) {
             schemaArtifact.setLatestVersion(true);
@@ -1005,13 +1049,17 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
 
   protected Response executeResourceCreateOrUpdateViaPut(CedarRequestContext context, CedarResourceType resourceType,
                                                           CedarArtifactId id, Optional<String> folderId, String content,
-                                                          boolean verbatim, String expectedEtag) throws CedarException {
+                                                          boolean verbatim, @Nullable String expectedEtag) throws CedarException {
     FolderServiceSession folderSession = dataServices.getFolderServiceSession(context);
     FolderServerArtifact folderServerOldResource = folderSession.findArtifactById(id);
 
     if (folderServerOldResource != null) {
-      context.must(context.user()).have(CedarPermission.getUpdateForArtifactType(resourceType));
-      if (RevisionPreconditionParser.isAbsent(expectedEtag)) {
+      CedarPermission updatePermission = CedarPermission.getUpdateForArtifactType(resourceType);
+      if (updatePermission == null) {
+        throw new IllegalStateException("The type " + resourceType + " is not an artifact type");
+      }
+      context.must(context.user()).have(updatePermission);
+      if (expectedEtag == null || RevisionPreconditionParser.isAbsent(expectedEtag)) {
         return CedarResponse.preconditionRequired()
             .id(id)
             .errorKey(CedarErrorKey.ARTIFACT_PRECONDITION_REQUIRED)
@@ -1022,7 +1070,11 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       return executeResourceUpdateOnArtifactServerAndGraphDb(context, resourceType, id, content, verbatim,
           expectedEtag);
     } else {
-      context.must(context.user()).have(CedarPermission.getCreateForArtifactType(resourceType));
+      CedarPermission createPermission = CedarPermission.getCreateForArtifactType(resourceType);
+      if (createPermission == null) {
+        throw new IllegalStateException("The type " + resourceType + " is not an artifact type");
+      }
+      context.must(context.user()).have(createPermission);
       if (expectedEtag != null && !expectedEtag.isBlank()) {
         return CedarResponse.status(CedarResponseStatus.PRECONDITION_FAILED)
             .id(id)
@@ -1089,8 +1141,12 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       try {
         JsonNode requested = JsonMapper.STRICT_MAPPER.readTree(content);
         String previous = schemaArtifact.getPreviousVersion() == null ? null : schemaArtifact.getPreviousVersion().getId();
+        BiboStatus storedStatus = schemaArtifact.getPublicationStatus();
+        if (storedStatus == null) {
+          throw new IllegalStateException("The schema artifact " + id + " has no publication status");
+        }
         if (!Objects.equals(schemaArtifact.getVersion().getValue(), requested.path("pav:version").asText(null))
-            || !Objects.equals(schemaArtifact.getPublicationStatus().getValue(), requested.path("bibo:status").asText(null))
+            || !Objects.equals(storedStatus.getValue(), requested.path("bibo:status").asText(null))
             || !Objects.equals(previous, requested.path("pav:previousVersion").asText(null))) {
           return CedarResponse.badRequest().errorKey(CedarErrorKey.INVALID_DATA)
               .message("Version, publication status and predecessor are maintained by lifecycle commands").build();
@@ -1210,8 +1266,15 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
         String templateEntityContent = EntityUtils.toString(templateEntity, StandardCharsets.UTF_8);
         JsonNode templateJsonNode = JsonMapper.STRICT_MAPPER.readTree(templateEntityContent);
 
-        String newName = ModelUtil.extractNameFromResource(resourceType, templateJsonNode).getValue().trim();
-        String newDescription = ModelUtil.extractDescriptionFromResource(resourceType, templateJsonNode).getValue().trim();
+        // The artifact server stores only documents that carry a name and a description.
+        String newNameValue = ModelUtil.extractNameFromResource(resourceType, templateJsonNode).getValue();
+        String newDescriptionValue = ModelUtil.extractDescriptionFromResource(resourceType, templateJsonNode).getValue();
+        if (newNameValue == null || newDescriptionValue == null) {
+          throw new IllegalStateException("The artifact server answered an update of " + id
+              + " with a document that has no name or no description");
+        }
+        String newName = newNameValue.trim();
+        String newDescription = newDescriptionValue.trim();
         String newIdentifierValue = ModelUtil.extractIdentifierFromResource(resourceType, templateJsonNode).getValue();
         String newIdentifier = newIdentifierValue == null ? "" : newIdentifierValue.trim();
 
@@ -1236,7 +1299,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
           CedarParameter isBasedOn = new CedarInPlaceParameter("isBasedOn",
               ModelUtil.extractIsBasedOnFromInstance(templateJsonNode).getValue());
           context.must(isBasedOn).be(NonEmpty);
-          updateFields.put(NodeProperty.IS_BASED_ON, isBasedOn.stringValue());
+          updateFields.put(NodeProperty.IS_BASED_ON, presentValue(isBasedOn));
         }
         String sourceHash = context.getSourceHashHeader();
         if (sourceHash != null) {
@@ -1263,8 +1326,12 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
             resource.setDescription(newDescription);
             resource.setIdentifier(newIdentifier);
             if (resource instanceof org.metadatacenter.model.folderserver.basic.FolderServerInstanceArtifact instance) {
-              instance.setIsBasedOn(org.metadatacenter.id.CedarTemplateId.build(
-                  updateFields.get(NodeProperty.IS_BASED_ON)));
+              // An instance's update fields always name the template it is based on.
+              String isBasedOnId = updateFields.get(NodeProperty.IS_BASED_ON);
+              if (isBasedOnId == null) {
+                throw new IllegalStateException("The update of the instance " + id + " names no template");
+              }
+              instance.setIsBasedOn(org.metadatacenter.id.CedarTemplateId.build(isBasedOnId));
             }
             return Response.ok().entity(resource).build();
           }
@@ -1467,7 +1534,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
                                           @Nullable String storedId) {
     if (storedId != null) {
       String url = microserviceUrlUtil.getArtifact().getArtifactTypeWithId(resourceType,
-          CedarArtifactId.build(storedId, resourceType));
+          artifactId(storedId, resourceType));
       try (ClassicHttpResponse stored = new ArtifactServiceClient(cedarConfig).get(url, context)) {
         EntityUtils.consume(stored.getEntity());
         if (stored.getCode() == HttpStatus.SC_NOT_FOUND) {
@@ -1637,16 +1704,10 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     }
   }
 
-  private static @Nullable String emptyToNull(String value) {
+  private static @Nullable String emptyToNull(@Nullable String value) {
     return value == null || value.isBlank() ? null : value.trim();
   }
 
-  /**
-   * Records a write to an artifact the caller does not own and could not otherwise reach, which the
-   * filesystem-administrator override permits. Provenance names the caller as the last modifier, but it
-   * cannot say that an owner was overridden, and there is no audit facility that can. A log line is what
-   * exists; it is the only place a bulk repair over other people's artifacts leaves a trace.
-   */
   /**
    * Records a write that the ordinary permissions would not allow, or that states its own provenance.
    * <p>
@@ -1656,7 +1717,8 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
    */
   private void logPrivilegedWrite(CedarRequestContext context, CedarArtifactId id, FolderServerArtifact artifact,
                                   boolean verbatim, @Nullable String content) {
-    boolean override = context.getCedarUser().has(CedarPermission.WRITE_NOT_WRITABLE_NODE);
+    CedarUser user = context.requireCedarUser();
+    boolean override = user.has(CedarPermission.WRITE_NOT_WRITABLE_NODE);
     if (!override && !verbatim) {
       return;
     }
@@ -1665,17 +1727,17 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       boolean owned = permissionSession.userIsOwnerOfResource(id);
       if (verbatim) {
         log.warn("Verbatim write: user {} replaced {} ('{}'), owned by {}, stating oslc:modifiedBy {}",
-            context.getCedarUser().getId(), id, artifact.getName(), artifact.getOwnedBy(),
+            user.getId(), id, artifact.getName(), artifact.getOwnedBy(),
             statedModifiedBy(content));
       } else if (!owned) {
         log.warn("Privileged write: user {} updated {} ('{}'), owned by {}, using {}",
-            context.getCedarUser().getId(), id, artifact.getName(), artifact.getOwnedBy(),
+            user.getId(), id, artifact.getName(), artifact.getOwnedBy(),
             CedarPermission.WRITE_NOT_WRITABLE_NODE.getPermissionName());
       }
     } catch (RuntimeException e) {
       // The write itself must not fail because the trail could not be written.
       log.warn("Privileged write: user {} updated {}; the owner could not be resolved",
-          context.getCedarUser().getId(), id, e);
+          user.getId(), id, e);
     }
   }
 
@@ -1784,14 +1846,6 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     // guide no longer claims a published artifact is permanent, and the backend runbook records this
     // under "Artifact write and diagnostic contracts". The re-publish guard is separate and IS
     // enforced (see CommandVersionResource).
-    // if (isSchemaArtifact && schemaArtifact.getPublicationStatus() == BiboStatus.PUBLISHED) {
-    //   return CedarResponse.badRequest()
-    //       .errorKey(CedarErrorKey.PUBLISHED_ARTIFACT_CAN_NOT_BE_DELETED)
-    //       .message("Published artifacts can not be deleted!")
-    //       .parameter("id", id)
-    //       .parameter("name", schemaArtifact.getName())
-    //       .build();
-    // }
 
     CedarSchemaArtifactId previousVersion = null;
     if (schemaArtifact != null) {
@@ -2015,7 +2069,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     // grant of that kind: {} cleared the resource's sharing, and a body naming only its users
     // cleared its groups. A permissions document replaces both, so it states both, even when one is
     // empty.
-    JsonNode permissionsBody = c.request().getRequestBody().asJson();
+    JsonNode permissionsBody = c.request().getRequestBody().requireJson();
     if (!permissionsBody.has("userPermissions") || !permissionsBody.has("groupPermissions")) {
       return CedarResponse.badRequest()
           .errorKey(CedarErrorKey.INVALID_DATA)
@@ -2043,7 +2097,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
             .parameter("resourceId", resourceId.getId());
       }
       String ifMatch = c.getIfMatchHeader();
-      if (RevisionPreconditionParser.isAbsent(ifMatch)) {
+      if (ifMatch == null || RevisionPreconditionParser.isAbsent(ifMatch)) {
         return CedarResponse.preconditionRequired()
             .id(resourceId)
             .message("Replacing resource permissions requires the ETag returned by GET in If-Match")
@@ -2068,16 +2122,12 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
         throw new CedarBackendException(backendCallResult);
       }
 
-      VersionedResourcePermissions permissions = backendCallResult.getPayload();
+      VersionedResourcePermissions permissions = payloadOf(backendCallResult);
       return Response.ok()
           .header(HttpHeaders.ETAG, RevisionPreconditionParser.format(permissions.revision()))
           .entity(permissions.content()).build();
     }
   }
-
-  /**
-   * Private methods: move these into a separate service
-   */
 
   protected void createIndexArtifact(FolderServerArtifact folderServerArtifact, CedarRequestContext c) throws CedarProcessingException {
     ArtifactCopyOperations.indexCreatedArtifact(nodeIndexingService(), folderServerArtifact, c);
@@ -2183,7 +2233,8 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
 
   private @Nullable RevisionPrecondition openStatePrecondition(CedarRequestContext c) {
     String ifMatch = c.getIfMatchHeader();
-    return RevisionPreconditionParser.isAbsent(ifMatch) ? null : RevisionPreconditionParser.parse(ifMatch);
+    return ifMatch == null || RevisionPreconditionParser.isAbsent(ifMatch) ? null
+        : RevisionPreconditionParser.parse(ifMatch);
   }
 
   private Response openStatePreconditionRequired(String id) {
@@ -2218,7 +2269,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
   protected Response updateFolderNameAndDescriptionInGraphDb(CedarRequestContext c, CedarFolderId folderId,
       CedarParameter name, CedarParameter description, boolean replace) throws CedarException {
     String ifMatch = c.getIfMatchHeader();
-    if (RevisionPreconditionParser.isAbsent(ifMatch)) {
+    if (ifMatch == null || RevisionPreconditionParser.isAbsent(ifMatch)) {
       return CedarResponse.preconditionRequired()
           .message("Updating a folder requires the ETag returned by GET in If-Match")
           .build();
@@ -2235,7 +2286,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
 
     String nameV = null;
     if (!name.isEmpty()) {
-      nameV = name.stringValue();
+      nameV = presentValue(name);
       String normalizedName = folderSession.sanitizeName(nameV);
       if (!normalizedName.equals(nameV)) {
         return CedarResponse.badRequest()
@@ -2475,7 +2526,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
           .errorKey(CedarErrorKey.NODE_NOT_FOUND)
           .parameter("resourceId", untypedResourceId);
     }
-    CedarFilesystemResourceId fsResourceId = CedarFilesystemResourceId.build(id, resourceType);
+    CedarFilesystemResourceId fsResourceId = filesystemResourceId(id, resourceType);
 
     userMustHaveCapabilityOnFilesystemResource(c, fsResourceId,
         org.metadatacenter.server.security.model.permission.resource.ResourceCapability.UPDATE_RESOURCE);
@@ -2519,11 +2570,11 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
           .build();
     }
 
-    // Check read permission
+    // Check update permission
     c.must(c.user()).have(permission);
 
     String expectedEtag = c.getIfMatchHeader();
-    if (RevisionPreconditionParser.isAbsent(expectedEtag)) {
+    if (expectedEtag == null || RevisionPreconditionParser.isAbsent(expectedEtag)) {
       return CedarResponse.preconditionRequired()
           .message("Renaming a resource requires the ETag returned by GET in If-Match")
           .build();
@@ -2537,7 +2588,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       ClassicHttpResponse templateCurrentProxyResponse = new ArtifactServiceClient(cedarConfig).get(artifactServerUrl, c);
       int currentStatusCode = templateCurrentProxyResponse.getCode();
       if (currentStatusCode != HttpStatus.SC_OK) {
-        // artifact was not created
+        // artifact could not be retrieved
         return generateStatusResponse(templateCurrentProxyResponse);
       } else {
         HttpEntity currentTemplateEntity = templateCurrentProxyResponse.getEntity();
@@ -2621,11 +2672,11 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
           .errorKey(CedarErrorKey.NODE_NOT_FOUND)
           .parameter("resourceId", untypedId);
     }
-    CedarFilesystemResourceId resourceId = CedarFilesystemResourceId.build(untypedId.getId(), resourceType);
+    CedarFilesystemResourceId resourceId = filesystemResourceId(untypedId.getId(), resourceType);
     userMustHaveCapabilityOnFilesystemResource(c, resourceId, ResourceCapability.TRANSFER_OWNERSHIP);
 
     String ifMatch = c.getIfMatchHeader();
-    if (RevisionPreconditionParser.isAbsent(ifMatch)) {
+    if (ifMatch == null || RevisionPreconditionParser.isAbsent(ifMatch)) {
       return CedarResponse.preconditionRequired()
           .id(resourceId)
           .message("Transferring ownership requires the permissions ETag in If-Match")
@@ -2637,7 +2688,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     try {
       // The search event commits in the transfer's own transaction, as a permissions change's does.
       result = permissions.transferResourceOwnership(resourceId,
-          CedarUserId.build(newOwnerIdParam.stringValue()), RevisionPreconditionParser.parse(ifMatch),
+          CedarUserId.build(presentValue(newOwnerIdParam)), RevisionPreconditionParser.parse(ifMatch),
           searchPermissionEnqueueService().permissionsChangedEvent(resourceId, resourceType == CedarResourceType.FOLDER));
     } catch (RevisionConflictException e) {
       return CedarResponse.status(CedarResponseStatus.PRECONDITION_FAILED)
@@ -2650,7 +2701,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       throw new CedarBackendException(result);
     }
 
-    VersionedResourcePermissions transferred = result.getPayload();
+    VersionedResourcePermissions transferred = payloadOf(result);
     return Response.ok(transferred.content())
         .header(HttpHeaders.ETAG, RevisionPreconditionParser.format(transferred.revision()))
         .build();

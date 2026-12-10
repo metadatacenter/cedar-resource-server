@@ -43,7 +43,7 @@ import static org.metadatacenter.util.test.PermissionMatrix.Actor.OWNER;
  *
  * <p>The non-mutating rows — the status polls — are intentionally not admin-gated (they need only a
  * logged-in user). Asserting a regular user's 200 and 404 there is what proves the 403s are about the
- * missing admin permission, not a blanket block on {@code /command}.
+ * missing admin permission, not a blanket block on authenticated non-admins.
  */
 @Tag("integration")
 public class AdminCommandAuthorizationMatrixTest {

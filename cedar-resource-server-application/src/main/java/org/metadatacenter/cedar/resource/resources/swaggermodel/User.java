@@ -10,7 +10,7 @@ import org.jspecify.annotations.Nullable;
  * thin bean exists purely to reproduce the {@code User} schema that the hand-authored spec
  * exposed. It mirrors that schema exactly. Properties whose JSON names are not legal Java
  * identifiers (e.g. {@code @id}, {@code schema:name}) are mapped via the {@code name} attribute of
- * {@link ApiModelProperty}.</p>
+ * {@link Schema}.</p>
  */
 @Schema(name = "User", description = "A CEDAR user.")
 public class User {

@@ -479,7 +479,7 @@ public class CommandVersionResourceTest {
 
   /**
    * The identity a caller chooses for a draft is judged before anything else is: one outside the
-   * templates collection is refused with 400, and one the graph already holds with 412, and neither
+   * templates collection is refused with 400, and one the graph already holds with 409, and neither
    * reaches the artifact server.
    */
   @Test

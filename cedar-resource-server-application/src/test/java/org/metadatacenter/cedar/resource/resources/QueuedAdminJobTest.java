@@ -42,7 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * What an administrative command answers for work it has only queued, and how a caller follows that
  * work afterwards.
  *
- * <p>The five commands answered 200 the moment they handed the job to a thread, which says the
+ * <p>The three commands answered 200 the moment they handed the job to a thread, which says the
  * rebuild is done — the one thing the response cannot mean. They also returned nothing to ask after:
  * the status routes reported whichever job had run last over an index, so a caller could not tell its
  * own rebuild from the next one, and had no way to learn that its own had failed. Both halves are

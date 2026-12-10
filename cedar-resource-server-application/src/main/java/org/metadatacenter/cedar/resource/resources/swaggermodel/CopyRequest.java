@@ -10,7 +10,7 @@ import org.jspecify.annotations.Nullable;
  * bean exists purely to reproduce the {@code CopyRequest} schema that the hand-authored spec
  * exposed. It mirrors that schema exactly. Properties whose JSON names are not legal Java
  * identifiers (e.g. {@code @id}) are mapped via the {@code name} attribute of
- * {@link ApiModelProperty}.</p>
+ * {@link Schema}.</p>
  */
 @Schema(name = "CopyRequest", description = "Parameters of the copy operation.",
     additionalProperties = Schema.AdditionalPropertiesValue.FALSE)

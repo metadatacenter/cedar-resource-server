@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.metadatacenter.artifacts.model.core.fields.constraints.VersionSpec;
 import org.metadatacenter.artifacts.util.ControlledTermVersionFreezer;
+import org.jspecify.annotations.Nullable;
 
 import java.net.URI;
 import java.net.URLEncoder;
@@ -33,7 +34,7 @@ public class TerminologyVersionResolver implements ControlledTermVersionFreezer.
   private static final ObjectMapper MAPPER = JsonMapper.TOLERANT_MAPPER;
 
   private final String base;          // terminology base URL, trailing slash guaranteed
-  private final String authorization; // the publishing user's Authorization header (or null)
+  private final @Nullable String authorization; // the publishing user's Authorization header (or null)
   private final RequestSender sender;
   private int skippedResolutionCount;
 
@@ -42,11 +43,11 @@ public class TerminologyVersionResolver implements ControlledTermVersionFreezer.
     HttpResponse<String> send(HttpRequest request) throws Exception;
   }
 
-  public TerminologyVersionResolver(String terminologyBaseUrl, String authorizationHeader) {
+  public TerminologyVersionResolver(String terminologyBaseUrl, @Nullable String authorizationHeader) {
     this(terminologyBaseUrl, authorizationHeader, defaultSender());
   }
 
-  TerminologyVersionResolver(String terminologyBaseUrl, String authorizationHeader, RequestSender sender) {
+  TerminologyVersionResolver(String terminologyBaseUrl, @Nullable String authorizationHeader, RequestSender sender) {
     this.base = terminologyBaseUrl.endsWith("/") ? terminologyBaseUrl : terminologyBaseUrl + "/";
     this.authorization = authorizationHeader;
     this.sender = sender;

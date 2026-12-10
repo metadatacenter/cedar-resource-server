@@ -8,9 +8,7 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>The publish command body is read as raw JSON with no fixed Java type on the wire, so this thin
  * bean exists purely to reproduce the {@code PublishArtifactRequest} schema that the hand-authored
- * spec exposed. It mirrors that schema exactly. Properties whose JSON names are not legal Java
- * identifiers (e.g. {@code @id}) are mapped via the {@code name} attribute of
- * {@link ApiModelProperty}.</p>
+ * spec exposed. It mirrors that schema exactly.</p>
  */
 @Schema(name = "PublishArtifactRequest", description = "Info about the publishing process.",
     additionalProperties = Schema.AdditionalPropertiesValue.FALSE)

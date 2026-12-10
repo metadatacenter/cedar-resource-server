@@ -64,9 +64,6 @@ import java.util.function.Supplier;
 @Tag("integration")
 public class SharingRoundTripTest {
 
-  // Each test JVM runs many classes that boot a server, one after another. A class's search-permission
-  // service holds a Neo4j driver, so it comes from ClassScopedSearchPermissionServices, which closes it
-  // when the class ends; a driver left open keeps its event-loop threads for the rest of the JVM.
   static {
     // Must run before the test support boots the server, which reads the Neo4j env vars. Ports are
     // assigned by the OS, so they cannot collide with the dev server or another test in this module.
@@ -395,10 +392,10 @@ public class SharingRoundTripTest {
         outbox.eventsFor(target.id().getId()),
         "the transfer should record exactly one folder-permission event for the search index");
 
-    // But they have not lost access, and this is the part worth knowing. The request listed no user
-    // permissions, so nothing was granted back to user 1 directly — yet the folder still sits inside
+    // But they have not lost access, and this is the part worth knowing. Transferring ownership
+    // grants nothing back to user 1 directly — yet the folder still sits inside
     // user 1's home folder, which user 1 still owns, and permissions inherit down
-    // (WorkspacePermissionInheritanceIntegrationTest.readGrantOnTopFolderReachesEveryDescendant). So
+    // (WorkspacePermissionInheritanceIntegrationTest.viewerGrantOnTopFolderReachesEveryDescendant). So
     // transferring ownership of something inside your own tree moves the owner field without moving
     // effective control: the recipient owns it, and the donor still reaches it through the parent.
     //

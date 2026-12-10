@@ -136,7 +136,7 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
 
     String id = linkedDataUtil.resolveResourceId(idParam.stringValue());
     String folderId = linkedDataUtil.resolveResourceId(CedarResourceType.FOLDER, targetFolderParam.stringValue());
-    String nameTemplate = nameTemplateParam.stringValue();
+    String nameTemplate = presentValue(nameTemplateParam);
 
 
     CedarUntypedArtifactId untypedSourceArtifactId = CedarUntypedArtifactId.build(id);
@@ -154,7 +154,7 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
           .build();
     }
 
-    CedarArtifactId sourceArtifactId = CedarArtifactId.build(id, resourceType);
+    CedarArtifactId sourceArtifactId = artifactId(id, resourceType);
 
     CedarFolderId targetFolderId = CedarFolderId.build(folderId);
 
@@ -205,7 +205,7 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
     // the request finds the identity taken instead of making a second copy.
     Optional<CedarArtifactId> copyId = Optional.empty();
     if (!copyIdParam.isEmpty()) {
-      copyId = Optional.of(suppliedArtifactIdentity(COPY_ID, copyIdParam.stringValue(), resourceType));
+      copyId = Optional.of(suppliedArtifactIdentity(COPY_ID, presentValue(copyIdParam), resourceType));
       Response occupied = occupiedIdentityRefusal(c, resourceType, copyId.get());
       if (occupied != null) {
         return occupied;
@@ -309,14 +309,19 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
         JsonNode jsonNode = JsonMapper.STRICT_MAPPER.readTree(entityContent);
         String createdId = jsonNode.get("@id").asText();
         storedId = createdId;
-        CedarArtifactId newId = CedarArtifactId.build(createdId, resourceType);
+        CedarArtifactId newId = artifactId(createdId, resourceType);
         Header validator = templateProxyResponse.getFirstHeader(HttpHeaders.ETAG);
         artifactCreateCleanupService().created(cleanupJob, createdId, validator == null ? null : validator.getValue());
 
+        // The copy was sent with the name the template produced, and the artifact server answers with it.
+        String createdName = ModelUtil.extractNameFromResource(resourceType, jsonNode).getValue();
+        if (createdName == null) {
+          throw new IllegalStateException("The artifact server answered the copy " + createdId + " with no name");
+        }
         FolderServerArtifact folderServerCreatedResource =
             ArtifactCopyOperations.registerCopy(folderSession, sourceArtifactId, newId, targetFolderId,
                 resourceType,
-                ModelUtil.extractNameFromResource(resourceType, jsonNode).getValue(),
+                createdName,
                 ModelUtil.extractDescriptionFromResource(resourceType, jsonNode).getValue(),
                 ModelUtil.extractIdentifierFromResource(resourceType, jsonNode).getValue(), null, null, cleanupJob,
                 org.metadatacenter.server.ArtifactCreationProvenance.fromDocument(jsonNode));
@@ -392,7 +397,7 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
           .errorKey(CedarErrorKey.SOURCE_RESOURCE_NOT_FOUND)
           .parameter("resourceId", untypedResourceId);
     }
-    CedarFilesystemResourceId sourceId = CedarFilesystemResourceId.build(sId, sourceResourceType);
+    CedarFilesystemResourceId sourceId = filesystemResourceId(sId, sourceResourceType);
 
     userMustHaveCapabilityOnFilesystemResource(c, sourceId,
         org.metadatacenter.server.security.model.permission.resource.ResourceCapability.MOVE_RESOURCE);
@@ -476,7 +481,7 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
         org.metadatacenter.server.security.model.permission.resource.ResourceCapability.MOVE_INTO_FOLDER);
 
     String ifMatch = c.getIfMatchHeader();
-    if (RevisionPreconditionParser.isAbsent(ifMatch)) {
+    if (ifMatch == null || RevisionPreconditionParser.isAbsent(ifMatch)) {
       return CedarResponse.preconditionRequired()
           .id(sourceId)
           .message("Moving a resource requires the source resource ETag in If-Match")

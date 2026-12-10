@@ -41,15 +41,8 @@ abstract public class SimpleTemplateTest {
     TemplateSchemaArtifact oldModelArtifact = reader.readTemplateSchemaArtifact((ObjectNode) oldNode);
     TemplateSchemaArtifact newModelArtifact = reader.readTemplateSchemaArtifact((ObjectNode) newNode);
 
-//    System.out.println(oldNode.toString());
-//    System.out.println(newNode.toString());
-//
-//    System.out.println(oldModelArtifact);
-//    System.out.println(newModelArtifact);
-
     DeltaFinder finder = new DeltaFinder();
     Delta delta= finder.findDelta(oldModelArtifact, newModelArtifact);
-//    System.out.println(delta);
     return delta;
   }
 

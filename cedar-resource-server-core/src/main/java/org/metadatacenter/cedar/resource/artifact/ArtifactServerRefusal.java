@@ -8,6 +8,8 @@ import org.metadatacenter.http.CedarResponseStatus;
 import org.metadatacenter.util.json.JsonMapper;
 import org.jspecify.annotations.Nullable;
 
+import java.util.Objects;
+
 /**
  * The artifact server's refusal of a request a command made of it, carrying the artifact server's own
  * status and reason.
@@ -38,8 +40,8 @@ public class ArtifactServerRefusal extends CedarProcessingException {
    */
   public static boolean refusesForInstances(int status, @Nullable String body) {
     JsonNode node = status == 412 ? parsed(body) : null;
-    return node != null && CedarErrorReasonKey.TEMPLATE_REFERENCED_IN_INSTANCES.getValue()
-        .equals(node.path("errorReasonKey").asText(null));
+    return node != null && Objects.equals(CedarErrorReasonKey.TEMPLATE_REFERENCED_IN_INSTANCES.getValue(),
+        node.path("errorReasonKey").asText(null));
   }
 
   private static @Nullable JsonNode parsed(@Nullable String body) {
@@ -66,7 +68,7 @@ public class ArtifactServerRefusal extends CedarProcessingException {
       return null;
     }
     for (CedarErrorKey key : CedarErrorKey.values()) {
-      if (key.getValue().equals(value)) {
+      if (value.equals(key.getValue())) {
         return key;
       }
     }

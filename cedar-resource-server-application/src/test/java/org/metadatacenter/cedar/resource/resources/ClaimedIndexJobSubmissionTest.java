@@ -23,8 +23,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>{@link IndexJobGuard#runClaimed} covers every path the job itself can take, but the claim is
  * taken before the executor exists. A thread that cannot be created, or a task that is refused,
  * leaves the window between the two: without this the index stays claimed on behalf of a job that
- * never started, and every rebuild is refused with a 409 naming it until the claim passes its
- * six-hour deadline and an operator resets it.
+ * never started, and every rebuild is refused with a 409 naming it until the claim passes
+ * {@link IndexJobGuard#STALL_AFTER} and an operator resets it.
  *
  * <p>The value sets import is claimed and handed over the same way, so it is asserted here too.
  */
@@ -55,8 +55,8 @@ public class ClaimedIndexJobSubmissionTest {
 
   /**
    * The no-argument resets weigh the deadline as of now, so they take back only a claim that is
-   * already six hours old and leave a fresh one exactly where it is. An instant past every deadline
-   * a test could have set takes back either, which is what these hooks promise.
+   * already past its deadline and leave a fresh one exactly where it is. An instant past every
+   * deadline a test could have set takes back either, which is what these hooks promise.
    */
   private static void releaseBothClaims() {
     Instant afterEveryDeadline = Instant.now().plus(IndexJobGuard.STALL_AFTER).plus(IndexJobGuard.STALL_AFTER);

@@ -608,7 +608,7 @@ public class PublishCreateDraftTemplateTest {
 
   /**
    * The draft's identifier is checked before the template is published, and another writer can still
-   * take it before the draft is created. The draft is then refused with 412 as before, the publication is
+   * take it before the draft is created. The draft is then refused with 409 as before, the publication is
    * undone, and the other writer's document is left where it is.
    */
   @Test

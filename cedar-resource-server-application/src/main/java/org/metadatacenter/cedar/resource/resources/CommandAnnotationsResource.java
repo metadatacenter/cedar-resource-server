@@ -88,7 +88,7 @@ public class CommandAnnotationsResource extends AbstractResourceServerResource {
     CedarParameter doiParameter = requestBody.get("doi");
     c.must(doiParameter).be(NonEmpty);
 
-    String doiInRequest = doiParameter.stringValue();
+    String doiInRequest = presentValue(doiParameter);
     CedarUntypedArtifactId artifactId = CedarUntypedArtifactId.build(id);
     FolderServiceSession folderSession = dataServices.getFolderServiceSession(c);
 

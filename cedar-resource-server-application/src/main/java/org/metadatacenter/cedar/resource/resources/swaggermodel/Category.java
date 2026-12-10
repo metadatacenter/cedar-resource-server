@@ -10,7 +10,7 @@ import org.jspecify.annotations.Nullable;
  * so this thin bean exists purely to reproduce the {@code Category} schema that the hand-authored
  * spec exposed. It mirrors that schema exactly. Properties whose JSON names are not legal Java
  * identifiers (e.g. {@code @id}, {@code schema:name}) are mapped via the {@code name} attribute of
- * {@link ApiModelProperty}.</p>
+ * {@link Schema}.</p>
  */
 @Schema(name = "Category", description = "A CEDAR category.")
 public class Category {

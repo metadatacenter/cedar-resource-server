@@ -59,7 +59,6 @@ class TerminologyVersionResolverTest {
         seen.get().uri().toString());
   }
 
-  // Two cases.
   @ParameterizedTest
   @ValueSource(ints = {404, 500})
   void anyNonSuccessfulStatusIsAnUnresolvedVersion(int status) {
@@ -97,7 +96,6 @@ class TerminologyVersionResolverTest {
     assertEquals(1, resolver.getSkippedResolutionCount());
   }
 
-  // Two cases.
   @ParameterizedTest
   @ValueSource(strings = {"", "   "})
   void anEmptyOrBlankIdIsAnUnresolvedVersion(String id) {

@@ -9,8 +9,8 @@ import org.jspecify.annotations.Nullable;
  * <p>The rename command body is read as raw JSON with no fixed Java type on the wire, so this thin
  * bean exists purely to reproduce the {@code RenameRequest} schema that the hand-authored spec
  * exposed. It mirrors that schema exactly. Properties whose JSON names are not legal Java
- * identifiers (e.g. {@code @id}, {@code schema:name}) are mapped via the {@code name} attribute of
- * {@link ApiModelProperty}.</p>
+ * identifiers (e.g. {@code schema:name}, {@code schema:description}) are mapped via the
+ * {@code name} attribute of {@link Schema}.</p>
  */
 @Schema(name = "RenameRequest", description = "Parameters of the rename operation.",
     additionalProperties = Schema.AdditionalPropertiesValue.FALSE)
