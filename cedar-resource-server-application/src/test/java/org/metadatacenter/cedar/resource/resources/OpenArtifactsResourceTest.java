@@ -27,6 +27,7 @@ import java.net.http.*;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.*;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -34,9 +35,19 @@ import static org.junit.jupiter.api.Assertions.*;
 @Tag("integration")
 class OpenArtifactsResourceTest {
   private static HttpServer artifact;
-  private static final AtomicInteger calls = new AtomicInteger();
+  /**
+   * Every GET the stub artifact server has received. The server's background relays also read
+   * documents from it. In a reused Surefire fork they retry projection jobs that earlier test classes
+   * left in the shared graph, at any moment. The assertions therefore read only the requests that
+   * identify the artifact under test, never a count of all requests.
+   */
+  private static final Queue<Upstream> upstream = new ConcurrentLinkedQueue<>();
   private static final AtomicInteger upstreamStatus = new AtomicInteger(200);
-  private static volatile String lastPath, lastAuth, lastServiceKey;
+
+  /** One GET the stub artifact server received. */
+  private record Upstream(String path, String auth, String serviceKey) {
+  }
+
   static {
     try {
       artifact = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -48,10 +59,9 @@ class OpenArtifactsResourceTest {
           exchange.close();
           return;
         }
-        calls.incrementAndGet();
-        lastPath = exchange.getRequestURI().getRawPath();
-        lastAuth = exchange.getRequestHeaders().getFirst("Authorization");
-        lastServiceKey = exchange.getRequestHeaders().getFirst(ArtifactServiceConfig.HEADER);
+        upstream.add(new Upstream(exchange.getRequestURI().getRawPath(),
+            exchange.getRequestHeaders().getFirst("Authorization"),
+            exchange.getRequestHeaders().getFirst(ArtifactServiceConfig.HEADER)));
         byte[] body = "{\"schema:name\":\"Open fixture\"}".getBytes(StandardCharsets.UTF_8);
         exchange.sendResponseHeaders(upstreamStatus.get(), body.length);
         exchange.getResponseBody().write(body);
@@ -99,31 +109,31 @@ class OpenArtifactsResourceTest {
       FolderServerArtifact privateArtifact = create(type, home);
       String id = privateArtifact.getId();
       for (String auth : Arrays.asList(null, ownerAuth, "apiKey invalid")) {
-        int before = calls.get();
         assertEquals(401, get(type, id, auth).statusCode(), "Private artifacts stay private even for their owner");
-        assertEquals(before, calls.get(), "Deny before fetching a document");
+        assertEquals(List.of(), upstreamFor(id), "Deny before fetching a document");
       }
       assertTrue(folders.setOpen(org.metadatacenter.id.CedarArtifactId.build(id, type)));
       for (String auth : Arrays.asList(null, ownerAuth, "apiKey invalid")) {
         var response = get(type, id, auth);
         assertEquals(200, response.statusCode(), response.body());
         assertEquals("no-store", response.headers().firstValue("Cache-Control").orElse(""));
-        assertEquals(config.getArtifactService().getApiKey(), lastServiceKey);
-        assertNotEquals(ownerAuth, lastAuth);
-        assertNotEquals("apiKey invalid", lastAuth);
-        assertNotNull(lastAuth);
+        Upstream fetched = lastFor(id);
+        assertEquals(config.getArtifactService().getApiKey(), fetched.serviceKey());
+        assertNotEquals(ownerAuth, fetched.auth());
+        assertNotEquals("apiKey invalid", fetched.auth());
+        assertNotNull(fetched.auth());
       }
       String bare = id.substring(id.lastIndexOf('/') + 1);
       assertEquals(200, get(type, bare, null).statusCode());
-      assertEquals("/" + type.getPrefix() + "/" + bare, lastPath);
+      assertEquals("/" + type.getPrefix() + "/" + bare, lastFor(id).path());
       assertTrue(folders.setNotOpen(org.metadatacenter.id.CedarArtifactId.build(id, type)));
       assertEquals(401, get(type, id, ownerAuth).statusCode(), "Revocation is immediately effective");
 
       var inherited = create(type, openChild);
       assertEquals(200, get(type, inherited.getId(), null).statusCode());
-      int before = calls.get();
-      assertEquals(404, get(type, UUID.randomUUID().toString(), ownerAuth).statusCode());
-      assertEquals(before, calls.get());
+      String missing = UUID.randomUUID().toString();
+      assertEquals(404, get(type, missing, ownerAuth).statusCode());
+      assertEquals(List.of(), upstreamFor(missing));
     }
   }
 
@@ -132,10 +142,10 @@ class OpenArtifactsResourceTest {
     try {
       for (int code : List.of(404, 503)) {
         upstreamStatus.set(code);
-        int before = calls.get();
+        int before = upstreamFor(open.getId()).size();
         var response = get(CedarResourceType.TEMPLATE, open.getId(), null);
         assertEquals(code, response.statusCode(), response.body());
-        assertEquals(before + 1, calls.get());
+        assertEquals(before + 1, upstreamFor(open.getId()).size());
       }
     } finally {
       upstreamStatus.set(200);
@@ -243,6 +253,18 @@ class OpenArtifactsResourceTest {
         JsonMapper.STRICT_MAPPER.readTree(missing.body()).path("errorKey").asText(), missing.body());
     FolderServerFolder open = folder(openChild);
     assertEquals(400, getFolder(open.getId(), null, "?limit=501").statusCode());
+  }
+
+  /** The GETs the stub artifact server received that identify the given artifact, in arrival order. */
+  private static List<Upstream> upstreamFor(String id) {
+    String bare = id.substring(id.lastIndexOf('/') + 1);
+    return upstream.stream().filter(request -> request.path().contains(bare)).toList();
+  }
+
+  private static Upstream lastFor(String id) {
+    List<Upstream> requests = upstreamFor(id);
+    assertFalse(requests.isEmpty(), "The artifact server received no request for " + id);
+    return requests.get(requests.size() - 1);
   }
 
   private static Set<String> fieldNames(JsonNode node) {
