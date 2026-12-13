@@ -61,8 +61,10 @@ import java.net.URLEncoder;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -635,7 +637,9 @@ public class CrossStoreCompensationTest {
             org.metadatacenter.server.neo4j.cypher.NodeProperty.VERSION, "1.0.0"));
     replaceDocument(id, DOCUMENTS.get(id).body().deepCopy().put(ModelNodeNames.BIBO_STATUS, "bibo:published"));
     Stored before = DOCUMENTS.get(id);
-    int documents = DOCUMENTS.size();
+    // The store is shared with the relays, which may remove an earlier test's document meanwhile, so the
+    // request is judged by the identities it adds rather than by the store's size.
+    Set<String> documents = Set.copyOf(DOCUMENTS.keySet());
     FAULTS.add((exchange, request) -> {
       if (!request.method().equals("POST")) {
         return false;
@@ -655,7 +659,9 @@ public class CrossStoreCompensationTest {
 
     Assertions.assertEquals(status, response.statusCode(), response.body());
     Assertions.assertEquals(before, DOCUMENTS.get(id));
-    Assertions.assertEquals(documents, DOCUMENTS.size(), "a refused draft left a document behind");
+    Set<String> added = new HashSet<>(DOCUMENTS.keySet());
+    added.removeAll(documents);
+    Assertions.assertEquals(Set.of(), added, "a refused draft left a document behind");
     Assertions.assertEquals(1, folderSession.getVersionHistory(org.metadatacenter.id.CedarTemplateId.build(id)).size(),
         "a refused draft reached the graph");
     Assertions.assertTrue(((FolderServerSchemaArtifact) nodeOf(id)).isLatestVersion());
