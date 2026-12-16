@@ -80,6 +80,7 @@ class RecursiveValueConstraintDeletionTest {
   private static int checksUnderReservation;
   private static final String REFERENCES_PATH = "/value-constraints/deletion-references";
   private static final Map<String, Stored> documents = new ConcurrentHashMap<>();
+  private static volatile Set<String> priorDeletionJobs = Set.of();
   private static final List<String> deleteRequests = new CopyOnWriteArrayList<>();
   /** The full identifier of each value constraint, mapped to the full identifiers of its referrers. */
   private static final Map<String, Set<String>> referrers = new ConcurrentHashMap<>();
@@ -144,6 +145,13 @@ class RecursiveValueConstraintDeletionTest {
   @BeforeEach
   void reset() {
     documents.clear();
+    // The embedded graph spans test classes. The server can retry another class's pending
+    // deletes during this test. Exclude only jobs that predate our freshly minted fixtures.
+    try (var session = graph.session()) {
+      priorDeletionJobs = Set.copyOf(session.run(
+          "MATCH (j:CedarArtifactDeletionOutbox) RETURN DISTINCT j.resourceId AS id")
+          .list(row -> row.get("id").asString()));
+    }
     deleteRequests.clear();
     reservations.clear();
     refuseReservations = false;
@@ -722,8 +730,8 @@ class RecursiveValueConstraintDeletionTest {
     String id = config.getLinkedDataUtil().resolveResourceId(
         CedarResourceType.forPrefix(path.split("/")[1]), path.substring(path.indexOf('/', 1) + 1));
     if (exchange.getRequestMethod().equals("DELETE")) {
-      // Record every attempt, including one the store would refuse, so a test can prove none was made.
-      deleteRequests.add(id);
+      // Record even refused and duplicate attempts. The store still handles every request.
+      if (!priorDeletionJobs.contains(id)) deleteRequests.add(id);
       Stored stored = documents.get(id);
       if (stored == null || !stored.etag().equals(exchange.getRequestHeaders().getFirst("If-Match"))) {
         respond(exchange, stored == null ? 404 : 412, null);
