@@ -47,7 +47,7 @@ final class SchemaBindingWrite implements ValueConstraintResolver {
     return type == CedarResourceType.FIELD || type == CedarResourceType.ELEMENT || type == CedarResourceType.TEMPLATE;
   }
 
-  static boolean bound(JsonNode node) {
+  static boolean bound(@Nullable JsonNode node) {
     if (node == null || !node.isObject()) return false;
     if (node.has("_valueConstraintRef")) return true;
     if (node.has("items") && bound(node.path("items"))) return true;

@@ -189,7 +189,7 @@ final class ValueConstraintLifecycle {
    * The refusal of a publication whose route does not match the artifact's type, or null. A value
    * constraint is published only through its own route, and that route publishes nothing else.
    */
-  static @Nullable Response routeRefusal(boolean valueConstraintRoute, CedarResourceType graphType, String id) {
+  static @Nullable Response routeRefusal(boolean valueConstraintRoute, @Nullable CedarResourceType graphType, String id) {
     boolean valueConstraint = graphType == CedarResourceType.VALUE_CONSTRAINT;
     if (valueConstraint == valueConstraintRoute) {
       return null;

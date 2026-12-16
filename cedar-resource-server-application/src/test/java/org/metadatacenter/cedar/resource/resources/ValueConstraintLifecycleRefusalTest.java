@@ -2,6 +2,7 @@ package org.metadatacenter.cedar.resource.resources;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import jakarta.ws.rs.core.Response;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.metadatacenter.model.CedarResourceType;
 import org.metadatacenter.util.json.JsonMapper;
@@ -65,8 +66,8 @@ class ValueConstraintLifecycleRefusalTest {
     }
   }
 
-  private static JsonNode body(Response response) {
-    assertNotNull(response);
+  private static JsonNode body(@Nullable Response response) {
+    if (response == null) throw new AssertionError("Expected a refusal response");
     return JsonMapper.MAPPER.valueToTree(response.getEntity());
   }
 }
