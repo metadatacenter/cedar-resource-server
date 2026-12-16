@@ -630,6 +630,30 @@ public class ValueConstraintsResourceTest {
     Assertions.assertEquals("bibo:draft", competing.getPublicationStatus().getValue());
   }
 
+  @Test
+  public void aPendingPublicationWhoseDocumentIsGoneIsDiscardedWithoutTouchingTheGraph() throws Exception {
+    definitionWrites(true);
+    var recovery = AbstractResourceServerResource.versionProjectionService.publications();
+    var context = CedarRequestContextFactory.fromUser(TestAuthUtil.getTestUser2(cedarConfig));
+    String id = createdValueConstraint("Removed before recovery");
+    String job = recovery.prepare(id, etagOf(id), "1.2.2");
+    // The artifact server no longer holds the document, so it answers the relay's read with 404.
+    STORED.remove(id);
+    int writes = WRITES.size();
+    makePublicationDue(job);
+    recovery.resume(cedarConfig, context);
+
+    var graph = (org.metadatacenter.model.folderserver.basic.FolderServerSchemaArtifact)
+        ownerFolderSession.findArtifactById(CedarValueConstraintId.build(id));
+    Assertions.assertEquals("bibo:draft", graph.getPublicationStatus().getValue());
+    Assertions.assertEquals(writes, WRITES.size(), "recovery must not write to the artifact server");
+    try (var driver = org.metadatacenter.server.neo4j.Neo4jDrivers.open(cedarConfig);
+         var session = driver.session()) {
+      Assertions.assertEquals(0, session.run("MATCH (j:CedarValueConstraintPublication {job:$job}) RETURN count(j) AS n",
+          Map.of("job", job)).single().get("n").asInt(), "a publication of a missing document stays pending");
+    }
+  }
+
   private static void makePublicationDue(String job) {
     try (var driver = org.metadatacenter.server.neo4j.Neo4jDrivers.open(cedarConfig);
          var session = driver.session()) {
