@@ -88,7 +88,7 @@ public final class RecursiveFolderDeletion {
     TreeMap<String, Entry> entries = new TreeMap<>();
     for (Entry entry : inventory.entries()) {
       if (entries.putIfAbsent(entry.id(), entry) != null || !TYPES.contains(entry.type()))
-        throw new IllegalStateException("The folder inventory is inconsistent; nothing can be deleted");
+        throw new IllegalStateException("The folder inventory is inconsistent. Deletion stopped.");
     }
     if (!entries.containsKey(rootId)) throw new IllegalStateException("The selected folder no longer exists");
     Set<String> instances = new HashSet<>();
@@ -213,7 +213,7 @@ public final class RecursiveFolderDeletion {
     List<Entry> ordered = new ArrayList<>(inventory.entries());
     ordered.sort(Comparator.comparingInt(RecursiveFolderDeletion::rank)
         .thenComparingInt(e -> VALUE_CONSTRAINT.equals(e.type())
-            ? checked.constraintOrder().get(e.id()) : successors.getOrDefault(e.id(), 0))
+            ? constraintPosition(checked, e) : successors.getOrDefault(e.id(), 0))
         .thenComparing(Comparator.comparingInt(Entry::depth).reversed()).thenComparing(Entry::id));
     long remaining = ordered.size();
     for (Entry entry : ordered) {
@@ -231,6 +231,17 @@ public final class RecursiveFolderDeletion {
       remaining--;
     }
     return new Outcome("completed", deleted, 0, Reason.COMPLETED);
+  }
+  /**
+   * A value constraint's position in the confirmed deletion order. An allowed plan orders every value
+   * constraint it holds, so a missing position means the inventory is inconsistent. The sort fails before
+   * any deletion begins.
+   */
+  private static int constraintPosition(Checked checked, Entry entry) {
+    Integer position = checked.constraintOrder().get(entry.id());
+    if (position == null)
+      throw new IllegalStateException("The folder inventory is inconsistent. Deletion stopped.");
+    return position;
   }
   /**
    * How many newer versions of each artifact the folder holds, along its longest chain of successors.

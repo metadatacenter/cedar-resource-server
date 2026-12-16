@@ -89,7 +89,9 @@ final class ValueConstraintCommandBody {
     try {
       return ArtifactYamlTranscoder.yamlToJsonString(yaml == null ? "" : yaml, CedarResourceType.VALUE_CONSTRAINT);
     } catch (ArtifactYamlTranscoder.CompactYamlBodyException e) {
-      throw refusal(CedarResponseStatus.BAD_REQUEST, "compactBody", null, e.getMessage());
+      String detail = e.getMessage();
+      throw refusal(CedarResponseStatus.BAD_REQUEST, "compactBody", null, detail == null || detail.isEmpty()
+          ? "Send the value constraint in full or minimal YAML form." : detail);
     } catch (IOException | RuntimeException e) {
       throw unreadable(e, "There was an error converting the YAML request body to JSON");
     }

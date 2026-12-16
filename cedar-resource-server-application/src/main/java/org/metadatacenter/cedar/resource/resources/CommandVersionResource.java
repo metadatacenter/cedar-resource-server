@@ -291,7 +291,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
             // The durable write can precede a lost response or failed graph update. An owner
             // retrying the same command with the current exact ETag can finish that update.
             // Never rewrite an immutable document or promote a different version on retry.
-            if (valueConstraint && artifactContent.etag().equals(ifMatch)
+            if (valueConstraint && ifMatch != null && ifMatch.equals(artifactContent.etag())
                 && folderServerResourceOld instanceof FolderServerSchemaArtifactCurrentUserReport report
                 && report.getPublicationStatus() == BiboStatus.DRAFT
                 && report.getVersion() != null && !newVersion.isBefore(report.getVersion())
@@ -319,7 +319,12 @@ public class CommandVersionResource extends AbstractResourceServerResource {
                   .parameter("id", aid.getId())
                   .build();
             }
-            return publishValueConstraint(c, aid, newVersion, storedDraft, artifactContent.etag(),
+            // Checked above. The publication's conditional write needs the draft's ETag.
+            String draftEtag = artifactContent.etag();
+            if (draftEtag == null) {
+              return ValueConstraintLifecycle.unconditionalPublicationRefusal(aid.getId());
+            }
+            return publishValueConstraint(c, aid, newVersion, storedDraft, draftEtag,
                 folderServerResourceOld, undo);
           }
 
@@ -630,8 +635,12 @@ public class CommandVersionResource extends AbstractResourceServerResource {
       }
       if (requestedDraftId.isPresent()) {
         // The artifact server creates a successor only by POST, which mints its identity.
-        return ValueConstraintLifecycle.successorRefusal(folderServerResourceOld,
+        Response identityRefusal = ValueConstraintLifecycle.successorRefusal(folderServerResourceOld,
             JsonMapper.STRICT_MAPPER.createObjectNode(), aid.getId(), true);
+        if (identityRefusal == null) {
+          throw new IllegalStateException("A value-constraint successor's requested identity was not refused");
+        }
+        return identityRefusal;
       }
     }
 

@@ -90,7 +90,8 @@ final class SchemaBindingWrite implements ValueConstraintResolver {
         json = body;
       }
       SchemaArtifact prior = stored != null && bound(stored) ? read(kind, stored) : null;
-      if (yaml) {
+      // Only a YAML body leaves no parsed JSON object.
+      if (json == null) {
         return ArtifactYamlTranscoder.yamlToJsonString(input, kind, null,
             enabled ? this : id -> { throw disabled(); }, prior);
       }
