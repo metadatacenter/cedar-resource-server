@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.ws.rs.core.Response;
 import org.jspecify.annotations.Nullable;
 import org.metadatacenter.artifacts.model.core.SchemaArtifact;
+import org.metadatacenter.artifacts.model.reader.ArtifactParseException;
 import org.metadatacenter.artifacts.model.reader.JsonArtifactReader;
 import org.metadatacenter.artifacts.model.reader.JsonValueConstraintReader;
 import org.metadatacenter.artifacts.model.valueconstraint.ValueConstraintArtifact;
@@ -108,6 +109,12 @@ final class SchemaBindingWrite implements ValueConstraintResolver {
         throw new Refusal(CedarResponse.status(hidden ? CedarResponseStatus.FORBIDDEN : CedarResponseStatus.BAD_REQUEST)
             .errorKey(CedarErrorKey.INVALID_DATA).parameter("reason", d.failure().code()).parameter("path", d.path())
             .message(hidden ? "The referenced value constraint is not available" : "Invalid field binding").build());
+      }
+      // The ordinary YAML reader names the offending key and how to fix it. Binding diagnostics
+      // above may concern an inaccessible source and must keep their separate, redacted response.
+      if (yaml && e instanceof ArtifactParseException parse) {
+        throw new Refusal(CedarResponse.badRequest().errorKey(CedarErrorKey.INVALID_DATA)
+            .message(parse.getMessage()).build());
       }
       throw new Refusal(CedarResponse.badRequest().errorKey(CedarErrorKey.INVALID_DATA)
           .message(yaml ? "There was an error converting the YAML request body to JSON"

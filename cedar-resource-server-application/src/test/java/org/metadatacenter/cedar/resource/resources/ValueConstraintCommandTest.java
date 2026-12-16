@@ -134,6 +134,24 @@ public class ValueConstraintCommandTest {
   }
 
   @Test
+  public void schemaWritesPreserveOrdinaryYamlReaderDiagnosticsWithEitherBindingSetting() {
+    SchemaBindingWrite write = new SchemaBindingWrite(id -> {
+      throw new AssertionError("An ordinary YAML validation failure must not look up a definition");
+    });
+    for (boolean enabled : List.of(false, true)) {
+      Response unknown = refused(400, null, () -> write.prepare(CedarResourceType.FIELD,
+          "type: text-field\nname: Identifier\ndescripton: misspelled\n", true, enabled, null));
+      String message = body(unknown).path("message").asText();
+      Assertions.assertTrue(message.contains("unknown key") && message.contains("descripton"), message);
+
+      Response explicitNull = refused(400, null, () -> write.prepare(CedarResourceType.TEMPLATE,
+          "type: template\nname: Specimen\nid: null\n", true, enabled, null));
+      String guidance = body(explicitNull).path("message").asText();
+      Assertions.assertTrue(guidance.contains("omit the key") && guidance.contains("id"), guidance);
+    }
+  }
+
+  @Test
   public void aReadableRevisionIsReturnedAndMustBeTheExactOneRequested() throws Exception {
     ObjectNode definition = definition(TEXT_ID, "published", "1.2.2");
     Assertions.assertEquals(definition, sourceAnswering(200, bytes(definition.toString())).read(TEXT_ID));
