@@ -76,6 +76,7 @@ class RecursiveValueConstraintDeletionTest {
   }
 
   private static final Set<String> reservations = ConcurrentHashMap.newKeySet();
+  private static final List<JsonNode> releaseRequests = new CopyOnWriteArrayList<>();
   private static volatile boolean refuseReservations;
   private static int checksUnderReservation;
   private static final String REFERENCES_PATH = "/value-constraints/deletion-references";
@@ -154,6 +155,7 @@ class RecursiveValueConstraintDeletionTest {
     }
     deleteRequests.clear();
     reservations.clear();
+    releaseRequests.clear();
     refuseReservations = false;
     checksUnderReservation = 0;
     referrers.clear();
@@ -233,6 +235,8 @@ class RecursiveValueConstraintDeletionTest {
     assertEquals(4, referenceQuestions.size(), "two previews, confirmation and final check under reservation");
     assertEquals(1, checksUnderReservation);
     assertTrue(reservations.isEmpty(), "a completed deletion releases its reservation");
+    assertEquals(1, releaseRequests.size(), "the store receives one release after the final DELETE");
+    assertEquals(JsonMapper.STRICT_MAPPER.createArrayNode(), releaseRequests.get(0).path("ids"));
 
     assertDeletedBefore(field, draft);
     assertDeletedBefore(published, draft);
@@ -711,6 +715,7 @@ class RecursiveValueConstraintDeletionTest {
       JsonNode body = JsonMapper.STRICT_MAPPER.readTree(exchange.getRequestBody());
       String operation = body.path("operation").asText();
       if (body.path("release").asBoolean()) {
+        releaseRequests.add(body);
         reservations.remove(operation);
       } else {
         reservations.add(operation);
@@ -742,6 +747,9 @@ class RecursiveValueConstraintDeletionTest {
         respond(exchange, 409, null);
         return;
       }
+      // JDK 17 HttpServer completes a 204 as soon as headers are sent. Drain even an empty
+      // DELETE first so it sees EOF and keeps the connection usable for the release POST.
+      exchange.getRequestBody().close();
       documents.remove(id);
       respond(exchange, 204, null);
       return;
