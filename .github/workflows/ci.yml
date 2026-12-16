@@ -39,8 +39,13 @@ jobs:
       # server warms up during compilation. Failsafe still waits for cluster health.
       - name: Start OpenSearch
         run: |
-          image=opensearchproject/opensearch:2.19.1
-          docker pull "$image" || { sleep 10 && docker pull "$image"; }
+          # GitHub runners share Docker Hub's rate limit. Both registries serve
+          # the same manifest list. Never switch versions on a pull failure.
+          image=opensearchproject/opensearch:2.19.1@sha256:72fe2fc84be8295906b8efca020b46c58ed45c8da60cd9b8b49e1991e38e89a4
+          if ! docker pull "$image"; then
+            image="public.ecr.aws/$image"
+            docker pull "$image"
+          fi
           docker run --detach --name opensearch --publish 127.0.0.1:9200:9200 \
             --env discovery.type=single-node \
             --env plugins.security.disabled=true \
