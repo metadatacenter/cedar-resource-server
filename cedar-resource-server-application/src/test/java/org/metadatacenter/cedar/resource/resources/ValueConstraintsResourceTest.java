@@ -713,6 +713,35 @@ public class ValueConstraintsResourceTest {
   }
 
   @Test
+  public void successorSharingIsOptInAndRevocationIsLocalToEachRevision() throws Exception {
+    definitionWrites(true);
+    for (boolean propagate : List.of(false, true)) {
+      String id = createdValueConstraint("Shared predecessor " + propagate);
+      markPublished(id);
+      String permissions = path(id) + "/permissions";
+      var granted = send("PUT", permissions, acl(true), ownerAuth, "*", JSON, JSON);
+      Assertions.assertEquals(200, granted.statusCode(), granted.body());
+      Assertions.assertEquals(200, send("GET", path(id), null, strangerAuth, null, null, JSON).statusCode());
+
+      ObjectNode command = (ObjectNode) JsonMapper.STRICT_MAPPER.readTree(draftCommand(id, "0.0.2"));
+      command.put("propagateSharing", propagate);
+      var drafted = send("POST", "/command/create-draft-artifact", json(command), ownerAuth, null, JSON, JSON);
+      Assertions.assertEquals(201, drafted.statusCode(), drafted.body());
+      String draft = JsonMapper.STRICT_MAPPER.readTree(drafted.body()).path("@id").asText();
+      Assertions.assertEquals(id, storedDocument(draft).path("pav:previousVersion").asText());
+      int expected = propagate ? 200 : 403;
+      Assertions.assertEquals(expected, send("GET", path(draft), null, strangerAuth, null, null, JSON).statusCode());
+
+      int writes = WRITES.size();
+      var revoked = send("PUT", permissions, acl(false), ownerAuth, "*", JSON, JSON);
+      Assertions.assertEquals(200, revoked.statusCode(), revoked.body());
+      Assertions.assertEquals(403, send("GET", path(id), null, strangerAuth, null, null, JSON).statusCode());
+      Assertions.assertEquals(expected, send("GET", path(draft), null, strangerAuth, null, null, JSON).statusCode());
+      Assertions.assertEquals(writes, WRITES.size(), "revoking access must not rewrite either revision");
+    }
+  }
+
+  @Test
   public void aSuccessorIsRefusedWhileDefinitionWritesAreDisabled() throws Exception {
     String id = createdValueConstraint("Disabled successor fixture");
     markPublished(id);
