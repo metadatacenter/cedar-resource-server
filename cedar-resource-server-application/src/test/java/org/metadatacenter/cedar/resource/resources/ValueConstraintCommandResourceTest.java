@@ -476,4 +476,42 @@ public class ValueConstraintCommandResourceTest {
       out.write(payload);
     }
   }
+
+  @Test
+  void privateDurationBindsForTheOwnerAndIsNeverFetchedForAStranger() throws Exception {
+    String id = createdValueConstraint();
+    ownerFolderSession.updateArtifactById(CedarValueConstraintId.build(id), CedarResourceType.VALUE_CONSTRAINT,
+        Map.of(NodeProperty.PUBLICATION_STATUS, "bibo:published", NodeProperty.VERSION, "1.2.2"));
+    String definition = """
+        type: value-constraint
+        name: Procedure duration
+        description: Record elapsed minutes.
+        id: %s
+        status: published
+        version: 1.2.2
+        modelVersion: 1.7.0
+        datatype: xsd:duration
+        minValue: PT0S
+        finestGranularity: minute
+        """.formatted(id);
+    STORED.put(id, (ObjectNode) JsonMapper.STRICT_MAPPER.readTree(
+        ArtifactYamlTranscoder.yamlToJsonString(definition, CedarResourceType.VALUE_CONSTRAINT)));
+    switches(false, true);
+    int writes = WRITES.size();
+    String yaml = BOUND_FIELD.formatted(id, "1.2.2").replace("text-field", "duration-field");
+    READS.clear();
+    assertRefused(send("/artifact-validations/field", yaml, strangerAuth, YAML, JSON), 403, "dependency-unavailable");
+    Assertions.assertFalse(READS.contains(id));
+    for (String amount : List.of("PT1H30M", "PT90M")) {
+      HttpResponse<String> response = send("/artifact-validations/field", yaml + "default: " + amount + "\n",
+          ownerAuth, YAML, JSON);
+      Assertions.assertEquals(200, response.statusCode(), response.body());
+      JsonNode field = VALIDATED.get();
+      Assertions.assertEquals(id, field.at("/_valueConstraintRef/id").asText());
+      Assertions.assertEquals("xsd:duration", field.at("/_valueConstraints/durationType").asText());
+      Assertions.assertEquals("minute", field.at("/_valueConstraints/finestGranularity").asText());
+      Assertions.assertEquals(amount, field.at("/_valueConstraints/defaultValue").asText());
+    }
+    Assertions.assertEquals(writes, WRITES.size());
+  }
 }

@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * The helpers behind the non-persisting value-constraint commands, without a server.
@@ -332,6 +333,96 @@ public class ValueConstraintCommandTest {
     Assertions.assertTrue(reason != null
         && Set.of("snapshot-mismatch", "unresolved-reference", "malformed-snapshot").contains(reason),
         body(refusal).toString());
+  }
+
+  private static ObjectNode publishedDefinition(String rules) {
+    return fullJson("""
+        type: value-constraint
+        name: Shared measurement
+        description: Rules for the visit.
+        id: %s
+        version: 1.2.2
+        status: published
+        modelVersion: 1.7.0
+        %s
+        """.formatted(TEXT_ID, rules));
+  }
+
+  private static SchemaBindingWrite publishedRules(String rules) {
+    ObjectNode definition = publishedDefinition(rules);
+    return new SchemaBindingWrite(id -> definition.deepCopy());
+  }
+
+  @Test
+  void durationProjectionPinsRulesAndKeepsLocalDefaults() {
+    String rules = "datatype: xsd:duration\nminValue: PT0S\ncoarsestGranularity: hour\nfinestGranularity: minute";
+    String yaml = boundField(TEXT_ID, "1.2.2").replace("text-field", "duration-field") + "default: PT90M\n";
+    ObjectNode definition = publishedDefinition(rules);
+    AtomicBoolean readable = new AtomicBoolean(true);
+    List<String> reads = new ArrayList<>();
+    var source = new ValueConstraintCommandSource(COLLECTION, id -> readable.get(), id -> {
+      reads.add(id.getId());
+      return new ValueConstraintCommandSource.Answer(200, bytes(definition.toString()));
+    });
+    SchemaBindingWrite write = new SchemaBindingWrite(source);
+    ObjectNode field = json(write.prepare(CedarResourceType.FIELD, yaml, true, true, null));
+    Assertions.assertEquals("1.7.0", field.path("schema:schemaVersion").asText());
+    Assertions.assertEquals("duration", field.at("/_ui/inputType").asText());
+    Assertions.assertEquals(TEXT_ID, field.at("/_valueConstraintRef/id").asText());
+    Assertions.assertEquals("1.2.2", field.at("/_valueConstraintRef/version").asText());
+    ObjectNode snapshot = (ObjectNode) field.path("_valueConstraints");
+    Assertions.assertEquals("xsd:duration", snapshot.path("durationType").asText());
+    Assertions.assertEquals("PT0S", snapshot.path("minValue").asText());
+    Assertions.assertEquals("hour", snapshot.path("coarsestGranularity").asText());
+    Assertions.assertEquals("minute", snapshot.path("finestGranularity").asText());
+    Assertions.assertEquals("PT90M", snapshot.path("defaultValue").asText());
+    for (boolean compact : List.of(false, true)) {
+      String exported = ArtifactYamlTranscoder.jsonToYaml(field, CedarResourceType.FIELD, compact);
+      Assertions.assertTrue(exported.contains(TEXT_ID) && exported.contains("PT90M"), exported);
+      Assertions.assertFalse(exported.contains("minValue") || exported.contains("Granularity"), exported);
+    }
+    refused(403, "dependency-unavailable", () -> bindingWrite(false).prepare(CedarResourceType.FIELD, yaml, true, true, null));
+    refused(400, "version-mismatch", () -> write.prepare(CedarResourceType.FIELD, yaml.replace("1.2.2", "1.2.3"), true, true, null));
+    refused(400, null, () -> write.prepare(CedarResourceType.FIELD, yaml.replace("PT90M", "PT30S"), true, true, null));
+    refused(400, null, () -> write.prepare(CedarResourceType.FIELD, yaml + "minValue: PT0S\n", true, true, null));
+    field.put("@id", "https://repo.metadatacenter.org/template-fields/40000000-0000-4000-8000-000000000143");
+    ObjectNode retained = field.deepCopy();
+    // A collaborator who loses read access can retain this use but cannot create another one.
+    Assertions.assertTrue(reads.contains(TEXT_ID));
+    reads.clear();
+    readable.set(false);
+    SchemaBindingWrite offline = new SchemaBindingWrite(source);
+    refused(403, "dependency-unavailable", () -> offline.prepare(CedarResourceType.FIELD, yaml, true, true, null));
+    Assertions.assertEquals(field.toString(), offline.prepare(CedarResourceType.FIELD, field.toString(), false, true, retained));
+    snapshot.put("finestGranularity", "second");
+    refused(400, "snapshot-mismatch", () -> publishedRules(rules).prepare(CedarResourceType.FIELD, field.toString(), false, true, null));
+    refused(400, "snapshot-mismatch", () -> offline.prepare(CedarResourceType.FIELD, field.toString(), false, true, retained));
+    Assertions.assertTrue(reads.isEmpty(), "revoked source was fetched");
+  }
+
+  @Test
+  void temporalProjectionDistinguishesSharedRulesFromLegacyFieldSettings() {
+    String yaml = boundField(TEXT_ID, "1.2.2").replace("text-field", "temporal-field") + "inputTimeFormat: 24h\n";
+    SchemaBindingWrite shared = publishedRules("datatype: xsd:time\ngranularity: minute\ntimezoneEnabled: false");
+    ObjectNode field = json(shared.prepare(CedarResourceType.FIELD, yaml, true, true, null));
+    Assertions.assertEquals("24h", field.at("/_ui/inputTimeFormat").asText());
+    Assertions.assertFalse(field.path("_ui").has("timezoneEnabled"));
+    Assertions.assertEquals("minute", field.at("/_valueConstraints/temporalGranularity").asText());
+    Assertions.assertEquals(Boolean.FALSE, field.at("/_valueConstraints/timezoneEnabled").booleanValue());
+    Assertions.assertTrue(field.at("/_valueConstraints/timezoneEnabled").isBoolean());
+    String exported = ArtifactYamlTranscoder.jsonToYaml(field, CedarResourceType.FIELD, false);
+    Assertions.assertFalse(exported.contains("granularity:") || exported.contains("timezoneEnabled:"), exported);
+    ((ObjectNode) field.path("_valueConstraints")).put("timezoneEnabled", true);
+    refused(400, "snapshot-mismatch", () -> shared.prepare(CedarResourceType.FIELD, field.toString(), false, true, null));
+
+    SchemaBindingWrite legacy = publishedRules("datatype: xsd:time");
+    for (String precision : List.of("second", "minute")) {
+      String local = yaml + "granularity: " + precision + "\ninputTimeZone: false\n";
+      ObjectNode old = json(legacy.prepare(CedarResourceType.FIELD, local, true, true, null));
+      Assertions.assertEquals(precision, old.at("/_ui/temporalGranularity").asText());
+      Assertions.assertFalse(old.path("_valueConstraints").has("temporalGranularity"));
+      Assertions.assertTrue(ArtifactYamlTranscoder.jsonToYaml(old, CedarResourceType.FIELD, false).contains("inputTimeZone:"));
+    }
   }
 
   // Fixtures and assertions

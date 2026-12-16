@@ -6,6 +6,7 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.metadatacenter.artifacts.model.core.ChildSchemaArtifact;
 import org.metadatacenter.artifacts.model.core.ControlledTermField;
+import org.metadatacenter.artifacts.model.core.DurationField;
 import org.metadatacenter.artifacts.model.core.ElementSchemaArtifact;
 import org.metadatacenter.artifacts.model.core.FieldSchemaArtifact;
 import org.metadatacenter.artifacts.model.core.LinkField;
@@ -21,6 +22,7 @@ import org.metadatacenter.artifacts.model.core.fields.constraints.ValueConstrain
 import org.metadatacenter.artifacts.model.core.fields.constraints.ValueType;
 import org.metadatacenter.artifacts.model.reader.JsonArtifactReader;
 import org.metadatacenter.artifacts.model.renderer.JsonArtifactRenderer;
+import org.metadatacenter.artifacts.model.valueconstraint.ValueConstraintRules.TemporalRules;
 import org.metadatacenter.cedar.deltafinder.change.Change;
 import org.metadatacenter.cedar.deltafinder.change.ConstraintChange;
 import org.metadatacenter.cedar.deltafinder.change.Deletion;
@@ -28,6 +30,7 @@ import org.metadatacenter.cedar.deltafinder.change.Rename;
 
 import java.net.URI;
 import java.util.List;
+import java.util.Optional;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -53,8 +56,52 @@ public class FieldConstraintChangeTest {
   private static final URI CANCER = URI.create("http://purl.obolibrary.org/obo/DOID_162");
   private static final URI VALUE_SET = URI.create("https://cadsr.nci.nih.gov/metadata/CADSR-VS/ae9ba5ab");
 
+  private static DurationField.DurationFieldBuilder elapsed() {
+    return DurationField.builder().withName("Elapsed");
+  }
+
+  private static TemporalField migrated(TemporalGranularity precision, boolean zone) {
+    return TemporalField.builder().withName("Appointment").withTemporalRules(
+        new TemporalRules(XsdTemporalDatatype.DATETIME, Optional.of(precision), Optional.of(zone))).build();
+  }
+
+  @Test
+  void movingTemporalRulesWithoutChangingTheirValuesLeavesNoDelta() {
+    for (boolean zone : List.of(true, false)) {
+      Delta delta = findDelta(appointment().withTimeZoneEnabled(zone).build(), migrated(TemporalGranularity.MINUTE, zone));
+      assertTrue(delta.getDestructiveChanges().isEmpty(), delta.toString());
+      assertTrue(delta.getNonDestructiveChanges().isEmpty(), delta.toString());
+    }
+  }
+
+  @Test
+  void renamingTwoClocksDuringMigrationMatchesEachByEffectivePrecision() {
+    var before = templateWith(appointment().withName("Start").withTimeZoneEnabled(false).build(),
+        appointment().withName("End").withTemporalGranularity(TemporalGranularity.HOUR).withTimeZoneEnabled(false).build());
+    var after = templateWith(TemporalField.builder(migrated(TemporalGranularity.HOUR, false)).withName("Finish").build(),
+        TemporalField.builder(migrated(TemporalGranularity.MINUTE, false)).withName("Begin").build());
+    Delta delta = new DeltaFinder().findDelta(before, after);
+    assertTrue(delta.getDestructiveChanges().isEmpty(), delta.toString());
+    assertEquals(2, delta.getNonDestructiveChanges().size(), delta.toString());
+    assertRename(delta.getNonDestructiveChanges().get(0), "Start", "Begin");
+    assertRename(delta.getNonDestructiveChanges().get(1), "End", "Finish");
+  }
+
   static Stream<Arguments> changesAStoredValueMayFail() {
     return Stream.of(
+        Arguments.of("duration excludes negative answers", elapsed().build(), elapsed().withMinValue("PT0S").build()),
+        Arguments.of("duration maximum falls", elapsed().withMaxValue("PT90M").build(),
+            elapsed().withMaxValue("PT1H").build()),
+        Arguments.of("duration bounds are incomparable", elapsed().withMinValue("P30D").build(),
+            elapsed().withMinValue("P1M").build()),
+        Arguments.of("duration loses calendar months", elapsed().build(),
+            elapsed().withCoarsestGranularity(TemporalGranularity.DAY).build()),
+        Arguments.of("duration loses fractions", elapsed().build(),
+            elapsed().withFinestGranularity(TemporalGranularity.SECOND).build()),
+        Arguments.of("migrated clock loses offsets", appointment().withTimeZoneEnabled(true).build(),
+            migrated(TemporalGranularity.MINUTE, false)),
+        Arguments.of("migrated clock loses minutes", migrated(TemporalGranularity.MINUTE, true),
+            migrated(TemporalGranularity.HOUR, true)),
         Arguments.of("a text field made required",
             TextField.builder().withName("Notes").build(),
             TextField.builder().withName("Notes").withRequiredValue(true).build()),
@@ -198,6 +245,16 @@ public class FieldConstraintChangeTest {
 
   static Stream<Arguments> changesNoStoredValueCanFail() {
     return Stream.of(
+        Arguments.of("equivalent duration maximum", elapsed().withMaxValue("PT90M").build(),
+            elapsed().withMaxValue("PT1H30M").build()),
+        Arguments.of("duration minimum falls", elapsed().withMinValue("PT0S").build(),
+            elapsed().withMinValue("-P1D").build()),
+        Arguments.of("duration admits fractions", elapsed().withFinestGranularity(TemporalGranularity.SECOND).build(),
+            elapsed().build()),
+        Arguments.of("days remain expressible in hours", elapsed().withCoarsestGranularity(TemporalGranularity.DAY).build(),
+            elapsed().withCoarsestGranularity(TemporalGranularity.HOUR).build()),
+        Arguments.of("migrated clock permits offsets", migrated(TemporalGranularity.MINUTE, false),
+            migrated(TemporalGranularity.MINUTE, true)),
         Arguments.of("a text field made optional",
             TextField.builder().withName("Notes").withRequiredValue(true).build(),
             TextField.builder().withName("Notes").build()),

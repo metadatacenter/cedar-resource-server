@@ -11,6 +11,7 @@ import org.metadatacenter.artifacts.model.core.fields.constraints.LiteralValueCo
 import org.metadatacenter.artifacts.model.core.fields.constraints.ValueConstraints;
 import org.metadatacenter.artifacts.model.core.fields.constraints.ValueConstraintsActionType;
 import org.metadatacenter.cedar.deltafinder.change.*;
+import org.metadatacenter.model.validation.DurationPolicy;
 
 import java.math.BigDecimal;
 import java.util.*;
@@ -280,7 +281,13 @@ public class DeltaFinder {
           Objects.equals(oldTextVC.literals(), newTextVC.literals());
     }
 
-    // 4. Otherwise compare every constraint the type has. A numeric, temporal or controlled-term field was
+    // Rename matching already compared the effective UI, including precision and zone. Moving
+    // those settings into the snapshot must not make two otherwise identical clocks look different.
+    if (oldVC.isTemporalValueConstraint() && newVC.isTemporalValueConstraint()) {
+      return oldVC.asTemporalValueConstraints().temporalType() == newVC.asTemporalValueConstraints().temporalType();
+    }
+
+    // 4. Otherwise compare every constraint the type has. A numeric or controlled-term field was
     // once assumed unchanged here, so a field renamed and constrained at once was reported as a rename alone.
     return oldVC.equals(newVC);
   }
@@ -478,6 +485,34 @@ public class DeltaFinder {
       }
       if (!Objects.equals(oldNumericVC.unitOfMeasure(), newNumericVC.unitOfMeasure())) {
         changes.add("unitOfMeasure changed");
+      }
+    }
+
+    if (oldVC.isDurationValueConstraint() && newVC.isDurationValueConstraint()) {
+      var before = oldVC.asDurationValueConstraints();
+      var after = newVC.asDurationValueConstraints();
+      // A replacement must admit the old endpoint. Incomparable bounds cannot prove that inclusion.
+      if (!before.minValue().equals(after.minValue())) {
+        changes.add("minValue changed");
+        destructive |= after.minValue().isPresent() && (before.minValue().isEmpty()
+            || DurationPolicy.validateRules(after.minValue().get(), before.minValue().get(), null, null).isPresent());
+      }
+      if (!before.maxValue().equals(after.maxValue())) {
+        changes.add("maxValue changed");
+        destructive |= after.maxValue().isPresent() && (before.maxValue().isEmpty()
+            || DurationPolicy.validateRules(before.maxValue().get(), after.maxValue().get(), null, null).isPresent());
+      }
+      // Counts are unbounded. Losing years still permits months, losing days still permits hours,
+      // but losing the last calendar unit excludes amounts no fixed number of seconds can express.
+      if (!before.coarsestGranularity().equals(after.coarsestGranularity())) {
+        changes.add("coarsestGranularity changed");
+        destructive |= before.coarsestGranularity().orElse(TemporalGranularity.YEAR).compareTo(TemporalGranularity.MONTH) <= 0
+            && after.coarsestGranularity().orElse(TemporalGranularity.YEAR).compareTo(TemporalGranularity.MONTH) > 0;
+      }
+      if (!before.finestGranularity().equals(after.finestGranularity())) {
+        changes.add("finestGranularity changed");
+        destructive |= after.finestGranularity().orElse(TemporalGranularity.DECIMAL_SECOND)
+            .compareTo(before.finestGranularity().orElse(TemporalGranularity.DECIMAL_SECOND)) < 0;
       }
     }
 
