@@ -8764,6 +8764,1025 @@ paths:
       summary: Users
       tags:
       - Users
+  /value-constraints:
+    post:
+      description: "Create a draft value constraint at version 0.0.1. The body can\
+        \ be JSON, or YAML in the full or minimal form, selected via the Content-Type\
+        \ header. The compact form is refused. The response is JSON. Refused with\
+        \ 403 unless the deployment enables value-constraint definition writes."
+      operationId: createValueConstraint
+      parameters:
+      - description: "Folder identifier. The value constraint will be created in this\
+          \ folder. The user must have the createInFolder capability on the folder.\
+          \ If not provided, it is created in the user's home folder."
+        in: query
+        name: folder_id
+        schema:
+          type: string
+      - description: Not supported on write operations.
+        in: query
+        name: compact
+        schema:
+          type: boolean
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SchemaArtifactDocument"
+          application/x-yaml:
+            schema:
+              $ref: "#/components/schemas/SchemaArtifactDocument"
+          application/yaml:
+            schema:
+              $ref: "#/components/schemas/SchemaArtifactDocument"
+        description: The value constraint to be created
+        required: true
+      responses:
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SchemaArtifactDocument"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/SchemaArtifactDocument"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/SchemaArtifactDocument"
+          description: The created value constraint
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+              style: simple
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Bad request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: "Forbidden, or value-constraint definition writes are disabled"
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Not found
+        "406":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: The Accept header admits no representation of a value constraint
+            this server can produce
+        "415":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Unsupported media type
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Internal server error
+      security:
+      - api_key: []
+      summary: Create a value constraint
+      tags:
+      - Value Constraints
+  /value-constraints/{id}:
+    get:
+      description: Get a value constraint as JSON or YAML.
+      operationId: findValueConstraint
+      parameters:
+      - description: "Output representation; overrides Accept. JSON, JSON-LD and YAML\
+          \ are supported. RDF N-Quads returns 406. Unknown or repeated values return\
+          \ 400."
+        in: query
+        name: format
+        schema:
+          type: string
+          enum:
+          - jsonld
+          - json
+          - yaml
+          - rdf-nquad
+      - description: A matching representation tag returns 304.
+        in: header
+        name: If-None-Match
+        schema:
+          type: string
+      - description: "Value constraint identifier. Example: https://repo.metadatacenter.org/value-constraints/10000000-0000-4000-8000-000000000001"
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - description: Use the compact YAML representation for reading.
+        in: query
+        name: compact
+        schema:
+          type: boolean
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SchemaArtifactDocument"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/SchemaArtifactDocument"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/SchemaArtifactDocument"
+          description: A value constraint
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+              style: simple
+        "304":
+          description: The selected representation is unchanged
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Bad request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Not found
+        "406":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: The requested representation is not supported for a value constraint
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Internal server error
+      security:
+      - api_key: []
+      summary: Get a value constraint
+      tags:
+      - Value Constraints
+    patch:
+      description: "Set schema:name and/or schema:description of a draft value constraint.\
+        \ Use the ETag returned by GET /value-constraints/{id}/details. A published\
+        \ value constraint can not be changed, and the OpenView state is not available\
+        \ for value constraints. Refused with 403 unless the deployment enables value-constraint\
+        \ definition writes."
+      operationId: patchValueConstraint
+      parameters:
+      - $ref: "#/components/parameters/IfMatch"
+      - description: Value constraint identifier.
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/merge-patch+json:
+            schema:
+              $ref: "#/components/schemas/ResourceStatePatch"
+        description: The new name and/or description
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArtifactRecord"
+          description: "The value constraint, renamed"
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+              style: simple
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: "The body is not a name and/or description, or the value constraint\
+            \ is published"
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: "Forbidden, or value-constraint definition writes are disabled"
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Not found
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "415":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Unsupported media type
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Internal server error
+      security:
+      - api_key: []
+      summary: Change the name or description of a value constraint
+      tags:
+      - Value Constraints
+    put:
+      description: "Replace a draft value constraint, sending the ETag returned by\
+        \ GET in If-Match, or create a draft at a new identifier without If-Match.\
+        \ The body can be JSON, or YAML in the full or minimal form. A published value\
+        \ constraint can not be replaced, and replacement can not change the version,\
+        \ status or predecessor. Verbatim writes are not offered. Refused with 403\
+        \ unless the deployment enables value-constraint definition writes."
+      operationId: updateValueConstraint
+      parameters:
+      - $ref: "#/components/parameters/IfMatchForCreateOrReplace"
+      - description: Value constraint identifier.
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - description: "Folder identifier, used when the request creates the value constraint."
+        in: query
+        name: folder_id
+        schema:
+          type: string
+      - description: Not supported on write operations.
+        in: query
+        name: compact
+        schema:
+          type: boolean
+      - description: Not offered for value constraints; any true value is refused.
+        in: query
+        name: verbatim
+        schema:
+          type: boolean
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SchemaArtifactDocument"
+          application/x-yaml:
+            schema:
+              $ref: "#/components/schemas/SchemaArtifactDocument"
+          application/yaml:
+            schema:
+              $ref: "#/components/schemas/SchemaArtifactDocument"
+        description: The complete value constraint
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArtifactRecord"
+          description: The replaced value constraint
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+              style: simple
+        "201":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SchemaArtifactDocument"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/SchemaArtifactDocument"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/SchemaArtifactDocument"
+          description: A value constraint created with the supplied identifier
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+              style: simple
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Bad request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: "Forbidden, or value-constraint definition writes are disabled"
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Not found
+        "406":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: The Accept header admits no representation of a value constraint
+            this server can produce
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "415":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Unsupported media type
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Internal server error
+      security:
+      - api_key: []
+      summary: Replace or create a value constraint
+      tags:
+      - Value Constraints
+  /value-constraints/{id}/details:
+    get:
+      description: Get details of a value constraint.
+      operationId: findValueConstraintDetails
+      parameters:
+      - description: Value constraint identifier.
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArtifactDetails"
+          description: The value constraint's details
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+              style: simple
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Bad request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Not found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Internal server error
+      security:
+      - api_key: []
+      summary: Get details of a value constraint
+      tags:
+      - Value Constraints
+      - Resource Details
+  /value-constraints/{id}/download:
+    get:
+      description: Download a value constraint as a JSON or YAML attachment.
+      operationId: downloadValueConstraint
+      parameters:
+      - description: "Output representation; overrides Accept. JSON, JSON-LD and YAML\
+          \ are supported. RDF N-Quads returns 406. Unknown or repeated values return\
+          \ 400."
+        in: query
+        name: format
+        schema:
+          type: string
+          enum:
+          - jsonld
+          - json
+          - yaml
+          - rdf-nquad
+      - description: A matching representation tag returns 304.
+        in: header
+        name: If-None-Match
+        schema:
+          type: string
+      - description: Value constraint identifier.
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - description: Use the compact YAML representation for reading.
+        in: query
+        name: compact
+        schema:
+          type: boolean
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SchemaArtifactDocument"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/SchemaArtifactDocument"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/SchemaArtifactDocument"
+          description: The value constraint as an attachment
+          headers:
+            Content-Disposition:
+              description: The response is an attachment named after the value constraint's
+                identifier.
+              schema:
+                type: string
+              style: simple
+        "304":
+          description: The selected representation is unchanged
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Bad request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Not found
+        "406":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: The requested representation is not supported for a value constraint
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Internal server error
+      security:
+      - api_key: []
+      summary: Download a value constraint
+      tags:
+      - Value Constraints
+  /value-constraints/{id}/permissions:
+    get:
+      description: Get permissions of a value constraint.
+      operationId: getValueConstraintPermissions
+      parameters:
+      - description: Value constraint identifier.
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResourcePermissions"
+          description: The value constraint's permissions
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+              style: simple
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Bad request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Not found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Internal server error
+      security:
+      - api_key: []
+      summary: Get permissions of a value constraint
+      tags:
+      - Value Constraints
+      - Permissions
+    patch:
+      description: Change the owner using the permissions ETag in If-Match.
+      operationId: transferValueConstraintOwnership
+      parameters:
+      - $ref: "#/components/parameters/IfMatch"
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TransferOwnershipRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResourcePermissions"
+          description: Updated permissions
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+              style: simple
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Invalid owner or request body
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Resource not found
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "415":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Unsupported media type
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Internal server error
+      security:
+      - api_key: []
+      summary: Transfer ownership of a value constraint
+      tags:
+      - Value Constraints
+      - Permissions
+    put:
+      description: Update permissions of a value constraint.
+      operationId: updateValueConstraintPermissions
+      parameters:
+      - $ref: "#/components/parameters/IfMatch"
+      - description: Value constraint identifier.
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ResourceAclUpdateRequest"
+        description: Complete replacement for the value constraint's direct grants.
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ResourcePermissions"
+          description: The value constraint's updated permissions
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+              style: simple
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Bad request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Not found
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "415":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Unsupported media type
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Internal server error
+      security:
+      - api_key: []
+      summary: Update permissions of a value constraint
+      tags:
+      - Value Constraints
+      - Permissions
+  /value-constraints/{id}/report:
+    get:
+      description: Get report of a value constraint.
+      operationId: getValueConstraintReport
+      parameters:
+      - description: Value constraint identifier.
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArtifactReport"
+          description: The value constraint's report
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Bad request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Not found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Internal server error
+      security:
+      - api_key: []
+      summary: Get report of a value constraint
+      tags:
+      - Value Constraints
+      - Resource Report
+      - Versioning
+  /value-constraints/{id}/versions:
+    get:
+      description: Get a list of versions of a value constraint.
+      operationId: getValueConstraintVersions
+      parameters:
+      - description: Value constraint identifier.
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VersionListResponse"
+          description: "The value constraint's versions, newest first"
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Bad request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Not found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Internal server error
+      security:
+      - api_key: []
+      summary: Get a list of versions of a value constraint
+      tags:
+      - Value Constraints
+      - Resource Report
+      - Versioning
 components:
   headers:
     ETag:
@@ -9393,6 +10412,11 @@ components:
           - templateInstanceNotDeleted
           - templateInstanceNotUpdated
           - templateInstancesNotListed
+          - valueConstraintNotCreated
+          - valueConstraintNotFound
+          - valueConstraintNotDeleted
+          - valueConstraintNotUpdated
+          - valueConstraintsNotListed
           - noReadAccessToResource
           - noWriteAccessToResource
           - noReadAccessToFolder
@@ -9405,6 +10429,8 @@ components:
           - noWriteAccessToTemplateField
           - noReadAccessToTemplateInstance
           - noWriteAccessToTemplateInstance
+          - noReadAccessToValueConstraint
+          - noWriteAccessToValueConstraint
           - noReadAccessToArtifact
           - noWriteAccessToArtifact
           - noReadAccessToCategory
@@ -9986,6 +11012,7 @@ components:
           - message
           - user-message
           - process-type
+          - value-constraint
         schema:description:
           type: string
         schema:identifier:
@@ -10083,6 +11110,7 @@ components:
           - message
           - user-message
           - process-type
+          - value-constraint
         schema:description:
           type: string
         schema:identifier:

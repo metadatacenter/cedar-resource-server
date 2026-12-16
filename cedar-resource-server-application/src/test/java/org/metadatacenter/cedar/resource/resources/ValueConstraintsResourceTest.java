@@ -1,0 +1,796 @@
+package org.metadatacenter.cedar.resource.resources;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import io.dropwizard.testing.DropwizardTestSupport;
+import io.dropwizard.testing.ResourceHelpers;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assertions;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+import org.metadatacenter.bridge.CedarDataServices;
+import org.metadatacenter.cedar.resource.ClassScopedSearchPermissionServices;
+import org.metadatacenter.cedar.resource.ResourceServerApplication;
+import org.metadatacenter.cedar.resource.ResourceServerConfiguration;
+import org.metadatacenter.config.CedarConfig;
+import org.metadatacenter.config.environment.CedarEnvironmentVariableProvider;
+import org.metadatacenter.id.CedarFolderId;
+import org.metadatacenter.id.CedarValueConstraintId;
+import org.metadatacenter.model.CedarResourceType;
+import org.metadatacenter.model.SystemComponent;
+import org.metadatacenter.rest.context.CedarRequestContext;
+import org.metadatacenter.rest.context.CedarRequestContextFactory;
+import org.metadatacenter.server.FolderServiceSession;
+import org.metadatacenter.server.neo4j.cypher.NodeProperty;
+import org.metadatacenter.server.search.elasticsearch.service.NoOpNodeIndexingService;
+import org.metadatacenter.server.search.util.IndexUtils;
+import org.metadatacenter.util.json.JsonMapper;
+import org.metadatacenter.util.test.EmbeddedCedarNeo4j;
+import org.metadatacenter.util.test.TestAuthUtil;
+import org.metadatacenter.util.test.TestHttpClient;
+
+import org.metadatacenter.server.security.model.permission.resource.ResourcePermissionUser;
+import org.metadatacenter.server.security.model.permission.resource.ResourcePermissionUserPermissionPair;
+import org.metadatacenter.server.security.model.permission.resource.ResourcePermissionsRequest;
+import org.metadatacenter.server.security.model.permission.resource.ResourceRole;
+
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.URLDecoder;
+import java.net.URLEncoder;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * The value-constraint routes over HTTP, with the workspace graph embedded and the artifact server
+ * replaced by a stub that keeps value constraints the way the artifact server does: POST mints a draft,
+ * PUT creates or replaces under If-Match, and every answer carries the document's revision as its ETag.
+ *
+ * <p>Each refusal is checked for what it leaves behind as well as for its status. The stub records every
+ * write it receives, so a refused request is shown to have written nothing, and the stored document is
+ * read again to show it is unchanged.
+ *
+ * <p>The definition-writes switch is the deployment's, and it is off. The cases that need it on set the
+ * resource's test override, and the override is cleared after every case.
+ */
+@Tag("integration")
+public class ValueConstraintsResourceTest {
+
+  private static final String COLLECTION = "/value-constraints/";
+  private static final String JSON_LD_TYPE = "https://schema.metadatacenter.org/core/ValueConstraint";
+
+  private static final Map<String, ObjectNode> STORED = new ConcurrentHashMap<>();
+  private static final Map<String, Integer> REVISION_OF = new ConcurrentHashMap<>();
+  private static final AtomicInteger REVISIONS = new AtomicInteger();
+  /** Every write the stub received, as "METHOD identifier" or "METHOD collection". */
+  private static final List<String> WRITES = new CopyOnWriteArrayList<>();
+  /** The last body the stub received on a write. */
+  private static volatile JsonNode lastWrittenBody;
+
+  private static HttpServer artifactServer;
+
+  static {
+    try {
+      artifactServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    } catch (IOException e) {
+      throw new IllegalStateException("Could not bind the stub artifact server", e);
+    }
+    artifactServer.createContext("/", ValueConstraintsResourceTest::handleArtifactRequest);
+    artifactServer.start();
+
+    EmbeddedCedarNeo4j.startAndRedirectEnvironment(Map.of(
+        "CEDAR_RESOURCE_HTTP_PORT", "0",
+        "CEDAR_RESOURCE_ADMIN_PORT", "0",
+        "CEDAR_REDIS_PERSISTENT_PORT", "1",
+        "CEDAR_ARTIFACT_SERVER_HOST", "127.0.0.1",
+        "CEDAR_ARTIFACT_HTTP_PORT", Integer.toString(artifactServer.getAddress().getPort()),
+        "CEDAR_OPENSEARCH_HOST", "127.0.0.1",
+        "CEDAR_OPENSEARCH_REST_PORT", "1"));
+  }
+
+  private static final DropwizardTestSupport<ResourceServerConfiguration> SERVER =
+      new DropwizardTestSupport<>(ResourceServerApplication.class, ResourceHelpers.resourceFilePath("test-config.yml"));
+
+  private static CedarConfig cedarConfig;
+  private static String ownerAuth;
+  private static String strangerAuth;
+  private static CedarFolderId homeFolderId;
+  private static FolderServiceSession ownerFolderSession;
+
+  @BeforeAll
+  public static void oneTimeSetUp() throws Exception {
+    SERVER.before();
+    cedarConfig = CedarConfig.getInstance(CedarEnvironmentVariableProvider.getFor(SystemComponent.SERVER_RESOURCE));
+    TestAuthUtil.installInMemoryUserService(cedarConfig);
+    ownerAuth = TestAuthUtil.getTestUser1AuthHeader(cedarConfig);
+    strangerAuth = TestAuthUtil.getTestUser2AuthHeader(cedarConfig);
+    EmbeddedCedarNeo4j.seed(cedarConfig);
+
+    AbstractResourceServerResource.injectServices(
+        new NoOpNodeIndexingService(cedarConfig),
+        new IndexUtils(cedarConfig).getNodeSearchingService(),
+        ClassScopedSearchPermissionServices.open(cedarConfig));
+
+    CedarRequestContext ownerContext = CedarRequestContextFactory.fromUser(TestAuthUtil.getTestUser1(cedarConfig));
+    ownerFolderSession = CedarDataServices.getInstance().getFolderServiceSession(ownerContext);
+    homeFolderId = ownerFolderSession.findHomeFolderOf().getResourceId();
+  }
+
+  @AfterAll
+  public static void oneTimeTearDown() {
+    definitionWrites(false);
+    SERVER.after();
+    artifactServer.stop(0);
+  }
+
+  @AfterEach
+  public void restoreTheDeploymentSwitch() {
+    definitionWrites(false);
+  }
+
+  // The embedded server shares one configuration for the life of the fork. Keep all switch
+  // overrides in the test and restore the configured value between requests.
+  private static void definitionWrites(boolean enabled) {
+    var flags = cedarConfig.getValueConstraintFeatures();
+    try {
+      JsonMapper.MAPPER.updateValue(flags, Map.of("definitionWrites", enabled));
+    } catch (IOException ex) {
+      throw new AssertionError(ex);
+    }
+  }
+
+  // Writes are off by default
+
+  @Test
+  public void theDeploymentSwitchIsOffByDefault() {
+    Assertions.assertFalse(cedarConfig.getValueConstraintFeatures().isDefinitionWrites(),
+        "value-constraint definition writes must be off unless a deployment enables them");
+  }
+
+  @Test
+  public void withWritesDisabledEveryDefinitionWriteIsRefusedAndNothingIsWritten() throws Exception {
+    String id = createdValueConstraint("Disabled-switch fixture");
+    String before = storedState(id);
+    int writes = WRITES.size();
+
+    HttpResponse<String> post = send("POST", "/value-constraints", json(minimalJson("Refused")), ownerAuth, null, JSON, JSON);
+    assertRefused(post, 403, "valueConstraintNotCreated");
+
+    String fresh = cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.VALUE_CONSTRAINT);
+    HttpResponse<String> putCreate = send("PUT", path(fresh), json(minimalJson("Refused")), ownerAuth, null, JSON, JSON);
+    assertRefused(putCreate, 403, "valueConstraintNotUpdated");
+
+    ObjectNode edited = STORED.get(id).deepCopy();
+    edited.put("schema:name", "Edited while disabled");
+    HttpResponse<String> putReplace = send("PUT", path(id), json(edited), ownerAuth, etagOf(id), JSON, JSON);
+    assertRefused(putReplace, 403, "valueConstraintNotUpdated");
+
+    HttpResponse<String> patch = send("PATCH", path(id), "{\"schema:name\": \"Renamed while disabled\"}", ownerAuth, "*",
+        MERGE_PATCH, JSON);
+    assertRefused(patch, 403, "valueConstraintNotUpdated");
+
+    Assertions.assertEquals(writes, WRITES.size(), "a refused write reached the artifact server: " + WRITES);
+    Assertions.assertEquals(before, storedState(id));
+    Assertions.assertEquals(404, send("GET", path(fresh), null, ownerAuth, null, JSON, JSON).statusCode());
+  }
+
+  @Test
+  public void readsWorkWhateverTheSwitchSays() throws Exception {
+    String id = createdValueConstraint("Readable with writes disabled");
+
+    HttpResponse<String> read = send("GET", path(id), null, ownerAuth, null, null, JSON);
+    Assertions.assertEquals(200, read.statusCode(), read.body());
+    Assertions.assertEquals(STORED.get(id), JsonMapper.STRICT_MAPPER.readTree(read.body()));
+    Assertions.assertEquals("\"" + REVISION_OF.get(id) + "\"", read.headers().firstValue("ETag").orElseThrow());
+
+    for (String suffix : List.of("/details", "/permissions", "/report", "/versions")) {
+      HttpResponse<String> answer = send("GET", path(id) + suffix, null, ownerAuth, null, null, JSON);
+      Assertions.assertEquals(200, answer.statusCode(), suffix + ": " + answer.body());
+    }
+    HttpResponse<String> details = send("GET", path(id) + "/details", null, ownerAuth, null, null, JSON);
+    Assertions.assertTrue(details.headers().firstValue("ETag").isPresent(), "details carry the graph revision");
+  }
+
+  // Authentication and access
+
+  @Test
+  public void anUnauthenticatedCallerIsRefusedBeforeAnythingElse() throws Exception {
+    definitionWrites(true);
+    String id = createdValueConstraint("Unauthenticated fixture");
+    int writes = WRITES.size();
+    Assertions.assertEquals(401, send("POST", "/value-constraints", json(minimalJson("Anonymous")), null, null, JSON, JSON)
+        .statusCode());
+    Assertions.assertEquals(401, send("GET", path(id), null, null, null, null, JSON).statusCode());
+    Assertions.assertEquals(401, send("PUT", path(id), json(STORED.get(id)), null, "*", JSON, JSON).statusCode());
+    Assertions.assertEquals(401, send("DELETE", path(id), null, null, "*", null, JSON).statusCode());
+    Assertions.assertEquals(writes, WRITES.size());
+  }
+
+  @Test
+  public void aCallerWithoutAccessCanNeitherReadNorChangeIt() throws Exception {
+    definitionWrites(true);
+    String id = createdValueConstraint("Private fixture");
+    String before = storedState(id);
+    int writes = WRITES.size();
+
+    for (String suffix : List.of("", "/download", "/details", "/permissions", "/report", "/versions")) {
+      int status = send("GET", path(id) + suffix, null, strangerAuth, null, null, JSON).statusCode();
+      Assertions.assertTrue(Set.of(403, 404).contains(status), suffix + " answered " + status + " to a stranger");
+    }
+    ObjectNode edited = STORED.get(id).deepCopy();
+    edited.put("schema:name", "Edited by a stranger");
+    int put = send("PUT", path(id), json(edited), strangerAuth, etagOf(id), JSON, JSON).statusCode();
+    Assertions.assertTrue(Set.of(403, 404).contains(put), "PUT answered " + put);
+    int patch = send("PATCH", path(id), "{\"schema:name\": \"Renamed by a stranger\"}", strangerAuth, "*", MERGE_PATCH, JSON)
+        .statusCode();
+    Assertions.assertTrue(Set.of(403, 404).contains(patch), "PATCH answered " + patch);
+    int grants = send("PUT", path(id) + "/permissions", "{\"userPermissions\": [], \"groupPermissions\": []}",
+        strangerAuth, "*", JSON, JSON).statusCode();
+    Assertions.assertTrue(Set.of(403, 404).contains(grants), "permissions PUT answered " + grants);
+
+    Assertions.assertEquals(writes, WRITES.size(), "a refused write reached the artifact server: " + WRITES);
+    Assertions.assertEquals(before, storedState(id));
+  }
+
+  @Test
+  public void anIdentifierOfAnotherKindIsNotFound() throws Exception {
+    definitionWrites(true);
+    String fieldId = cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.FIELD);
+    int writes = WRITES.size();
+    Assertions.assertEquals(404, send("GET", path(fieldId), null, ownerAuth, null, null, JSON).statusCode());
+    Assertions.assertEquals(404, send("PUT", path(fieldId), json(minimalJson("Wrong kind")), ownerAuth, null, JSON, JSON)
+        .statusCode());
+    Assertions.assertEquals(writes, WRITES.size());
+  }
+
+  // Create
+
+  @Test
+  public void aJsonCreateMintsADraftRegisteredInTheFolder() throws Exception {
+    definitionWrites(true);
+    HttpResponse<String> created = send("POST", "/value-constraints?folder_id=" + encode(homeFolderId.getId()),
+        json(minimalJson("Specimen identifier")), ownerAuth, null, JSON, JSON);
+    Assertions.assertEquals(201, created.statusCode(), created.body());
+    JsonNode body = JsonMapper.STRICT_MAPPER.readTree(created.body());
+    String id = body.path("@id").asText();
+    Assertions.assertTrue(id.startsWith(cedarConfig.getLinkedDataUtil().getLinkedDataId(CedarResourceType.VALUE_CONSTRAINT, "")), id);
+    Assertions.assertEquals("\"" + REVISION_OF.get(id) + "\"", created.headers().firstValue("ETag").orElseThrow());
+    Assertions.assertEquals("0.0.1", body.path("pav:version").asText());
+    Assertions.assertEquals("bibo:draft", body.path("bibo:status").asText());
+
+    var registered = ownerFolderSession.findArtifactById(CedarValueConstraintId.build(id));
+    Assertions.assertNotNull(registered, "the graph registers the new value constraint");
+    Assertions.assertEquals(CedarResourceType.VALUE_CONSTRAINT, registered.getType());
+    Assertions.assertEquals("Specimen identifier", registered.getName());
+  }
+
+  @Test
+  public void aMinimalYamlCreateIsStoredAsTheEquivalentJson() throws Exception {
+    definitionWrites(true);
+    String yaml = """
+        type: value-constraint
+        name: Specimen identifier
+        description: Study specimen codes begin with SP- and contain 3 to 13 uppercase letters or digits after the prefix.
+        datatype: xsd:string
+        minLength: 6
+        maxLength: 16
+        regex: '^SP-[A-Z0-9]+$'
+        """;
+    HttpResponse<String> created = send("POST", "/value-constraints", yaml, ownerAuth, null, YAML, JSON);
+    Assertions.assertEquals(201, created.statusCode(), created.body());
+    JsonNode sent = lastWrittenBody;
+    Assertions.assertEquals(JSON_LD_TYPE, sent.path("@type").asText());
+    Assertions.assertEquals("Specimen identifier", sent.path("schema:name").asText());
+    Assertions.assertEquals("xsd:string", sent.at("/_valueConstraints/datatype").asText());
+    Assertions.assertEquals(6, sent.at("/_valueConstraints/minLength").asInt());
+    Assertions.assertEquals(16, sent.at("/_valueConstraints/maxLength").asInt());
+    Assertions.assertEquals("^SP-[A-Z0-9]+$", sent.at("/_valueConstraints/regex").asText());
+    Assertions.assertFalse(sent.hasNonNull("@id"), "a minimal create names no identity; the artifact server mints one");
+  }
+
+  @Test
+  public void aCompactYamlBodyIsRefusedAndNothingIsWritten() throws Exception {
+    definitionWrites(true);
+    int writes = WRITES.size();
+    String compact = "type: value-constraint\nname: Compact\nid: "
+        + cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.VALUE_CONSTRAINT)
+        + "\ndatatype: xsd:string\n";
+    HttpResponse<String> refused = send("POST", "/value-constraints", compact, ownerAuth, null, YAML, JSON);
+    Assertions.assertEquals(400, refused.statusCode(), refused.body());
+    Assertions.assertTrue(refused.body().contains("compact"), refused.body());
+    Assertions.assertEquals(writes, WRITES.size());
+  }
+
+  @Test
+  public void aCreateCanAnswerInYaml() throws Exception {
+    definitionWrites(true);
+    HttpResponse<String> created = send("POST", "/value-constraints", json(minimalJson("YAML only")), ownerAuth, null,
+        JSON, YAML);
+    Assertions.assertEquals(201, created.statusCode(), created.body());
+    Assertions.assertTrue(created.body().contains("type: \"value-constraint\""), created.body());
+  }
+
+  @Test
+  public void aCreateThatStatesALaterLifecycleIsRefused() throws Exception {
+    definitionWrites(true);
+    int writes = WRITES.size();
+    ObjectNode published = minimalJson("Published on arrival");
+    published.put("bibo:status", "bibo:published");
+    published.put("pav:version", "1.2.2");
+    HttpResponse<String> refused = send("POST", "/value-constraints", json(published), ownerAuth, null, JSON, JSON);
+    Assertions.assertEquals(400, refused.statusCode(), refused.body());
+    Assertions.assertEquals(writes, WRITES.size());
+  }
+
+  // Read representations
+
+  @Test
+  public void readsNegotiateJsonAndYaml() throws Exception {
+    String id = createdValueConstraint("Representation fixture");
+    for (String suffix : List.of("", "/download", "?compact=true")) {
+      var yaml = send("GET", path(id) + suffix, null, ownerAuth, null, null, YAML);
+      Assertions.assertEquals(200, yaml.statusCode(), yaml.body());
+      Assertions.assertTrue(yaml.body().contains("type: \"value-constraint\""), yaml.body());
+      if (suffix.equals("/download")) {
+        Assertions.assertTrue(yaml.headers().firstValue("Content-Disposition").orElse("").contains(".yaml"));
+      }
+    }
+    Assertions.assertEquals(400, send("GET", path(id) + "?format=yaml&format=json", null, ownerAuth, null, null, JSON).statusCode());
+    Assertions.assertEquals(406, send("GET", path(id) + "?format=rdf-nquad", null, ownerAuth, null, null, JSON).statusCode());
+    Assertions.assertEquals(400, send("GET", path(id) + "?format=turtle", null, ownerAuth, null, null, JSON).statusCode());
+
+    HttpResponse<String> preferringYaml = send("GET", path(id), null, ownerAuth, null, null,
+        "application/yaml, application/json;q=0.5");
+    Assertions.assertEquals(200, preferringYaml.statusCode(), preferringYaml.body());
+    Assertions.assertTrue(preferringYaml.body().contains("type: \"value-constraint\""), preferringYaml.body());
+
+    HttpResponse<String> asJson = send("GET", path(id) + "?format=json", null, ownerAuth, null, null, JSON);
+    Assertions.assertEquals(200, asJson.statusCode(), asJson.body());
+
+    HttpResponse<String> download = send("GET", path(id) + "/download", null, ownerAuth, null, null, JSON);
+    Assertions.assertEquals(200, download.statusCode(), download.body());
+    Assertions.assertTrue(download.headers().firstValue("Content-Disposition").orElse("").contains(".json"));
+    Assertions.assertEquals(STORED.get(id), JsonMapper.STRICT_MAPPER.readTree(download.body()));
+  }
+
+  // Replace
+
+  @Test
+  public void aDraftIsReplacedOnlyUnderItsCurrentETag() throws Exception {
+    definitionWrites(true);
+    String id = createdValueConstraint("Replace fixture");
+    ObjectNode edited = STORED.get(id).deepCopy();
+    edited.put("schema:description", "Edited under its ETag");
+    ((ObjectNode) edited.get("_valueConstraints")).put("maxLength", 12);
+
+    String before = storedState(id);
+    Assertions.assertEquals(428, send("PUT", path(id), json(edited), ownerAuth, null, JSON, JSON).statusCode());
+    Assertions.assertEquals(412, send("PUT", path(id), json(edited), ownerAuth, "\"999\"", JSON, JSON).statusCode());
+    Assertions.assertEquals(before, storedState(id));
+
+    HttpResponse<String> replaced = send("PUT", path(id), json(edited), ownerAuth, etagOf(id), JSON, JSON);
+    Assertions.assertEquals(200, replaced.statusCode(), replaced.body());
+    Assertions.assertEquals(12, STORED.get(id).at("/_valueConstraints/maxLength").asInt());
+    Assertions.assertEquals("Edited under its ETag", STORED.get(id).path("schema:description").asText());
+  }
+
+  @Test
+  public void replacementCanNotChangeTheLifecycle() throws Exception {
+    definitionWrites(true);
+    String id = createdValueConstraint("Lifecycle fixture");
+    String before = storedState(id);
+    int writes = WRITES.size();
+    for (Map.Entry<String, String> change : Map.of("pav:version", "1.0.0", "bibo:status", "bibo:published",
+        "pav:previousVersion", cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.VALUE_CONSTRAINT))
+        .entrySet()) {
+      ObjectNode edited = STORED.get(id).deepCopy();
+      edited.put(change.getKey(), change.getValue());
+      HttpResponse<String> refused = send("PUT", path(id), json(edited), ownerAuth, etagOf(id), JSON, JSON);
+      Assertions.assertEquals(400, refused.statusCode(), change.getKey() + ": " + refused.body());
+    }
+    Assertions.assertEquals(writes, WRITES.size(), "a lifecycle change reached the artifact server: " + WRITES);
+    Assertions.assertEquals(before, storedState(id));
+  }
+
+  @Test
+  public void aVerbatimWriteIsNotOffered() throws Exception {
+    definitionWrites(true);
+    String id = createdValueConstraint("Verbatim fixture");
+    String before = storedState(id);
+    int writes = WRITES.size();
+    HttpResponse<String> refused = send("PUT", path(id) + "?verbatim=true", json(STORED.get(id)), ownerAuth, etagOf(id),
+        JSON, JSON);
+    Assertions.assertEquals(400, refused.statusCode(), refused.body());
+    Assertions.assertEquals(writes, WRITES.size());
+    Assertions.assertEquals(before, storedState(id));
+  }
+
+  @Test
+  public void aPublishedValueConstraintCanNotBeChanged() throws Exception {
+    definitionWrites(true);
+    String id = createdValueConstraint("Published fixture");
+    markPublished(id);
+    String before = storedState(id);
+    int writes = WRITES.size();
+
+    ObjectNode edited = STORED.get(id).deepCopy();
+    edited.put("schema:name", "Edited after publication");
+    HttpResponse<String> put = send("PUT", path(id), json(edited), ownerAuth, etagOf(id), JSON, JSON);
+    assertRefused(put, 400, "publishedArtifactCanNotBeChanged");
+    HttpResponse<String> patch = send("PATCH", path(id), "{\"schema:name\": \"Renamed after publication\"}", ownerAuth,
+        "*", MERGE_PATCH, JSON);
+    Assertions.assertEquals(400, patch.statusCode(), patch.body());
+
+    Assertions.assertEquals(writes, WRITES.size(), "a change to a published definition reached the artifact server");
+    Assertions.assertEquals(before, storedState(id));
+  }
+
+  // Patch
+
+  @Test
+  public void aPatchChangesOnlyTheNameOrDescription() throws Exception {
+    definitionWrites(true);
+    String id = createdValueConstraint("Patch fixture");
+    JsonNode rulesBefore = STORED.get(id).get("_valueConstraints").deepCopy();
+
+    Assertions.assertEquals(428, send("PATCH", path(id), "{\"schema:name\": \"No precondition\"}", ownerAuth, null,
+        MERGE_PATCH, JSON).statusCode());
+    HttpResponse<String> open = send("PATCH", path(id), "{\"isOpen\": true}", ownerAuth, "*", MERGE_PATCH, JSON);
+    Assertions.assertEquals(400, open.statusCode(), open.body());
+    HttpResponse<String> other = send("PATCH", path(id), "{\"_valueConstraints\": {}}", ownerAuth, "*", MERGE_PATCH, JSON);
+    Assertions.assertEquals(400, other.statusCode(), other.body());
+
+    HttpResponse<String> renamed = send("PATCH", path(id), "{\"schema:name\": \"Patched name\"}", ownerAuth, "*",
+        MERGE_PATCH, JSON);
+    Assertions.assertEquals(200, renamed.statusCode(), renamed.body());
+    Assertions.assertEquals("Patched name", STORED.get(id).path("schema:name").asText());
+    Assertions.assertEquals(rulesBefore, STORED.get(id).get("_valueConstraints"));
+    Assertions.assertEquals("Patched name",
+        ownerFolderSession.findArtifactById(CedarValueConstraintId.build(id)).getName());
+  }
+
+  private static String acl(boolean grant) throws Exception {
+    var body = new ResourcePermissionsRequest();
+    body.setOwner(new ResourcePermissionUser(TestAuthUtil.getTestUser1(cedarConfig).getId()));
+    if (grant) {
+      body.getUserPermissions().add(new ResourcePermissionUserPermissionPair(
+          new ResourcePermissionUser(TestAuthUtil.getTestUser2(cedarConfig).getId()), ResourceRole.VIEWER));
+    }
+    return JsonMapper.STRICT_MAPPER.writeValueAsString(body);
+  }
+
+  @Test
+  public void grantAndRevocationEnforceThePermissionRevisionSeparatelyFromTheContent() throws Exception {
+    definitionWrites(true);
+    String id = createdValueConstraint("Viewer access");
+    String permissions = path(id) + "/permissions";
+    String before = storedState(id);
+    int writes = WRITES.size();
+    String tag = send("GET", permissions, null, ownerAuth, null, null, JSON).headers().firstValue("ETag").orElseThrow();
+    var granted = send("PUT", permissions, acl(true), ownerAuth, tag, JSON, JSON);
+    Assertions.assertEquals(200, granted.statusCode(), granted.body());
+    String current = granted.headers().firstValue("ETag").orElseThrow();
+    Assertions.assertNotEquals(tag, current);
+    Assertions.assertEquals(200, send("GET", path(id), null, strangerAuth, null, null, JSON).statusCode());
+    Assertions.assertEquals(403, send("PUT", path(id), json(STORED.get(id)), strangerAuth, etagOf(id), JSON, JSON).statusCode());
+    Assertions.assertEquals(403, send("PUT", permissions, acl(false), strangerAuth, current, JSON, JSON).statusCode());
+    Assertions.assertEquals(412, send("PUT", permissions, acl(false), ownerAuth, tag, JSON, JSON).statusCode());
+    Assertions.assertEquals(200, send("GET", path(id), null, strangerAuth, null, null, YAML).statusCode());
+    var revoked = send("PUT", permissions, acl(false), ownerAuth, current, JSON, JSON);
+    Assertions.assertEquals(200, revoked.statusCode(), revoked.body());
+    Assertions.assertEquals(403, send("GET", path(id), null, strangerAuth, null, null, JSON).statusCode());
+    Assertions.assertEquals(writes, WRITES.size());
+    Assertions.assertEquals(before, storedState(id));
+  }
+
+  @Test
+  public void movingAConstraintRecalculatesInheritedGrantsWithoutChangingTheDocument() throws Exception {
+    String id = createdValueConstraint("Shared through its parent");
+    var folder = new org.metadatacenter.model.folderserver.basic.FolderServerFolder();
+    folder.setName("A shared collection");
+    folder.setDescription("Only the folder is shared");
+    CedarFolderId target = cedarConfig.getLinkedDataUtil().buildNewLinkedDataIdObject(CedarFolderId.class);
+    Assertions.assertNotNull(ownerFolderSession.createFolderAsChildOfId(folder, homeFolderId, target));
+    String permissions = "/folders/" + encode(target.getId()) + "/permissions";
+    var share = send("PUT", permissions, acl(true), ownerAuth, "*", JSON, JSON);
+    Assertions.assertEquals(200, share.statusCode(), share.body());
+    int writes = WRITES.size();
+    String before = storedState(id);
+    String route = "/command/move-resource-to-folder";
+    String move = JsonMapper.STRICT_MAPPER.writeValueAsString(Map.of("@id", id, "targetFolderId", target.getId()));
+    Assertions.assertEquals(403, send("POST", route, move, strangerAuth, "*", JSON, JSON).statusCode());
+    Assertions.assertEquals(428, send("POST", route, move, ownerAuth, null, JSON, JSON).statusCode());
+    Assertions.assertEquals(403, send("GET", path(id), null, strangerAuth, null, null, JSON).statusCode());
+    var moved = send("POST", route, move, ownerAuth, "*", JSON, JSON);
+    Assertions.assertEquals(200, moved.statusCode(), moved.body());
+    Assertions.assertEquals(200, send("GET", path(id), null, strangerAuth, null, null, JSON).statusCode());
+    String back = JsonMapper.STRICT_MAPPER.writeValueAsString(Map.of("@id", id, "targetFolderId", homeFolderId.getId()));
+    Assertions.assertEquals(403, send("POST", route, back, strangerAuth, "*", JSON, JSON).statusCode());
+    Assertions.assertEquals(200, send("POST", route, back, ownerAuth, "*", JSON, JSON).statusCode());
+    Assertions.assertEquals(403, send("GET", path(id), null, strangerAuth, null, null, JSON).statusCode());
+    Assertions.assertEquals(writes, WRITES.size());
+    Assertions.assertEquals(before, storedState(id));
+  }
+
+  @Test
+  public void ownershipDoesNotGrantMissingTypePermissions() throws Exception {
+    definitionWrites(true);
+    String id = createdValueConstraint("Limited account");
+    var owner = TestAuthUtil.getTestUser1(cedarConfig);
+    var users = TestAuthUtil.getInMemoryUserService(cedarConfig);
+    var original = List.copyOf(owner.getPermissions());
+    var limited = original.stream().filter(name -> !name.contains("value-constraint")).toList();
+    Assertions.assertTrue(limited.size() < original.size());
+    int writes = WRITES.size();
+    try {
+      users.replaceRolesAndPermissions(owner.getResourceId(), owner.getRoles(), limited);
+      for (String suffix : List.of("", "/download", "/permissions", "/details", "/versions", "/report")) {
+        var read = send("GET", path(id) + suffix, null, ownerAuth, null, null, JSON);
+        Assertions.assertEquals(403, read.statusCode(), suffix + " " + read.body());
+      }
+      String transferBody = JsonMapper.STRICT_MAPPER.writeValueAsString(Map.of(
+          "newOwnerId", TestAuthUtil.getTestUser2(cedarConfig).getId()));
+      var transfer = send("PATCH", path(id) + "/permissions", transferBody, ownerAuth, "*", JSON, JSON);
+      Assertions.assertEquals(403, transfer.statusCode(), transfer.body());
+      var create = send("POST", "/value-constraints", json(minimalJson("Forbidden")), ownerAuth, null, JSON, JSON);
+      Assertions.assertEquals(403, create.statusCode(), create.body());
+      var put = send("PUT", path(id), json(STORED.get(id)), ownerAuth, etagOf(id), JSON, JSON);
+      Assertions.assertEquals(403, put.statusCode(), put.body());
+      Assertions.assertEquals(writes, WRITES.size());
+    } finally {
+      users.replaceRolesAndPermissions(owner.getResourceId(), owner.getRoles(), original);
+    }
+  }
+
+  // Lifecycle, copy and deletion stay closed
+
+  @Test
+  public void publicationAndDraftingAreRefusedOnEveryRoute() throws Exception {
+    definitionWrites(true);
+    String id = createdValueConstraint("Lifecycle route fixture");
+    String before = storedState(id);
+    int writes = WRITES.size();
+
+    HttpResponse<String> viaFieldRoute = send("PATCH", "/template-fields/" + encode(id) + "/publication",
+        "{\"newVersion\": \"1.0.0\"}", ownerAuth, "*", JSON, JSON);
+    Assertions.assertEquals(400, viaFieldRoute.statusCode(), viaFieldRoute.body());
+    Assertions.assertTrue(viaFieldRoute.body().contains("invalidInput"), viaFieldRoute.body());
+
+    HttpResponse<String> draft = send("POST", "/command/create-draft-artifact",
+        "{\"@id\": \"" + id + "\", \"newVersion\": \"0.0.2\", \"folderId\": \"" + homeFolderId.getId()
+            + "\", \"propagateSharing\": false}", ownerAuth, null, JSON, JSON);
+    Assertions.assertEquals(400, draft.statusCode(), draft.body());
+    Assertions.assertTrue(draft.body().contains("invalidArtifactType"), draft.body());
+
+    HttpResponse<String> copy = send("POST", "/command/copy-artifact-to-folder",
+        "{\"@id\": \"" + id + "\", \"targetFolderId\": \"" + homeFolderId.getId() + "\", \"nameTemplate\": \"Copy of {{name}}\"}",
+        ownerAuth, null, JSON, JSON);
+    Assertions.assertEquals(400, copy.statusCode(), copy.body());
+
+    Assertions.assertEquals(404, send("PATCH", path(id) + "/publication", "{\"newVersion\": \"1.0.0\"}", ownerAuth, "*",
+        JSON, JSON).statusCode(), "no publication route is registered for value constraints");
+
+    Assertions.assertEquals(writes, WRITES.size(), "a lifecycle command reached the artifact server: " + WRITES);
+    Assertions.assertEquals(before, storedState(id));
+  }
+
+  @Test
+  public void deletionIsRefusedAndChangesNothing() throws Exception {
+    definitionWrites(true);
+    String id = createdValueConstraint("Deletion fixture");
+    String before = storedState(id);
+    int writes = WRITES.size();
+
+    HttpResponse<String> refused = send("DELETE", path(id), null, ownerAuth, etagOf(id), null, JSON);
+    assertRefused(refused, 409, "valueConstraintNotDeleted");
+    int stranger = send("DELETE", path(id), null, strangerAuth, etagOf(id), null, JSON).statusCode();
+    Assertions.assertTrue(Set.of(403, 404).contains(stranger), "a stranger's delete answered " + stranger);
+
+    Assertions.assertEquals(writes, WRITES.size(), "a deletion reached the artifact server: " + WRITES);
+    Assertions.assertEquals(before, storedState(id));
+    Assertions.assertNotNull(ownerFolderSession.findArtifactById(CedarValueConstraintId.build(id)));
+  }
+
+  // Fixtures
+
+  private static final String JSON = "application/json";
+  private static final String YAML = "application/yaml";
+  private static final String MERGE_PATCH = "application/merge-patch+json";
+
+  /** Creates a draft through the API with writes enabled for the call, then restores the switch. */
+  private static String createdValueConstraint(String name) throws Exception {
+    boolean before = cedarConfig.getValueConstraintFeatures().isDefinitionWrites();
+    definitionWrites(true);
+    try {
+      HttpResponse<String> created = send("POST", "/value-constraints", json(minimalJson(name)), ownerAuth, null, JSON, JSON);
+      Assertions.assertEquals(201, created.statusCode(), created.body());
+      return JsonMapper.STRICT_MAPPER.readTree(created.body()).path("@id").asText();
+    } finally {
+      definitionWrites(before);
+    }
+  }
+
+  private static ObjectNode minimalJson(String name) {
+    try {
+      String json = org.metadatacenter.util.artifact.ArtifactYamlTranscoder.yamlToJsonString("""
+          type: value-constraint
+          name: Specimen identifier
+          description: Study specimen codes begin with SP-.
+          datatype: xsd:string
+          minLength: 6
+          maxLength: 16
+          regex: '^SP-[A-Z0-9]+$'
+          """, CedarResourceType.VALUE_CONSTRAINT);
+      ObjectNode document = (ObjectNode) JsonMapper.STRICT_MAPPER.readTree(json);
+      return document.put("schema:name", name);
+    } catch (IOException e) {
+      throw new AssertionError(e);
+    }
+  }
+
+  /** Records publication in both stores, as the publication command would, without going through it. */
+  private static void markPublished(String id) {
+    ownerFolderSession.updateArtifactById(CedarValueConstraintId.build(id), CedarResourceType.VALUE_CONSTRAINT,
+        Map.of(NodeProperty.PUBLICATION_STATUS, "bibo:published", NodeProperty.VERSION, "0.0.1"));
+    STORED.get(id).put("bibo:status", "bibo:published");
+  }
+
+  private static String etagOf(String id) {
+    return "\"" + REVISION_OF.get(id) + "\"";
+  }
+
+  /** The stored document, its revision and the graph's record of its name and status. */
+  private static String storedState(String id) {
+    var node = ownerFolderSession.findArtifactById(CedarValueConstraintId.build(id));
+    return REVISION_OF.get(id) + " " + STORED.get(id) + " " + node.getName();
+  }
+
+  private static void assertRefused(HttpResponse<String> answer, int status, String errorKey) throws IOException {
+    Assertions.assertEquals(status, answer.statusCode(), answer.body());
+    Assertions.assertEquals(errorKey, JsonMapper.STRICT_MAPPER.readTree(answer.body()).path("errorKey").asText(), answer.body());
+  }
+
+  private static String path(String id) {
+    return COLLECTION + encode(id);
+  }
+
+  private static String encode(String value) {
+    return URLEncoder.encode(value, StandardCharsets.UTF_8);
+  }
+
+  private static String json(JsonNode node) {
+    return node.toString();
+  }
+
+  private static HttpResponse<String> send(String method, String path, String body, String auth, String ifMatch,
+                                           String contentType, String accept) throws Exception {
+    HttpRequest.Builder request = HttpRequest.newBuilder()
+        .uri(URI.create("http://localhost:" + SERVER.getLocalPort() + path));
+    if (auth != null) {
+      request.header("Authorization", auth);
+    }
+    if (ifMatch != null) {
+      request.header("If-Match", ifMatch);
+    }
+    if (contentType != null) {
+      request.header("Content-Type", contentType);
+    }
+    if (accept != null) {
+      request.header("Accept", accept);
+    }
+    request.method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body));
+    return TestHttpClient.send(request.build());
+  }
+
+  // The stub artifact server
+
+  private static void handleArtifactRequest(HttpExchange exchange) throws IOException {
+    byte[] requestBody = exchange.getRequestBody().readAllBytes();
+    String method = exchange.getRequestMethod();
+    String path = exchange.getRequestURI().getPath();
+    if (!path.startsWith(COLLECTION.substring(0, COLLECTION.length() - 1))) {
+      // Only value constraints live here; any other collection is a request this test did not expect.
+      if (!"GET".equals(method)) {
+        WRITES.add(method + " " + path);
+      }
+      exchange.sendResponseHeaders(404, -1);
+      exchange.close();
+      return;
+    }
+    String named = path.length() > COLLECTION.length() ? path.substring(COLLECTION.length()) : null;
+    String id = named == null ? null : cedarConfig.getLinkedDataUtil().resolveResourceId(
+        CedarResourceType.VALUE_CONSTRAINT, URLDecoder.decode(named, StandardCharsets.UTF_8));
+
+    if ("POST".equals(method) && id == null) {
+      WRITES.add("POST " + COLLECTION);
+      ObjectNode created = (ObjectNode) JsonMapper.STRICT_MAPPER.readTree(requestBody);
+      lastWrittenBody = created.deepCopy();
+      String minted = cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.VALUE_CONSTRAINT);
+      created.put("@id", minted);
+      if (!created.has("pav:version")) created.put("pav:version", "0.0.1");
+      if (!created.has("bibo:status")) created.put("bibo:status", "bibo:draft");
+      store(minted, created);
+      respond(exchange, 201, created, minted);
+      return;
+    }
+    if ("PUT".equals(method) && id != null) {
+      WRITES.add("PUT " + id);
+      ObjectNode replacement = (ObjectNode) JsonMapper.STRICT_MAPPER.readTree(requestBody);
+      lastWrittenBody = replacement.deepCopy();
+      boolean creates = !STORED.containsKey(id);
+      String ifMatch = exchange.getRequestHeaders().getFirst("If-Match");
+      if (!creates && ifMatch != null && !matches(ifMatch, REVISION_OF.get(id))) {
+        respondRefusal(exchange, 412, "The document has moved on");
+        return;
+      }
+      if (creates && ifMatch != null) {
+        respondRefusal(exchange, 412, "Nothing is stored at this identifier");
+        return;
+      }
+      store(id, replacement);
+      respond(exchange, creates ? 201 : 200, replacement, creates ? id : null);
+      return;
+    }
+    if ("GET".equals(method) && id != null && STORED.containsKey(id)) {
+      respond(exchange, 200, STORED.get(id), null);
+      return;
+    }
+    if ("DELETE".equals(method)) {
+      WRITES.add("DELETE " + id);
+      exchange.sendResponseHeaders(204, -1);
+      exchange.close();
+      return;
+    }
+    exchange.sendResponseHeaders(404, -1);
+    exchange.close();
+  }
+
+  /** Whether an If-Match names the revision, as a bare tag or one with a representation suffix. */
+  private static boolean matches(String ifMatch, int revision) {
+    return "*".equals(ifMatch.trim()) || ifMatch.contains("\"" + revision + "\"") || ifMatch.contains("\"" + revision + "-");
+  }
+
+  private static void store(String id, ObjectNode document) {
+    STORED.put(id, document);
+    REVISION_OF.put(id, REVISIONS.incrementAndGet());
+  }
+
+  private static void respond(HttpExchange exchange, int status, JsonNode body, String location) throws IOException {
+    byte[] payload = body.toString().getBytes(StandardCharsets.UTF_8);
+    exchange.getResponseHeaders().set("Content-Type", "application/json");
+    Integer revision = REVISION_OF.get(body.path("@id").asText());
+    exchange.getResponseHeaders().set("ETag", "\"" + (revision != null ? revision : REVISIONS.incrementAndGet()) + "\"");
+    if (location != null) {
+      exchange.getResponseHeaders().set("Location", location);
+    }
+    exchange.sendResponseHeaders(status, payload.length);
+    try (OutputStream out = exchange.getResponseBody()) {
+      out.write(payload);
+    }
+  }
+
+  private static void respondRefusal(HttpExchange exchange, int status, String message) throws IOException {
+    ObjectNode refusal = JsonMapper.STRICT_MAPPER.createObjectNode();
+    refusal.put("message", message);
+    refusal.put("statusCode", status);
+    byte[] payload = refusal.toString().getBytes(StandardCharsets.UTF_8);
+    exchange.getResponseHeaders().set("Content-Type", "application/json");
+    exchange.sendResponseHeaders(status, payload.length);
+    try (OutputStream out = exchange.getResponseBody()) {
+      out.write(payload);
+    }
+  }
+}

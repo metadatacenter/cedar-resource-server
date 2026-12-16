@@ -164,6 +164,12 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
     CedarPermission permission1 = null;
     CedarPermission permission2 = null;
     switch (resourceType) {
+      case VALUE_CONSTRAINT:
+        c.must(c.user()).have(CedarPermission.VALUE_CONSTRAINT_READ);
+        return CedarResponse.badRequest()
+            .errorKey(CedarErrorKey.INVALID_ARTIFACT_TYPE)
+            .message("Copying a value constraint is not available")
+            .build();
       case FIELD:
         permission1 = CedarPermission.TEMPLATE_FIELD_READ;
         permission2 = CedarPermission.TEMPLATE_FIELD_CREATE;
@@ -405,6 +411,10 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
     CedarPermission permissionCreate = null;
     CedarPermission permissionDelete = null;
     switch (sourceResourceType) {
+      case VALUE_CONSTRAINT:
+        permissionCreate = CedarPermission.VALUE_CONSTRAINT_CREATE;
+        permissionDelete = CedarPermission.VALUE_CONSTRAINT_DELETE;
+        break;
       case FIELD:
         permissionCreate = CedarPermission.TEMPLATE_FIELD_CREATE;
         permissionDelete = CedarPermission.TEMPLATE_FIELD_DELETE;

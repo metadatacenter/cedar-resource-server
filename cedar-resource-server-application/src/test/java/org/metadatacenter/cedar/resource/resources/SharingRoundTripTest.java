@@ -476,6 +476,8 @@ public class SharingRoundTripTest {
     List<Type> types = List.of(
         new Type("template", "/templates", CedarResourceType.TEMPLATE, FolderServerTemplate::new),
         new Type("element", "/template-elements", CedarResourceType.ELEMENT, FolderServerElement::new),
+        new Type("value constraint", "/value-constraints", CedarResourceType.VALUE_CONSTRAINT,
+            org.metadatacenter.model.folderserver.basic.FolderServerValueConstraint::new),
         new Type("field", "/template-fields", CedarResourceType.FIELD, FolderServerField::new),
         new Type("instance", "/template-instances", CedarResourceType.INSTANCE, FolderServerInstance::new));
 

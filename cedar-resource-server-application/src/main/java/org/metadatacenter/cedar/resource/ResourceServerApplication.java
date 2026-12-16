@@ -164,6 +164,8 @@ public class ResourceServerApplication extends CedarMicroserviceApplication<Reso
     final TemplateInstancesResource instances = new TemplateInstancesResource(cedarConfig);
     environment.jersey().register(instances);
 
+    environment.jersey().register(new org.metadatacenter.cedar.resource.resources.ValueConstraintsResource(cedarConfig));
+
     final CategoriesResource categories = new CategoriesResource(cedarConfig);
     environment.jersey().register(categories);
 

@@ -188,6 +188,10 @@ public class CommandVersionResource extends AbstractResourceServerResource {
     userMustHaveCapabilityOnArtifact(c, aid, org.metadatacenter.server.security.model.permission.resource.ResourceCapability.READ_RESOURCE);
 
     FolderServerArtifactCurrentUserReport folderServerResourceOld = getArtifactReport(c, aid);
+    Response lifecycleRefusal = valueConstraintLifecycleRefusal(folderServerResourceOld, aid);
+    if (lifecycleRefusal != null) {
+      return lifecycleRefusal;
+    }
 
     CurrentUserResourcePermissions currentUserResourcePermissions = folderServerResourceOld.getCurrentUserPermissions();
     if (!currentUserResourcePermissions.isCanPublish()) {
@@ -470,6 +474,10 @@ public class CommandVersionResource extends AbstractResourceServerResource {
     userMustHaveCapabilityOnArtifact(c, aid, org.metadatacenter.server.security.model.permission.resource.ResourceCapability.READ_RESOURCE);
 
     FolderServerArtifactCurrentUserReport folderServerResourceOld = getArtifactReport(c, aid);
+    Response lifecycleRefusal = valueConstraintLifecycleRefusal(folderServerResourceOld, aid);
+    if (lifecycleRefusal != null) {
+      return lifecycleRefusal;
+    }
 
     // A draft at the identity the caller chose can be looked up when the answer is lost. A repeat of the
     // request finds the identity taken, and says so before anything else: the successor its first attempt
@@ -1202,6 +1210,26 @@ public class CommandVersionResource extends AbstractResourceServerResource {
     CedarResponse.CedarResponseBuilder refusal = reason == CedarErrorKey.VERSIONING_ONLY_BY_OWNER
         ? CedarResponse.forbidden() : CedarResponse.badRequest();
     return refusal.errorKey(reason).parameter("id", aid.getId()).build();
+  }
+
+  /**
+   * The refusal of a publication or successor draft of a value constraint, or null for any other type. These
+   * commands find an artifact's type in the graph, whatever route named it, so without this a value
+   * constraint could be published through a field's publication route. Publishing a value constraint must
+   * freeze every floating terminology release or refuse atomically, which this path does not do, so both
+   * commands are refused until a strict publisher exists. The caller's read capability is checked before.
+   */
+  private static @Nullable Response valueConstraintLifecycleRefusal(FolderServerArtifactCurrentUserReport artifact,
+                                                                    CedarUntypedSchemaArtifactId aid) {
+    if (artifact.getType() != CedarResourceType.VALUE_CONSTRAINT) {
+      return null;
+    }
+    return CedarResponse.badRequest()
+        .errorKey(CedarErrorKey.INVALID_ARTIFACT_TYPE)
+        .message("Value constraints can not yet be published or drafted; nothing was changed")
+        .parameter("id", aid.getId())
+        .parameter("resourceType", CedarResourceType.VALUE_CONSTRAINT.getValue())
+        .build();
   }
 
   /**

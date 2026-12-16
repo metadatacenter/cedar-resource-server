@@ -1597,6 +1597,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       case ELEMENT -> CedarErrorKey.TEMPLATE_ELEMENT_NOT_UPDATED;
       case FIELD -> CedarErrorKey.TEMPLATE_FIELD_NOT_UPDATED;
       case INSTANCE -> CedarErrorKey.TEMPLATE_INSTANCE_NOT_UPDATED;
+      case VALUE_CONSTRAINT -> CedarErrorKey.VALUE_CONSTRAINT_NOT_UPDATED;
       default -> null;
     };
   }
@@ -2554,6 +2555,10 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       case INSTANCE:
         permission = CedarPermission.TEMPLATE_INSTANCE_UPDATE;
         break;
+      case VALUE_CONSTRAINT:
+        // Only the value-constraint resource asks for this type, after its definition-writes check.
+        permission = CedarPermission.VALUE_CONSTRAINT_UPDATE;
+        break;
       case FOLDER:
         permission = CedarPermission.FOLDER_UPDATE;
         isFolder = true;
@@ -2664,7 +2669,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     CedarResourceId untypedId = CedarUntypedResourceId.build(linkedDataUtil.resolveResourceId(expectedType, id));
     CedarResourceType resourceType = folderSession.getResourceType(untypedId);
     boolean permissionControlledResource = resourceType == expectedType && switch (resourceType) {
-      case FOLDER, FIELD, ELEMENT, TEMPLATE, INSTANCE -> true;
+      case FOLDER, FIELD, ELEMENT, TEMPLATE, INSTANCE, VALUE_CONSTRAINT -> true;
       default -> false;
     };
     if (!permissionControlledResource) {

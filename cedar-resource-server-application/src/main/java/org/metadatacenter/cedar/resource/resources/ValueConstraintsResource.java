@@ -1,0 +1,545 @@
+package org.metadatacenter.cedar.resource.resources;
+
+import com.codahale.metrics.annotation.Timed;
+import com.fasterxml.jackson.databind.JsonNode;
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.headers.Header;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.parameters.RequestBody;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.security.SecurityRequirement;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.ws.rs.Consumes;
+import jakarta.ws.rs.DELETE;
+import jakarta.ws.rs.GET;
+import jakarta.ws.rs.PATCH;
+import jakarta.ws.rs.POST;
+import jakarta.ws.rs.PUT;
+import jakarta.ws.rs.Path;
+import jakarta.ws.rs.PathParam;
+import jakarta.ws.rs.Produces;
+import jakarta.ws.rs.QueryParam;
+import jakarta.ws.rs.core.HttpHeaders;
+import jakarta.ws.rs.core.MediaType;
+import jakarta.ws.rs.core.Response;
+import org.metadatacenter.config.CedarConfig;
+import org.metadatacenter.constant.HttpConstants;
+import org.metadatacenter.error.CedarErrorKey;
+import org.metadatacenter.exception.CedarException;
+import org.metadatacenter.exception.CedarObjectNotFoundException;
+import org.metadatacenter.http.CedarResponseStatus;
+import org.metadatacenter.id.CedarValueConstraintId;
+import org.metadatacenter.model.CedarResourceType;
+import org.metadatacenter.rest.context.CedarRequestContext;
+import org.metadatacenter.server.security.model.auth.CedarNodePermissionsWithExtract;
+import org.metadatacenter.server.security.model.auth.CedarPermission;
+import org.metadatacenter.server.security.model.permission.resource.ResourceCapability;
+import org.metadatacenter.util.artifact.SchemaArtifactDocument;
+import org.metadatacenter.util.http.CedarError;
+import org.metadatacenter.util.http.CedarResponse;
+
+import java.util.Optional;
+import java.util.regex.Pattern;
+
+import static org.metadatacenter.constant.CedarPathParameters.PP_ID;
+import static org.metadatacenter.constant.CedarQueryParameters.QP_COMPACT;
+import static org.metadatacenter.constant.CedarQueryParameters.QP_FOLDER_ID;
+import static org.metadatacenter.constant.CedarQueryParameters.QP_VERBATIM;
+import static org.metadatacenter.rest.assertion.GenericAssertions.LoggedIn;
+
+/**
+ * Standalone value constraints, following the conventions of {@link TemplateFieldsResource}. Every request
+ * is authenticated, checked for the value-constraint permission it needs and, for an existing artifact,
+ * for the caller's capability on it. Documents are stored and read through the artifact server; the graph
+ * records folders, grants and versions exactly as it does for a field.
+ *
+ * <p>Writes to a definition are accepted only while the deployment's {@code definitionWrites} switch is
+ * on. With it on, a client can create a draft, replace a draft under If-Match, and change a draft's name
+ * or description. A published value constraint is never changed, and its version, status and predecessor
+ * are never changed by replacement. Publication, successor drafts, copies, verbatim writes, OpenView and
+ * deletion are not offered: each waits for a strict path of its own, and deletion waits for the
+ * authoritative reference check. Reads, sharing and ownership transfer work whatever the switch says.
+ *
+ * <p>JSON and YAML use the same reader, renderer and compact-read rules as the other schema artifacts.
+ */
+@Path("/value-constraints")
+@Produces(MediaType.APPLICATION_JSON)
+@Tag(name = "Value Constraints")
+@SecurityRequirement(name = "api_key")
+public class ValueConstraintsResource extends AbstractResourceServerResource {
+
+  private static final CedarResourceType VALUE_CONSTRAINT = CedarResourceType.VALUE_CONSTRAINT;
+  private static final Pattern UUID = Pattern.compile(
+      "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
+
+  public ValueConstraintsResource(CedarConfig cedarConfig) {
+    super(cedarConfig);
+  }
+
+  @POST
+  @Timed
+  @Produces({MediaType.APPLICATION_JSON, HttpConstants.CONTENT_TYPE_APPLICATION_YAML, "application/yaml"})
+  @Consumes({MediaType.APPLICATION_JSON, HttpConstants.CONTENT_TYPE_APPLICATION_YAML, "application/yaml"})
+  @Operation(summary = "Create a value constraint", description = "Create a draft value constraint at version 0.0.1. "
+      + "The body can be JSON, or YAML in the full or minimal form, selected via the Content-Type header. The compact "
+      + "form is refused. The response is JSON. Refused with 403 unless the deployment enables value-constraint "
+      + "definition writes.")
+  @RequestBody(description = "The value constraint to be created", required = true,
+      content = @Content(schema = @Schema(implementation = SchemaArtifactDocument.class)))
+  @ApiResponses({
+      @ApiResponse(responseCode = "201", description = "The created value constraint",
+          content = @Content(schema = @Schema(implementation = SchemaArtifactDocument.class)),
+          headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
+      @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
+      @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
+      @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)),
+          description = "Forbidden, or value-constraint definition writes are disabled"),
+      @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "406", content = @Content(schema = @Schema(implementation = CedarError.class)),
+          description = "The Accept header admits no representation of a value constraint this server can produce"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
+      @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
+  })
+  public Response createValueConstraint(
+      @Parameter(description = "Folder identifier. The value constraint will be created in this folder. The user must "
+          + "have the createInFolder capability on the folder. If not provided, it is created in the user's home folder.")
+      @QueryParam(QP_FOLDER_ID) Optional<String> folderId,
+      @Parameter(description = "Not supported on write operations.")
+      @QueryParam(QP_COMPACT) Optional<Boolean> compactParam,
+      @Parameter(hidden = true) String requestBody) throws CedarException {
+    CedarRequestContext c = buildRequestContext();
+    c.must(c.user()).be(LoggedIn);
+    c.must(c.user()).have(CedarPermission.VALUE_CONSTRAINT_CREATE);
+    rejectCompactOnWriteOperations(compactParam);
+    if (!cedarConfig.getValueConstraintFeatures().isDefinitionWrites()) {
+      return writesDisabled(CedarErrorKey.VALUE_CONSTRAINT_NOT_CREATED);
+    }
+    if (negotiatedArtifactResponseType().isEmpty()) return notAcceptableArtifactFormatResponse();
+    String content = artifactRequestBodyAsJson(requestBody, VALUE_CONSTRAINT);
+    Response created = executeResourceCreationOnArtifactServerAndGraphDb(c, VALUE_CONSTRAINT, Optional.empty(), folderId,
+        content);
+    return negotiateArtifactResponse(created, VALUE_CONSTRAINT);
+  }
+
+  @GET
+  @Timed
+  @Path("/{id}")
+  @Parameter(name = "format", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+      description = "Output representation; overrides Accept. JSON, JSON-LD and YAML are supported. RDF N-Quads returns 406. "
+          + "Unknown or repeated values return 400.",
+      schema = @Schema(type = "string", allowableValues = {"jsonld", "json", "yaml", "rdf-nquad"}))
+  @Produces({MediaType.APPLICATION_JSON, HttpConstants.CONTENT_TYPE_APPLICATION_YAML, "application/yaml"})
+  @Parameter(name = "If-None-Match", in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER,
+      description = "A matching representation tag returns 304.")
+  @Operation(summary = "Get a value constraint", description = "Get a value constraint as JSON or YAML.")
+  @ApiResponses({
+      @ApiResponse(responseCode = "304", description = "The selected representation is unchanged"),
+      @ApiResponse(responseCode = "200", description = "A value constraint",
+          content = @Content(schema = @Schema(implementation = SchemaArtifactDocument.class)),
+          headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
+      @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
+      @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
+      @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
+      @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "406", content = @Content(schema = @Schema(implementation = CedarError.class)),
+          description = "The requested representation is not supported for a value constraint"),
+      @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
+  })
+  public Response findValueConstraint(
+      @Parameter(description = "Value constraint identifier. Example: https://repo.metadatacenter.org/value-constraints/"
+          + "10000000-0000-4000-8000-000000000001", required = true)
+      @PathParam(PP_ID) String id,
+      @Parameter(description = "Use the compact YAML representation for reading.")
+      @QueryParam(QP_COMPACT) Optional<Boolean> compactParam,
+      @jakarta.ws.rs.core.Context jakarta.ws.rs.core.Request request) throws CedarException {
+    CedarRequestContext c = buildRequestContext();
+    c.must(c.user()).be(LoggedIn);
+    CedarValueConstraintId vid = valueConstraintId(id);
+    c.must(c.user()).have(CedarPermission.VALUE_CONSTRAINT_READ);
+    userMustHaveCapabilityOnArtifact(c, vid, ResourceCapability.READ_RESOURCE);
+    return conditionalRead(executeArtifactGetNegotiated(c, VALUE_CONSTRAINT, vid, compactParam), request);
+  }
+
+  @GET
+  @Timed
+  @Path("/{id}/download")
+  @Parameter(name = "format", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
+      description = "Output representation; overrides Accept. JSON, JSON-LD and YAML are supported. RDF N-Quads returns 406. "
+          + "Unknown or repeated values return 400.",
+      schema = @Schema(type = "string", allowableValues = {"jsonld", "json", "yaml", "rdf-nquad"}))
+  @Produces({MediaType.APPLICATION_JSON, HttpConstants.CONTENT_TYPE_APPLICATION_YAML, "application/yaml"})
+  @Parameter(name = "If-None-Match", in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER,
+      description = "A matching representation tag returns 304.")
+  @Operation(summary = "Download a value constraint", description = "Download a value constraint as a JSON or YAML attachment.")
+  @ApiResponses({
+      @ApiResponse(responseCode = "304", description = "The selected representation is unchanged"),
+      @ApiResponse(responseCode = "200", description = "The value constraint as an attachment",
+          content = @Content(schema = @Schema(implementation = SchemaArtifactDocument.class)),
+          headers = @Header(name = "Content-Disposition", description = "The response is an attachment named after the "
+              + "value constraint's identifier.", schema = @Schema(type = "string"))),
+      @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
+      @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
+      @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
+      @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "406", content = @Content(schema = @Schema(implementation = CedarError.class)),
+          description = "The requested representation is not supported for a value constraint"),
+      @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
+  })
+  public Response downloadValueConstraint(
+      @Parameter(description = "Value constraint identifier.", required = true) @PathParam(PP_ID) String id,
+      @Parameter(description = "Use the compact YAML representation for reading.")
+      @QueryParam(QP_COMPACT) Optional<Boolean> compactParam,
+      @jakarta.ws.rs.core.Context jakarta.ws.rs.core.Request request) throws CedarException {
+    CedarRequestContext c = buildRequestContext();
+    c.must(c.user()).be(LoggedIn);
+    CedarValueConstraintId vid = valueConstraintId(id);
+    c.must(c.user()).have(CedarPermission.VALUE_CONSTRAINT_READ);
+    userMustHaveCapabilityOnArtifact(c, vid, ResourceCapability.READ_RESOURCE);
+    return conditionalRead(downloadArtifact(c, VALUE_CONSTRAINT, vid, compactParam), request);
+  }
+
+  @GET
+  @Timed
+  @Path("/{id}/details")
+  @Operation(summary = "Get details of a value constraint", description = "Get details of a value constraint.",
+      tags = {"Value Constraints", "Resource Details"})
+  @ApiResponses({
+      @ApiResponse(responseCode = "200", description = "The value constraint's details",
+          content = @Content(schema = @Schema(ref = "#/components/schemas/ArtifactDetails")),
+          headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
+      @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
+      @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
+      @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
+      @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
+  })
+  public Response findValueConstraintDetails(
+      @Parameter(description = "Value constraint identifier.", required = true) @PathParam(PP_ID) String id)
+      throws CedarException {
+    CedarRequestContext c = buildRequestContext();
+    c.must(c.user()).be(LoggedIn);
+    CedarValueConstraintId vid = valueConstraintId(id);
+    c.must(c.user()).have(CedarPermission.VALUE_CONSTRAINT_READ);
+    return getDetails(c, vid);
+  }
+
+  @PUT
+  @Timed
+  @Path("/{id}")
+  @Produces({MediaType.APPLICATION_JSON, HttpConstants.CONTENT_TYPE_APPLICATION_YAML, "application/yaml"})
+  @Consumes({MediaType.APPLICATION_JSON, HttpConstants.CONTENT_TYPE_APPLICATION_YAML, "application/yaml"})
+  @Operation(summary = "Replace or create a value constraint", description = "Replace a draft value constraint, sending "
+      + "the ETag returned by GET in If-Match, or create a draft at a new identifier without If-Match. The body can be "
+      + "JSON, or YAML in the full or minimal form. A published value constraint can not be replaced, and replacement "
+      + "can not change the version, status or predecessor. Verbatim writes are not offered. Refused with 403 unless "
+      + "the deployment enables value-constraint definition writes.",
+      parameters = @Parameter(ref = "#/components/parameters/IfMatchForCreateOrReplace"))
+  @RequestBody(description = "The complete value constraint", required = true,
+      content = @Content(schema = @Schema(implementation = SchemaArtifactDocument.class)))
+  @ApiResponses({
+      @ApiResponse(responseCode = "200", description = "The replaced value constraint",
+          content = @Content(mediaType = MediaType.APPLICATION_JSON, schema = @Schema(ref = "#/components/schemas/ArtifactRecord")),
+          headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
+      @ApiResponse(responseCode = "201", description = "A value constraint created with the supplied identifier",
+          content = @Content(schema = @Schema(implementation = SchemaArtifactDocument.class)),
+          headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
+      @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
+      @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
+      @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)),
+          description = "Forbidden, or value-constraint definition writes are disabled"),
+      @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "406", content = @Content(schema = @Schema(implementation = CedarError.class)),
+          description = "The Accept header admits no representation of a value constraint this server can produce"),
+      @ApiResponse(responseCode = "412", ref = "#/components/responses/PreconditionFailed"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
+      @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
+      @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
+  })
+  public Response updateValueConstraint(
+      @Parameter(description = "Value constraint identifier.", required = true) @PathParam(PP_ID) String id,
+      @Parameter(description = "Folder identifier, used when the request creates the value constraint.")
+      @QueryParam(QP_FOLDER_ID) Optional<String> folderId,
+      @Parameter(description = "Not supported on write operations.")
+      @QueryParam(QP_COMPACT) Optional<Boolean> compactParam,
+      @Parameter(description = "Not offered for value constraints; any true value is refused.")
+      @QueryParam(QP_VERBATIM) Optional<Boolean> verbatimParam,
+      @Parameter(hidden = true) String requestBody) throws CedarException {
+    CedarRequestContext c = buildRequestContext();
+    c.must(c.user()).be(LoggedIn);
+    CedarValueConstraintId vid = valueConstraintId(id);
+    rejectCompactOnWriteOperations(compactParam);
+    if (verbatimParam != null && verbatimParam.isPresent() && verbatimParam.get()) {
+      // A verbatim write may replace a published document. That would change a locked definition, so it is
+      // not offered until a reviewed repair path for value constraints exists.
+      return CedarResponse.badRequest()
+          .id(vid)
+          .errorKey(CedarErrorKey.VERBATIM_WRITE_REFUSED)
+          .message("Verbatim writes are not offered for value constraints; nothing was written")
+          .build();
+    }
+    if (!cedarConfig.getValueConstraintFeatures().isDefinitionWrites()) {
+      return writesDisabled(CedarErrorKey.VALUE_CONSTRAINT_NOT_UPDATED);
+    }
+    if (negotiatedArtifactResponseType().isEmpty()) return notAcceptableArtifactFormatResponse();
+    String content = artifactRequestBodyAsJson(requestBody, VALUE_CONSTRAINT);
+    // The shared path checks the type permission for a replacement or a creation, If-Match, the caller's
+    // capability on the artifact or the folder, the published-status lock and the lifecycle fields.
+    Response written = executeResourceCreateOrUpdateViaPut(c, VALUE_CONSTRAINT, vid, folderId, content, false);
+    return negotiateArtifactResponse(written, VALUE_CONSTRAINT);
+  }
+
+  @PATCH
+  @Timed
+  @Path("/{id}")
+  @Consumes(HttpConstants.CONTENT_TYPE_APPLICATION_MERGE_PATCH_JSON)
+  @Produces(MediaType.APPLICATION_JSON)
+  @Operation(summary = "Change the name or description of a value constraint", description = "Set schema:name and/or "
+      + "schema:description of a draft value constraint. Use the ETag returned by GET /value-constraints/{id}/details. "
+      + "A published value constraint can not be changed, and the OpenView state is not available for value "
+      + "constraints. Refused with 403 unless the deployment enables value-constraint definition writes.",
+      parameters = @Parameter(ref = "#/components/parameters/IfMatch"))
+  @RequestBody(description = "The new name and/or description", required = true,
+      content = @Content(schema = @Schema(ref = "#/components/schemas/ResourceStatePatch")))
+  @ApiResponses({
+      @ApiResponse(responseCode = "200", description = "The value constraint, renamed",
+          content = @Content(schema = @Schema(ref = "#/components/schemas/ArtifactRecord")),
+          headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
+      @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)),
+          description = "The body is not a name and/or description, or the value constraint is published"),
+      @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
+      @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)),
+          description = "Forbidden, or value-constraint definition writes are disabled"),
+      @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "412", ref = "#/components/responses/PreconditionFailed"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
+      @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
+      @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
+  })
+  public Response patchValueConstraint(
+      @Parameter(description = "Value constraint identifier.", required = true) @PathParam(PP_ID) String id)
+      throws CedarException {
+    CedarRequestContext c = buildRequestContext();
+    c.must(c.user()).be(LoggedIn);
+    CedarValueConstraintId vid = valueConstraintId(id);
+    JsonNode patch = c.request().getRequestBody().asJson();
+    if (patch != null && patch.has("isOpen")) {
+      return CedarResponse.badRequest()
+          .id(vid)
+          .errorKey(CedarErrorKey.INVALID_DATA)
+          .message("OpenView is not available for value constraints; only schema:name and schema:description can be "
+              + "patched")
+          .build();
+    }
+    if (!cedarConfig.getValueConstraintFeatures().isDefinitionWrites()) {
+      return writesDisabled(CedarErrorKey.VALUE_CONSTRAINT_NOT_UPDATED);
+    }
+    // The shared rename checks the update permission, the caller's capability, If-Match and the
+    // published-status lock, and writes through the same replacement path as PUT.
+    return renameResource(VALUE_CONSTRAINT, vid.getId(), c);
+  }
+
+  @DELETE
+  @Timed
+  @Path("/{id}")
+  // Refuse explicitly, but do not advertise an operation that cannot yet succeed.
+  @io.swagger.v3.oas.annotations.Hidden
+  public Response deleteValueConstraint(
+      @Parameter(description = "Value constraint identifier.", required = true) @PathParam(PP_ID) String id)
+      throws CedarException {
+    CedarRequestContext c = buildRequestContext();
+    c.must(c.user()).be(LoggedIn);
+    CedarValueConstraintId vid = valueConstraintId(id);
+    c.must(c.user()).have(CedarPermission.VALUE_CONSTRAINT_DELETE);
+    userMustHaveCapabilityOnArtifact(c, vid, ResourceCapability.DELETE_RESOURCE);
+    return CedarResponse.status(CedarResponseStatus.CONFLICT)
+        .id(vid)
+        .errorKey(CedarErrorKey.VALUE_CONSTRAINT_NOT_DELETED)
+        .message("A value constraint can not be deleted until references to it can be checked authoritatively; "
+            + "nothing was changed")
+        .build();
+  }
+
+  @GET
+  @Timed
+  @Path("/{id}/permissions")
+  @Operation(summary = "Get permissions of a value constraint", description = "Get permissions of a value constraint.",
+      tags = {"Value Constraints", "Permissions"})
+  @ApiResponses({
+      @ApiResponse(responseCode = "200", description = "The value constraint's permissions",
+          content = @Content(schema = @Schema(implementation = CedarNodePermissionsWithExtract.class)),
+          headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
+      @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
+      @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
+      @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
+      @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
+  })
+  public Response getValueConstraintPermissions(
+      @Parameter(description = "Value constraint identifier.", required = true) @PathParam(PP_ID) String id)
+      throws CedarException {
+    CedarRequestContext c = buildRequestContext();
+    c.must(c.user()).be(LoggedIn);
+    CedarValueConstraintId vid = valueConstraintId(id);
+    c.must(c.user()).have(CedarPermission.VALUE_CONSTRAINT_READ);
+    return generateResourcePermissionsResponse(c, vid);
+  }
+
+  @PUT
+  @Timed
+  @Path("/{id}/permissions")
+  @Operation(summary = "Update permissions of a value constraint", description = "Update permissions of a value "
+      + "constraint.", tags = {"Value Constraints", "Permissions"},
+      parameters = @Parameter(ref = "#/components/parameters/IfMatch"))
+  @RequestBody(description = "Complete replacement for the value constraint's direct grants.", required = true,
+      content = @Content(schema = @Schema(ref = "#/components/schemas/ResourceAclUpdateRequest")))
+  @ApiResponses({
+      @ApiResponse(responseCode = "200", description = "The value constraint's updated permissions",
+          content = @Content(schema = @Schema(implementation = CedarNodePermissionsWithExtract.class)),
+          headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
+      @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
+      @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
+      @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
+      @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "412", ref = "#/components/responses/PreconditionFailed"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
+      @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
+      @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
+  })
+  @Consumes(MediaType.APPLICATION_JSON)
+  public Response updateValueConstraintPermissions(
+      @Parameter(description = "Value constraint identifier.", required = true) @PathParam(PP_ID) String id)
+      throws CedarException {
+    CedarRequestContext c = buildRequestContext();
+    c.must(c.user()).be(LoggedIn);
+    CedarValueConstraintId vid = valueConstraintId(id);
+    c.must(c.user()).have(CedarPermission.VALUE_CONSTRAINT_UPDATE);
+    return updateResourcePermissions(c, vid);
+  }
+
+  @PATCH
+  @Timed
+  @Path("/{id}/permissions")
+  @Consumes(MediaType.APPLICATION_JSON)
+  @Operation(summary = "Transfer ownership of a value constraint", description = "Change the owner using the "
+      + "permissions ETag in If-Match.", tags = {"Value Constraints", "Permissions"},
+      parameters = @Parameter(ref = "#/components/parameters/IfMatch"))
+  @RequestBody(required = true, content = @Content(schema = @Schema(
+      implementation = org.metadatacenter.cedar.resource.resources.swaggermodel.TransferOwnershipRequest.class)))
+  @ApiResponses({
+      @ApiResponse(responseCode = "200", description = "Updated permissions",
+          content = @Content(schema = @Schema(implementation = CedarNodePermissionsWithExtract.class)),
+          headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
+      @ApiResponse(responseCode = "400", description = "Invalid owner or request body", content = @Content(schema = @Schema(implementation = CedarError.class))),
+      @ApiResponse(responseCode = "401", description = "Unauthorized", content = @Content(schema = @Schema(implementation = CedarError.class))),
+      @ApiResponse(responseCode = "403", description = "Forbidden", content = @Content(schema = @Schema(implementation = CedarError.class))),
+      @ApiResponse(responseCode = "404", description = "Resource not found", content = @Content(schema = @Schema(implementation = CedarError.class))),
+      @ApiResponse(responseCode = "412", ref = "#/components/responses/PreconditionFailed"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
+      @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
+      @ApiResponse(responseCode = "500", description = "Internal server error", content = @Content(schema = @Schema(implementation = CedarError.class)))
+  })
+  public Response transferValueConstraintOwnership(@PathParam(PP_ID) String id) throws CedarException {
+    CedarRequestContext c = buildRequestContext();
+    c.must(c.user()).be(LoggedIn);
+    CedarValueConstraintId vid = valueConstraintId(id);
+    c.must(c.user()).have(CedarPermission.VALUE_CONSTRAINT_UPDATE);
+    // The shared transfer checks the transferOwnership capability and the permissions ETag.
+    return transferResourceOwnership(VALUE_CONSTRAINT, vid.getId());
+  }
+
+  @GET
+  @Timed
+  @Path("/{id}/report")
+  @Operation(summary = "Get report of a value constraint", description = "Get report of a value constraint.",
+      tags = {"Value Constraints", "Resource Report", "Versioning"})
+  @ApiResponses({
+      @ApiResponse(responseCode = "200", description = "The value constraint's report",
+          content = @Content(schema = @Schema(ref = "#/components/schemas/ArtifactReport"))),
+      @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
+      @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
+      @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
+      @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
+  })
+  public Response getValueConstraintReport(
+      @Parameter(description = "Value constraint identifier.", required = true) @PathParam(PP_ID) String id)
+      throws CedarException {
+    CedarRequestContext c = buildRequestContext();
+    c.must(c.user()).be(LoggedIn);
+    CedarValueConstraintId vid = valueConstraintId(id);
+    c.must(c.user()).have(CedarPermission.VALUE_CONSTRAINT_READ);
+    return generateArtifactReportResponse(c, vid);
+  }
+
+  @GET
+  @Timed
+  @Path("/{id}/versions")
+  @Operation(summary = "Get a list of versions of a value constraint", description = "Get a list of versions of a value "
+      + "constraint.", tags = {"Value Constraints", "Resource Report", "Versioning"})
+  @ApiResponses({
+      @ApiResponse(responseCode = "200", description = "The value constraint's versions, newest first",
+          content = @Content(schema = @Schema(ref = "#/components/schemas/VersionListResponse"))),
+      @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
+      @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
+      @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
+      @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
+  })
+  public Response getValueConstraintVersions(
+      @Parameter(description = "Value constraint identifier.", required = true) @PathParam(PP_ID) String id)
+      throws CedarException {
+    CedarRequestContext c = buildRequestContext();
+    c.must(c.user()).be(LoggedIn);
+    CedarValueConstraintId vid = valueConstraintId(id);
+    c.must(c.user()).have(CedarPermission.VALUE_CONSTRAINT_READ);
+    return generateNodeVersionsResponse(c, vid);
+  }
+
+  /**
+   * The identity a request addresses, which must be one this deployment mints for value constraints. The
+   * identity of another kind, another deployment or a malformed one is answered as not found, so this
+   * route never reaches a document of another type.
+   */
+  private CedarValueConstraintId valueConstraintId(String id) throws CedarException {
+    String resolved = linkedDataUtil.resolveResourceId(VALUE_CONSTRAINT, id);
+    String collection = linkedDataUtil.getLinkedDataId(VALUE_CONSTRAINT, "");
+    if (!resolved.startsWith(collection) || !UUID.matcher(resolved.substring(collection.length())).matches()) {
+      throw new CedarObjectNotFoundException("No value constraint has this identifier")
+          .errorKey(CedarErrorKey.VALUE_CONSTRAINT_NOT_FOUND)
+          .parameter("id", id);
+    }
+    return CedarValueConstraintId.build(resolved);
+  }
+
+  private static Response writesDisabled(CedarErrorKey errorKey) {
+    return CedarResponse.status(CedarResponseStatus.FORBIDDEN)
+        .errorKey(errorKey)
+        .message("Value-constraint definition writes are disabled on this deployment; nothing was written")
+        .build();
+  }
+
+  // Check the selected representation only after the permission and capability checks. The proxy
+  // copies a JSON tag to the servlet response while the YAML renderer supplies it on the result.
+  private Response conditionalRead(Response result, jakarta.ws.rs.core.Request request) throws CedarException {
+    if (result.getStatus() != 200) return result;
+    String tag = result.getHeaderString(HttpHeaders.ETAG);
+    if (tag == null) tag = response.getHeader(HttpHeaders.ETAG);
+    if (tag == null) return result;
+    var etag = jakarta.ws.rs.core.EntityTag.valueOf(tag);
+    var conditional = request.evaluatePreconditions(etag);
+    if (conditional != null) {
+      if (result.getEntity() instanceof java.io.InputStream stream) {
+        try {
+          stream.close();
+        } catch (java.io.IOException e) {
+          throw new org.metadatacenter.exception.CedarProcessingException(e);
+        }
+      }
+      return conditional.tag(etag).header(HttpHeaders.VARY, HttpHeaders.ACCEPT).build();
+    }
+    return result;
+  }
+}
