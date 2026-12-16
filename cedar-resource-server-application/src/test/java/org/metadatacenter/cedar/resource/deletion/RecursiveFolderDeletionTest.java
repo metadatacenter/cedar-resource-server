@@ -22,6 +22,13 @@ class RecursiveFolderDeletionTest {
     Inventory current = new Inventory(List.of(ROOT, SUB, TEMPLATE, INSTANCE), Map.of("template", List.of("instance")));
     List<String> removed = new ArrayList<>();
     String fail;
+    final Set<String> reserved = new HashSet<>();
+    Runnable afterReserve = () -> {};
+    public Reservation reserveConstraints(List<String> ids) {
+      reserved.addAll(ids);
+      afterReserve.run();
+      return reserved::clear;
+    }
     public Inventory inventory() { return current; }
     public Step delete(Entry e) {
       if (e.id().equals(fail)) return new Step(false, Reason.ITEM_CHANGED);
@@ -202,14 +209,12 @@ class RecursiveFolderDeletionTest {
     assertEquals("completed", service.execute(service.plan().token()).status());
     assertEquals(List.of("draft", "root"), store.removed);
   }
-  // Value constraints. No service can yet prove, for a whole tree and before deletion begins, that no
-  // saved artifact references a value-constraint revision, so any value constraint blocks the plan.
-
+  // Missing proof must still refuse the whole tree. A complete inventory enables ordered deletion.
   private static final Entry CONSTRAINT = entry("constraint", VALUE_CONSTRAINT, "sub", 2);
 
   @ParameterizedTest(name = "value constraint at depth {0}")
   @ValueSource(ints = {1, 2, 5})
-  void aValueConstraintAnywhereRefusesTheWholeTreeBeforeAnythingIsDeleted(int depth) throws Exception {
+  void aValueConstraintWithoutReferenceProofRefusesTheWholeTree(int depth) throws Exception {
     Fake store = new Fake();
     Entry constraint = entry("constraint", VALUE_CONSTRAINT, depth == 1 ? "root" : "sub", depth);
     store.current = new Inventory(List.of(ROOT, SUB, TEMPLATE, INSTANCE, constraint), store.current.references());
@@ -228,6 +233,70 @@ class RecursiveFolderDeletionTest {
     assertTrue(store.removed.isEmpty(), "the instance, which would go first, must survive too");
     assertTrue(outcome.deleted().values().stream().allMatch(n -> n == 0));
   }
+  @Test void insideBindingsOperandsAndVersionEdgesAreRemovedBeforeTheirTargets() throws Exception {
+    Fake store = new Fake();
+    Entry field = entry("bound", "field", "root", 1);
+    Entry operand = entry("operand", VALUE_CONSTRAINT, "root", 1);
+    Entry successor = new Entry("successor", "new", VALUE_CONSTRAINT, "root", 1,
+        1, "\"1\"", true, true, false, "constraint");
+    store.current = new Inventory(List.of(ROOT, SUB, CONSTRAINT, TEMPLATE, INSTANCE, field, operand, successor),
+        Map.of("template", List.of("instance"), "constraint", List.of("bound", "template", "successor", "successor"),
+            "successor", List.of("operand"), "operand", List.of()));
+    var service = new RecursiveFolderDeletion(store, "user", "root");
+    Plan plan = service.plan();
+    assertTrue(plan.allowed());
+    assertEquals("completed", service.execute(plan.token()).status());
+    assertEquals(List.of("instance", "bound", "template", "operand", "successor", "constraint", "sub", "root"),
+        store.removed);
+  }
+
+  @Test void aBindingDuringAcquisitionMakesConfirmationStaleAndReleasesAllReservations() throws Exception {
+    Fake store = new Fake();
+    var entries = List.of(ROOT, SUB, CONSTRAINT, entry("other", VALUE_CONSTRAINT, "root", 1));
+    store.current = new Inventory(entries, Map.of("constraint", List.of(), "other", List.of()));
+    var service = new RecursiveFolderDeletion(store, "user", "root");
+    var safe = service.plan();
+    assertTrue(store.reserved.isEmpty());
+    store.afterReserve = () -> {
+      assertEquals(Set.of("constraint", "other"), store.reserved);
+      store.current = new Inventory(entries, Map.of("constraint", List.of(), "other", List.of("outside")));
+    };
+    assertEquals("changed", service.execute(safe.token()).status());
+    assertTrue(store.removed.isEmpty());
+    assertTrue(store.reserved.isEmpty());
+  }
+
+  @Test void privateOutsideReferencesAndCyclesBlockAndNeverLeak() throws Exception {
+    Fake store = new Fake();
+    var service = new RecursiveFolderDeletion(store, "user", "root");
+    var entries = List.of(ROOT, SUB, CONSTRAINT, entry("second", VALUE_CONSTRAINT, "root", 1));
+    store.current = new Inventory(entries, Map.of("constraint", List.of("private-source"), "second", List.of()));
+    Plan plan = service.plan();
+    assertFalse(plan.allowed());
+    assertFalse(plan.toString().contains("private-source"));
+    assertEquals("blocked", service.execute(plan.token()).status());
+    store.current = new Inventory(entries, Map.of("constraint", List.of("other-private"), "second", List.of()));
+    assertEquals("changed", service.execute(plan.token()).status());
+    store.current = new Inventory(entries, Map.of("constraint", List.of("second"), "second", List.of("constraint")));
+    Plan cycle = service.plan();
+    assertFalse(cycle.allowed());
+    assertEquals("blocked", service.execute(cycle.token()).status());
+    assertTrue(store.removed.isEmpty());
+  }
+
+  @Test void aChangedInternalBindingInvalidatesConfirmationEvenWhenBothPlansAreSafe() throws Exception {
+    Fake store = new Fake();
+    var service = new RecursiveFolderDeletion(store, "user", "root");
+    var entries = List.of(ROOT, SUB, CONSTRAINT, entry("a", "field", "root", 1), entry("b", "field", "root", 1));
+    store.current = new Inventory(entries, Map.of("constraint", List.of("a")));
+    Plan plan = service.plan();
+    assertTrue(plan.allowed());
+    store.current = new Inventory(entries, Map.of("constraint", List.of("b")));
+    assertTrue(service.plan().allowed());
+    assertEquals("changed", service.execute(plan.token()).status());
+    assertTrue(store.removed.isEmpty());
+  }
+
   @Test void valueConstraintsAreCountedUnderTheirOwnType() throws Exception {
     Fake store = new Fake();
     store.current = new Inventory(List.of(ROOT, SUB, CONSTRAINT, entry("successor", VALUE_CONSTRAINT, "root", 1)), Map.of());

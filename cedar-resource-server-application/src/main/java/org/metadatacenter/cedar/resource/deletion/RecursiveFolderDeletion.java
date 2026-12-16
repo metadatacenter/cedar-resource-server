@@ -10,7 +10,7 @@ import org.jspecify.annotations.Nullable;
  * A fixed, optimistic deletion plan. Inventory is unfiltered; the public projection redacts unreadable
  * names/identifiers. A changed confirmation deletes nothing. Execution stops at the first failure and
  * reports partial progress: multiple databases cannot provide an atomic recursive delete. A member whose
- * safety cannot be established for the whole tree before deletion begins, such as a value constraint,
+ * safety cannot be established for the whole tree before deletion begins
  * blocks the entire plan, so nothing is deleted.
  */
 public final class RecursiveFolderDeletion {
@@ -52,7 +52,15 @@ public final class RecursiveFolderDeletion {
       this(status, deleted, remaining, reason.message(), reason.code());
     }
   }
+  @FunctionalInterface
+  public interface Reservation extends AutoCloseable {
+    @Override void close();
+  }
   public interface Store {
+    /** Hold off new bindings to every target until the confirmed operation ends. */
+    default Reservation reserveConstraints(List<String> ids) {
+      throw new IllegalStateException("This store cannot reserve value constraints");
+    }
     Inventory inventory() throws Exception;
     /** Must recheck permission, location and revision, then use revision-qualified deletion. */
     Step delete(Entry entry) throws Exception;
@@ -74,8 +82,9 @@ public final class RecursiveFolderDeletion {
     this.userId = userId;
     this.rootId = rootId;
   }
-  public Plan plan() throws Exception { return plan(store.inventory()); }
-  private Plan plan(Inventory inventory) throws Exception {
+  private record Checked(Plan plan, Map<String, Integer> constraintOrder) {}
+  public Plan plan() throws Exception { return inspect(store.inventory()).plan(); }
+  private Checked inspect(Inventory inventory) throws Exception {
     TreeMap<String, Entry> entries = new TreeMap<>();
     for (Entry entry : inventory.entries()) {
       if (entries.putIfAbsent(entry.id(), entry) != null || !TYPES.contains(entry.type()))
@@ -88,11 +97,12 @@ public final class RecursiveFolderDeletion {
     List<Item> items = new ArrayList<>();
     long restricted = 0, protectedFolders = 0, referenced = 0, blockedTemplates = 0, outsideCount = 0;
     TreeMap<String, List<String>> references = new TreeMap<>();
+    Map<String, Integer> order = constraintOrder(entries, inventory.references(), references);
     for (Entry entry : entries.values()) {
       counts.compute(entry.type(), (k, v) -> v + 1);
       // An item the caller may delete but whose references cannot be proved absent is reported as an
       // item this operation cannot delete. It is counted once, with the items the caller may not delete.
-      boolean deletable = entry.deletable() && !referencesUnproven(entry);
+      boolean deletable = entry.deletable() && (!VALUE_CONSTRAINT.equals(entry.type()) || order.containsKey(entry.id()));
       if (!deletable) restricted++;
       if (entry.protectedFolder()) protectedFolders++;
       long inside = 0, outside = 0;
@@ -117,21 +127,59 @@ public final class RecursiveFolderDeletion {
     // alone would not detect a same-size replacement or an instance moved outside the tree.
     byte[] snapshot = JsonMapper.STRICT_MAPPER.writeValueAsBytes(List.of(userId, rootId, entries, references));
     String token = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(snapshot));
-    return new Plan(token, restricted == 0 && protectedFolders == 0 && blockedTemplates == 0,
-        counts, items, restricted, protectedFolders, referenced, blockedTemplates, outsideCount);
+    return new Checked(new Plan(token, restricted == 0 && protectedFolders == 0 && blockedTemplates == 0,
+        counts, items, restricted, protectedFolders, referenced, blockedTemplates, outsideCount), order);
   }
+
   /**
-   * Whether an item may still be referenced by an artifact the inventory cannot see. A saved field,
-   * element, template or other value constraint can pin an exact value-constraint revision, and so can
-   * an artifact the caller cannot read. The artifact server checks those references only when it
-   * deletes one revision, by which time other members of the tree would already be gone. No service
-   * yet answers the question for a whole tree before deletion begins, so every value constraint
-   * blocks a recursive deletion. Once such a check exists, its complete answer belongs in the
-   * inventory, and an unanswered or partial check must still block.
+   * Order constraints after their consumers. Field, element and template documents are already
+   * removed in an earlier pass. A constraint may itself refer to another one or be its successor.
+   * A missing inventory, an outside consumer or a cycle leaves a target without a position, blocking
+   * the entire plan. Only the opaque confirmation digest incorporates private referrer identifiers.
    */
-  private static boolean referencesUnproven(Entry entry) {
-    return entry.type().equals(VALUE_CONSTRAINT);
+  private static Map<String, Integer> constraintOrder(Map<String, Entry> entries,
+      Map<String, List<String>> inventory, Map<String, List<String>> confirmed) {
+    Map<String, Set<String>> dependencies = new HashMap<>();
+    Map<String, Integer> pending = new HashMap<>();
+    for (Entry target : entries.values()) {
+      if (!VALUE_CONSTRAINT.equals(target.type())) continue;
+      List<String> ids = inventory.get(target.id());
+      if (ids == null || ids.stream().anyMatch(id -> id == null || id.isBlank())) continue;
+      List<String> unique = ids.stream().distinct().sorted().toList();
+      confirmed.put(target.id(), unique);
+      int count = 0;
+      for (String id : unique) {
+        Entry referrer = entries.get(id);
+        if (referrer == null || !Set.of("field", "element", "template", VALUE_CONSTRAINT).contains(referrer.type())) {
+          // No deletion inside the tree will ever satisfy this dependency.
+          count++;
+        } else if (VALUE_CONSTRAINT.equals(referrer.type())) {
+          dependencies.computeIfAbsent(id, ignored -> new HashSet<>()).add(target.id());
+          count++;
+        }
+      }
+      pending.put(target.id(), count);
+    }
+    // Keep the graph's version order even if it records an additional predecessor edge.
+    for (Entry entry : entries.values()) {
+      String previous = entry.previousVersionId();
+      if (VALUE_CONSTRAINT.equals(entry.type()) && previous != null && pending.containsKey(previous)
+          && dependencies.computeIfAbsent(entry.id(), ignored -> new HashSet<>()).add(previous))
+        pending.merge(previous, 1, Integer::sum);
+    }
+    Queue<String> ready = new PriorityQueue<>();
+    pending.forEach((id, count) -> { if (count == 0) ready.add(id); });
+    Map<String, Integer> order = new HashMap<>();
+    while (!ready.isEmpty()) {
+      String id = ready.remove();
+      order.put(id, order.size());
+      for (String target : dependencies.getOrDefault(id, Set.of())) {
+        if (pending.merge(target, -1, Integer::sum) == 0) ready.add(target);
+      }
+    }
+    return order;
   }
+
   /**
    * Deletes the confirmed inventory. The inventory is repeated first, and an IllegalStateException says
    * that the repeat could not be completed. Nothing has been deleted by then, since a failure while
@@ -139,18 +187,38 @@ public final class RecursiveFolderDeletion {
    */
   public Outcome execute(String token) throws Exception {
     Inventory inventory = store.inventory();
-    Plan current = plan(inventory);
+    Checked checked = inspect(inventory);
+    Plan current = checked.plan();
     Map<String, Long> deleted = counts(current.counts().containsKey(VALUE_CONSTRAINT));
     if (token == null || !MessageDigest.isEqual(current.token().getBytes(StandardCharsets.UTF_8), token.getBytes(StandardCharsets.UTF_8)))
       return new Outcome("changed", deleted, inventory.entries().size(), Reason.CHANGED);
     if (!current.allowed()) return new Outcome("blocked", deleted, inventory.entries().size(), Reason.BLOCKED);
+    if (checked.constraintOrder().isEmpty()) return deleteMembers(inventory, checked, deleted, null);
+    // Do not let an unauthorized or stale confirmation lock anything. Once ALL batches are
+    // reserved, repeat the entire inventory to catch writes that beat the last reservation.
+    // Stop well before the artifact server's 30-minute abandoned-reservation timeout.
+    long deadline = System.nanoTime() + java.time.Duration.ofMinutes(25).toNanos();
+    try (Reservation ignored = store.reserveConstraints(checked.constraintOrder().keySet().stream().sorted().toList())) {
+      Inventory held = store.inventory();
+      Checked confirmed = inspect(held);
+      if (!current.token().equals(confirmed.plan().token()) || !confirmed.plan().allowed())
+        return new Outcome("changed", deleted, held.entries().size(), Reason.CHANGED);
+      return deleteMembers(held, confirmed, deleted, deadline);
+    }
+  }
+
+  private Outcome deleteMembers(Inventory inventory, Checked checked, Map<String, Long> deleted,
+                                @Nullable Long deadline) {
     Map<String, Integer> successors = successorsInside(inventory.entries());
     List<Entry> ordered = new ArrayList<>(inventory.entries());
     ordered.sort(Comparator.comparingInt(RecursiveFolderDeletion::rank)
-        .thenComparingInt(e -> successors.getOrDefault(e.id(), 0))
+        .thenComparingInt(e -> VALUE_CONSTRAINT.equals(e.type())
+            ? checked.constraintOrder().get(e.id()) : successors.getOrDefault(e.id(), 0))
         .thenComparing(Comparator.comparingInt(Entry::depth).reversed()).thenComparing(Entry::id));
     long remaining = ordered.size();
     for (Entry entry : ordered) {
+      if (deadline != null && System.nanoTime() - deadline >= 0)
+        return new Outcome("stopped", deleted, remaining, Reason.STOPPED);
       Step step;
       try { step = store.delete(entry); }
       catch (Exception e) {
@@ -175,6 +243,7 @@ public final class RecursiveFolderDeletion {
     entries.forEach(e -> byId.put(e.id(), e));
     Map<String, Integer> successors = new HashMap<>();
     for (Entry entry : entries) {
+      if (VALUE_CONSTRAINT.equals(entry.type())) continue; // ordered with binding dependencies
       // A corrupt, cyclic chain must not loop.
       Set<String> seen = new HashSet<>(Set.of(entry.id()));
       String previous = entry.previousVersionId();
