@@ -215,8 +215,12 @@ public final class RecursiveFolderResource extends AbstractResourceServerResourc
           }
         }
         boolean readable = permissions.userHasCapability(id, ResourceCapability.READ_RESOURCE);
-        boolean deletable = permissions.userHasCapability(id, ResourceCapability.DELETE_RESOURCE)
-            && c.requireCedarUser().has(deletePermission(node.getType()));
+        // A type with no delete permission here is never deletable. The plan then refuses it as an
+        // unknown type, before anything is deleted, rather than failing the request.
+        CedarPermission deletePermission = deletePermission(node.getType());
+        boolean deletable = deletePermission != null
+            && permissions.userHasCapability(id, ResourceCapability.DELETE_RESOURCE)
+            && c.requireCedarUser().has(deletePermission);
         String previousVersion = node instanceof FolderServerSchemaArtifact version && version.getPreviousVersion() != null
             ? version.getPreviousVersion().getId() : null;
         return new Entry(node.getId(), node.getName(), node.getType().getValue(), parent, index,
@@ -253,6 +257,11 @@ public final class RecursiveFolderResource extends AbstractResourceServerResourc
         if (expectedType == null) {
           throw new IllegalStateException("The entry " + expected.id() + " has the unknown type " + expected.type());
         }
+        // The plan blocks every tree that holds a value constraint, because no check can yet prove before
+        // deletion begins that nothing references it. Refuse here too, so a future change to the plan
+        // cannot delete one without that check. A value-constraint deletion must also remain subject to
+        // the definition-writes switch that guards its direct deletion.
+        if (expectedType == CedarResourceType.VALUE_CONSTRAINT) return new Step(false, Reason.ARTIFACT_REFUSED);
         var id = filesystemResourceId(expected.id(), expectedType);
         var node = folders.findResourceById(id);
         if (node == null || folders.findNodePathExtract(node).stream().noneMatch(p -> p.getId().equals(root))
@@ -277,14 +286,16 @@ public final class RecursiveFolderResource extends AbstractResourceServerResourc
         && a.graphRevision() == b.graphRevision() && a.readable() == b.readable() && a.deletable() == b.deletable()
         && a.protectedFolder() == b.protectedFolder();
   }
-  private static CedarPermission deletePermission(CedarResourceType type) {
+  /** The permission that deleting a resource of a type requires, or null for a type this operation does not know. */
+  private static @Nullable CedarPermission deletePermission(CedarResourceType type) {
     return switch (type) {
       case FOLDER -> CedarPermission.FOLDER_DELETE;
       case TEMPLATE -> CedarPermission.TEMPLATE_DELETE;
       case ELEMENT -> CedarPermission.TEMPLATE_ELEMENT_DELETE;
       case FIELD -> CedarPermission.TEMPLATE_FIELD_DELETE;
       case INSTANCE -> CedarPermission.TEMPLATE_INSTANCE_DELETE;
-      default -> throw new IllegalArgumentException("Unsupported resource type");
+      case VALUE_CONSTRAINT -> CedarPermission.VALUE_CONSTRAINT_DELETE;
+      default -> null;
     };
   }
 }

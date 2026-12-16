@@ -94,7 +94,8 @@ public class ArtifactServerUtil {
     /** A conditional PUT that publishes a draft, sent with If-Match. */
     PUBLISH("publish"),
     /** A POST that creates a successor draft whose pav:previousVersion identifies a published revision. */
-    SUCCESSOR("successor");
+    SUCCESSOR("successor"),
+    COPY("copy");
 
     private final String value;
 

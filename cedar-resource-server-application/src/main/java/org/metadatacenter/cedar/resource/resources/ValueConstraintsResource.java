@@ -60,7 +60,7 @@ import static org.metadatacenter.rest.assertion.GenericAssertions.LoggedIn;
  * on. With it on, a client can create a draft, replace a draft under If-Match, and change a draft's name
  * or description. A published value constraint is never changed, and its version, status and predecessor
  * are never changed by replacement. Only the version commands can publish or start a successor draft.
- * Copies, verbatim writes, OpenView and deletion remain unavailable. Reads, sharing and ownership transfer work whatever the switch says.
+ * Deletion requires the current revision and an authoritative reference check. Reads, sharing and ownership transfer work whatever the switch says.
  *
  * <p>JSON and YAML use the same reader, renderer and compact-read rules as the other schema artifacts.
  */
@@ -296,7 +296,7 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
   @Consumes(HttpConstants.CONTENT_TYPE_APPLICATION_MERGE_PATCH_JSON)
   @Produces(MediaType.APPLICATION_JSON)
   @Operation(summary = "Change the name or description of a value constraint", description = "Set schema:name and/or "
-      + "schema:description of a draft value constraint. Use the ETag returned by GET /value-constraints/{id}/details. "
+      + "schema:description of a draft value constraint. Use the ETag returned by GET /value-constraints/{id}. "
       + "A published value constraint can not be changed, and the OpenView state is not available for value "
       + "constraints. Refused with 403 unless the deployment enables value-constraint definition writes.",
       parameters = @Parameter(ref = "#/components/parameters/IfMatch"))
@@ -343,8 +343,22 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
   @DELETE
   @Timed
   @Path("/{id}")
-  // Refuse explicitly, but do not advertise an operation that cannot yet succeed.
-  @io.swagger.v3.oas.annotations.Hidden
+  @Operation(summary = "Delete an unused value constraint revision", tags = {"Value Constraints"},
+      description = "Requires delete access and If-Match. A saved dependency or successor prevents deletion.",
+      parameters = @Parameter(ref = "#/components/parameters/IfMatch"))
+  @ApiResponses({
+      @ApiResponse(responseCode = "202", description = "Deletion recorded. Content removal or cleanup is pending.",
+          content = @Content(schema = @Schema(ref = "#/components/schemas/ArtifactDeletionAccepted"))),
+      @ApiResponse(responseCode = "204", description = "Revision deleted"),
+      @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
+      @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
+      @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Deletion not permitted"),
+      @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Revision not found"),
+      @ApiResponse(responseCode = "409", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Revision in use"),
+      @ApiResponse(responseCode = "412", ref = "#/components/responses/PreconditionFailed"),
+      @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
+      @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
+  })
   public Response deleteValueConstraint(
       @Parameter(description = "Value constraint identifier.", required = true) @PathParam(PP_ID) String id)
       throws CedarException {
@@ -352,13 +366,11 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
     c.must(c.user()).be(LoggedIn);
     CedarValueConstraintId vid = valueConstraintId(id);
     c.must(c.user()).have(CedarPermission.VALUE_CONSTRAINT_DELETE);
-    userMustHaveCapabilityOnArtifact(c, vid, ResourceCapability.DELETE_RESOURCE);
-    return CedarResponse.status(CedarResponseStatus.CONFLICT)
-        .id(vid)
-        .errorKey(CedarErrorKey.VALUE_CONSTRAINT_NOT_DELETED)
-        .message("A value constraint can not be deleted until references to it can be checked authoritatively; "
-            + "nothing was changed")
-        .build();
+    if (!cedarConfig.getValueConstraintFeatures().isDefinitionWrites()) {
+      userMustHaveCapabilityOnArtifact(c, vid, ResourceCapability.DELETE_RESOURCE);
+      return writesDisabled(CedarErrorKey.VALUE_CONSTRAINT_NOT_DELETED);
+    }
+    return executeArtifactDelete(c, VALUE_CONSTRAINT, vid);
   }
 
   @GET

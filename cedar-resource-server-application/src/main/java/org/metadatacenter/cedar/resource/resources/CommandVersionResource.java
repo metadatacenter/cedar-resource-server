@@ -473,13 +473,22 @@ public class CommandVersionResource extends AbstractResourceServerResource {
     }
 
     String content = JsonMapper.STRICT_MAPPER.writeValueAsString(candidate);
+    if (versionProjectionService == null) {
+      throw new CedarProcessingException("Publication recovery is unavailable");
+    }
+    var recovery = versionProjectionService.publications();
+    String job = recovery.prepare(aid.getId(), draftEtag, newVersion.getValue());
     Response putResponse = ArtifactServerUtil.putValueConstraintPublicationToArtifactServer(aid, c, content,
         cedarConfig, draftEtag);
     if (putResponse.getStatus() != HttpStatus.SC_OK) {
+      // A definite rejection leaves nothing to project. A timeout or server error may hide a committed PUT.
+      if (putResponse.getStatus() >= 400 && putResponse.getStatus() < 500) recovery.discard(job);
       return putResponse;
     }
-    return recordValueConstraintPublication(c, aid, newVersion, putResponse.getEntity(),
+    Response published = recordValueConstraintPublication(c, aid, newVersion, putResponse.getEntity(),
         putResponse.getHeaderString(HttpHeaders.ETAG), report, undo);
+    recovery.discard(job);
+    return published;
   }
 
   private Response recordValueConstraintPublication(CedarRequestContext c, CedarUntypedSchemaArtifactId aid,
@@ -721,6 +730,10 @@ public class CommandVersionResource extends AbstractResourceServerResource {
 
           String artifactServerPostRequestBodyAsString = JsonMapper.STRICT_MAPPER.writeValueAsString(newDocument);
 
+          Response bindingRefusal = derivedBindingRefusal(c, artifactType, artifactServerPostRequestBodyAsString);
+          if (bindingRefusal != null) {
+            return bindingRefusal;
+          }
           String cleanupJob = artifactCreateCleanupService().prepare(artifactType, "draft", draftId);
           boolean stored = false;
           String storedId = draftId.map(CedarArtifactId::getId).orElse(null);

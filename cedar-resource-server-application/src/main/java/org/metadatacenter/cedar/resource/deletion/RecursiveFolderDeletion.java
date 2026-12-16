@@ -9,7 +9,9 @@ import org.jspecify.annotations.Nullable;
 /**
  * A fixed, optimistic deletion plan. Inventory is unfiltered; the public projection redacts unreadable
  * names/identifiers. A changed confirmation deletes nothing. Execution stops at the first failure and
- * reports partial progress: multiple databases cannot provide an atomic recursive delete.
+ * reports partial progress: multiple databases cannot provide an atomic recursive delete. A member whose
+ * safety cannot be established for the whole tree before deletion begins, such as a value constraint,
+ * blocks the entire plan, so nothing is deleted.
  */
 public final class RecursiveFolderDeletion {
   /** previousVersionId is the version this one was made from, or null when it has none. */
@@ -55,7 +57,15 @@ public final class RecursiveFolderDeletion {
     /** Must recheck permission, location and revision, then use revision-qualified deletion. */
     Step delete(Entry entry) throws Exception;
   }
-  private static final List<String> TYPES = List.of("folder", "template", "element", "field", "instance");
+  /** The type of a standalone value constraint. */
+  public static final String VALUE_CONSTRAINT = "value-constraint";
+  /**
+   * The types an inventory may hold. Any other type makes the inventory inconsistent, so a kind this
+   * class does not recognize can never be deleted by accident.
+   */
+  private static final List<String> TYPES = List.of("folder", "template", "element", "field", "instance", VALUE_CONSTRAINT);
+  /** The types every plan counts, including a plan for a folder that holds no value constraint. */
+  private static final List<String> COUNTED_TYPES = TYPES.subList(0, 5);
   private final Store store;
   private final String userId;
   private final String rootId;
@@ -74,13 +84,16 @@ public final class RecursiveFolderDeletion {
     if (!entries.containsKey(rootId)) throw new IllegalStateException("The selected folder no longer exists");
     Set<String> instances = new HashSet<>();
     entries.values().stream().filter(e -> e.type().equals("instance")).forEach(e -> instances.add(e.id()));
-    Map<String, Long> counts = counts();
+    Map<String, Long> counts = counts(entries.values().stream().anyMatch(e -> e.type().equals(VALUE_CONSTRAINT)));
     List<Item> items = new ArrayList<>();
     long restricted = 0, protectedFolders = 0, referenced = 0, blockedTemplates = 0, outsideCount = 0;
     TreeMap<String, List<String>> references = new TreeMap<>();
     for (Entry entry : entries.values()) {
       counts.compute(entry.type(), (k, v) -> v + 1);
-      if (!entry.deletable()) restricted++;
+      // An item the caller may delete but whose references cannot be proved absent is reported as an
+      // item this operation cannot delete. It is counted once, with the items the caller may not delete.
+      boolean deletable = entry.deletable() && !referencesUnproven(entry);
+      if (!deletable) restricted++;
       if (entry.protectedFolder()) protectedFolders++;
       long inside = 0, outside = 0;
       if (entry.type().equals("template")) {
@@ -98,7 +111,7 @@ public final class RecursiveFolderDeletion {
       items.add(new Item(entry.readable() ? entry.id() : null, entry.readable() ? entry.name() : null,
           entry.type(), entry.readable() && entries.containsKey(entry.parentId()) && entries.get(entry.parentId()).readable()
               ? entry.parentId() : null,
-          entry.depth(), entry.deletable(), entry.protectedFolder(), inside, outside));
+          entry.depth(), deletable, entry.protectedFolder(), inside, outside));
     }
     // Include topology, both revisions, authorization and the actual reference identifiers; counts
     // alone would not detect a same-size replacement or an instance moved outside the tree.
@@ -108,6 +121,18 @@ public final class RecursiveFolderDeletion {
         counts, items, restricted, protectedFolders, referenced, blockedTemplates, outsideCount);
   }
   /**
+   * Whether an item may still be referenced by an artifact the inventory cannot see. A saved field,
+   * element, template or other value constraint can pin an exact value-constraint revision, and so can
+   * an artifact the caller cannot read. The artifact server checks those references only when it
+   * deletes one revision, by which time other members of the tree would already be gone. No service
+   * yet answers the question for a whole tree before deletion begins, so every value constraint
+   * blocks a recursive deletion. Once such a check exists, its complete answer belongs in the
+   * inventory, and an unanswered or partial check must still block.
+   */
+  private static boolean referencesUnproven(Entry entry) {
+    return entry.type().equals(VALUE_CONSTRAINT);
+  }
+  /**
    * Deletes the confirmed inventory. The inventory is repeated first, and an IllegalStateException says
    * that the repeat could not be completed. Nothing has been deleted by then, since a failure while
    * deleting stops the deletion and is reported in the outcome.
@@ -115,13 +140,13 @@ public final class RecursiveFolderDeletion {
   public Outcome execute(String token) throws Exception {
     Inventory inventory = store.inventory();
     Plan current = plan(inventory);
-    Map<String, Long> deleted = counts();
+    Map<String, Long> deleted = counts(current.counts().containsKey(VALUE_CONSTRAINT));
     if (token == null || !MessageDigest.isEqual(current.token().getBytes(StandardCharsets.UTF_8), token.getBytes(StandardCharsets.UTF_8)))
       return new Outcome("changed", deleted, inventory.entries().size(), Reason.CHANGED);
     if (!current.allowed()) return new Outcome("blocked", deleted, inventory.entries().size(), Reason.BLOCKED);
     Map<String, Integer> successors = successorsInside(inventory.entries());
     List<Entry> ordered = new ArrayList<>(inventory.entries());
-    ordered.sort(Comparator.comparingInt((Entry e) -> e.type().equals("instance") ? 0 : e.type().equals("folder") ? 2 : 1)
+    ordered.sort(Comparator.comparingInt(RecursiveFolderDeletion::rank)
         .thenComparingInt(e -> successors.getOrDefault(e.id(), 0))
         .thenComparing(Comparator.comparingInt(Entry::depth).reversed()).thenComparing(Entry::id));
     long remaining = ordered.size();
@@ -160,9 +185,26 @@ public final class RecursiveFolderDeletion {
     }
     return successors;
   }
-  private static Map<String, Long> counts() {
+  /**
+   * The deletion order of a type. Instances go first, then the schema artifacts, then value
+   * constraints, which a schema artifact in the same tree may reference, and folders last.
+   */
+  private static int rank(Entry entry) {
+    return switch (entry.type()) {
+      case "instance" -> 0;
+      case VALUE_CONSTRAINT -> 2;
+      case "folder" -> 3;
+      default -> 1;
+    };
+  }
+  /**
+   * A zero count for each type. A folder that holds no value constraint keeps the counts it had before
+   * value constraints existed.
+   */
+  private static Map<String, Long> counts(boolean valueConstraints) {
     Map<String, Long> result = new LinkedHashMap<>();
-    TYPES.forEach(t -> result.put(t, 0L));
+    COUNTED_TYPES.forEach(t -> result.put(t, 0L));
+    if (valueConstraints) result.put(VALUE_CONSTRAINT, 0L);
     return result;
   }
 }

@@ -121,6 +121,10 @@ public class ValueConstraintsResourceTest {
     strangerAuth = TestAuthUtil.getTestUser2AuthHeader(cedarConfig);
     EmbeddedCedarNeo4j.seed(cedarConfig);
 
+    AbstractResourceServerResource.injectArtifactDeletionCompletionService(
+        new org.metadatacenter.cedar.resource.deletion.ArtifactDeletionCompletionService(cedarConfig,
+            org.metadatacenter.bridge.CedarDataServices.getInstance().getNeoUserService(),
+            new NoOpNodeIndexingService(cedarConfig)));
     AbstractResourceServerResource.injectServices(
         new NoOpNodeIndexingService(cedarConfig),
         new IndexUtils(cedarConfig).getNodeSearchingService(),
@@ -560,7 +564,7 @@ public class ValueConstraintsResourceTest {
   // Lifecycle: publication only through its own route, successors only from an exact published revision
 
   @Test
-  public void aDraftIsNeitherPublishedThroughAFieldRouteNorDraftedNorCopied() throws Exception {
+  public void aDraftIsNeitherPublishedThroughAFieldRouteNorDrafted() throws Exception {
     definitionWrites(true);
     String id = createdValueConstraint("Lifecycle route fixture");
     String before = storedState(id);
@@ -576,13 +580,62 @@ public class ValueConstraintsResourceTest {
         ownerAuth, null, JSON, JSON);
     Assertions.assertEquals(400, draft.statusCode(), draft.body());
 
-    HttpResponse<String> copy = send("POST", "/command/copy-artifact-to-folder",
-        "{\"@id\": \"" + id + "\", \"targetFolderId\": \"" + homeFolderId.getId() + "\", \"nameTemplate\": \"Copy of {{name}}\"}",
-        ownerAuth, null, JSON, JSON);
-    Assertions.assertEquals(400, copy.statusCode(), copy.body());
-
     Assertions.assertEquals(writes, WRITES.size(), "a lifecycle command reached the artifact server: " + WRITES);
     Assertions.assertEquals(before, storedState(id));
+  }
+
+  @Test
+  public void interruptedPublicationIsRecoveredOnceWithoutPublishingOrOverwritingACompetingEdit() throws Exception {
+    definitionWrites(true);
+    var recovery = AbstractResourceServerResource.versionProjectionService.publications();
+    var context = CedarRequestContextFactory.fromUser(TestAuthUtil.getTestUser2(cedarConfig));
+    String id = createdValueConstraint("Interrupted publication");
+    String job = recovery.prepare(id, etagOf(id), "1.2.2");
+    var aid = CedarValueConstraintId.build(id);
+    int writes = WRITES.size();
+    makePublicationDue(job);
+    recovery.resume(cedarConfig, context);
+    Assertions.assertEquals("bibo:draft", ((org.metadatacenter.model.folderserver.basic.FolderServerSchemaArtifact)
+        ownerFolderSession.findArtifactById(aid)).getPublicationStatus().getValue());
+    STORED.get(id).put("bibo:status", "bibo:published").put("pav:version", "1.2.2")
+        .put("oslc:modifiedBy", TestAuthUtil.getTestUser1(cedarConfig).getId())
+        .put("pav:lastUpdatedOn", "2026-12-01T01:02:03Z");
+    REVISION_OF.compute(id, (key, old) -> old + 1);
+    makePublicationDue(job);
+    recovery.resume(cedarConfig, context);
+    recovery.resume(cedarConfig, context);
+    var graph = (org.metadatacenter.model.folderserver.basic.FolderServerSchemaArtifact)
+        ownerFolderSession.findArtifactById(aid);
+    Assertions.assertEquals("bibo:published", graph.getPublicationStatus().getValue());
+    Assertions.assertEquals("1.2.2", graph.getVersion().getValue());
+    Assertions.assertEquals(TestAuthUtil.getTestUser1(cedarConfig).getId(), graph.getLastUpdatedBy());
+    Assertions.assertEquals(writes, WRITES.size());
+    try (var driver = org.metadatacenter.server.neo4j.Neo4jDrivers.open(cedarConfig);
+         var session = driver.session()) {
+      var row = session.run("OPTIONAL MATCH (p:CedarVersionProjection {resourceId:$id}) "
+          + "OPTIONAL MATCH (j:CedarValueConstraintPublication {job:$job}) "
+          + "RETURN count(p) AS projections, count(j) AS outstanding", Map.of("id", id, "job", job)).single();
+      Assertions.assertEquals(1, row.get("projections").asInt());
+      Assertions.assertEquals(0, row.get("outstanding").asInt());
+    }
+
+    String other = createdValueConstraint("Another editor won");
+    String rejected = recovery.prepare(other, etagOf(other), "1.2.2");
+    STORED.get(other).put("schema:description", "A concurrent draft edit");
+    REVISION_OF.compute(other, (key, old) -> old + 1);
+    makePublicationDue(rejected);
+    recovery.resume(cedarConfig, context);
+    var competing = (org.metadatacenter.model.folderserver.basic.FolderServerSchemaArtifact)
+        ownerFolderSession.findArtifactById(CedarValueConstraintId.build(other));
+    Assertions.assertEquals("bibo:draft", competing.getPublicationStatus().getValue());
+  }
+
+  private static void makePublicationDue(String job) {
+    try (var driver = org.metadatacenter.server.neo4j.Neo4jDrivers.open(cedarConfig);
+         var session = driver.session()) {
+      session.run("MATCH (j:CedarValueConstraintPublication {job:$job}) SET j.due=0 RETURN j.job",
+          Map.of("job", job)).single();
+    }
   }
 
   @Test
@@ -669,20 +722,26 @@ public class ValueConstraintsResourceTest {
   }
 
   @Test
-  public void deletionIsRefusedAndChangesNothing() throws Exception {
+  public void deletionRequiresAuthorizationEnabledWritesAndTheCurrentTag() throws Exception {
     definitionWrites(true);
     String id = createdValueConstraint("Deletion fixture");
     String before = storedState(id);
     int writes = WRITES.size();
 
-    HttpResponse<String> refused = send("DELETE", path(id), null, ownerAuth, etagOf(id), null, JSON);
-    assertRefused(refused, 409, "valueConstraintNotDeleted");
+    String tag = etagOf(id);
+    definitionWrites(false);
+    assertRefused(send("DELETE", path(id), null, ownerAuth, tag, null, JSON), 403, "valueConstraintNotDeleted");
+    definitionWrites(true);
+    Assertions.assertEquals(428, send("DELETE", path(id), null, ownerAuth, null, null, JSON).statusCode());
+    Assertions.assertEquals(412, send("DELETE", path(id), null, ownerAuth, "\"9999999\"", null, JSON).statusCode());
     int stranger = send("DELETE", path(id), null, strangerAuth, etagOf(id), null, JSON).statusCode();
     Assertions.assertTrue(Set.of(403, 404).contains(stranger), "a stranger's delete answered " + stranger);
 
     Assertions.assertEquals(writes, WRITES.size(), "a deletion reached the artifact server: " + WRITES);
     Assertions.assertEquals(before, storedState(id));
     Assertions.assertNotNull(ownerFolderSession.findArtifactById(CedarValueConstraintId.build(id)));
+    Assertions.assertEquals(204, send("DELETE", path(id), null, ownerAuth, tag, null, JSON).statusCode());
+    Assertions.assertNull(ownerFolderSession.findArtifactById(CedarValueConstraintId.build(id)));
   }
 
   // Fixtures

@@ -18,11 +18,9 @@ import org.apache.hc.core5.http.Header;
 import org.apache.hc.core5.http.HttpEntity;
 import org.apache.hc.core5.http.ClassicHttpResponse;
 import org.apache.hc.core5.http.HttpStatus;
-import org.apache.hc.core5.http.ParseException;
 import org.apache.hc.core5.http.io.entity.EntityUtils;
 import org.metadatacenter.util.http.CedarError;
 import org.metadatacenter.util.artifact.ArtifactDocument;
-import org.metadatacenter.bridge.CedarDataServices;
 import org.metadatacenter.config.CedarConfig;
 import org.metadatacenter.constant.LinkedData;
 import org.metadatacenter.error.CedarErrorKey;
@@ -42,13 +40,10 @@ import org.metadatacenter.rest.context.CedarRequestContext;
 import org.metadatacenter.server.FolderServiceSession;
 import org.metadatacenter.server.RevisionConflictException;
 import org.metadatacenter.server.RevisionPrecondition;
-import org.metadatacenter.server.ResourcePermissionServiceSession;
 import org.metadatacenter.server.SiblingNameConflictException;
 import org.metadatacenter.server.VersionedResource;
-import org.metadatacenter.server.VersionedResourcePermissions;
 import org.metadatacenter.server.resource.ArtifactCopyOperations;
 import org.metadatacenter.server.result.BackendCallResult;
-import org.metadatacenter.server.security.model.auth.CedarNodePermissionsWithExtract;
 import org.metadatacenter.server.security.model.auth.CedarPermission;
 import org.metadatacenter.server.security.model.permission.resource.ResourceCapability;
 import org.metadatacenter.util.ModelUtil;
@@ -68,7 +63,6 @@ import jakarta.ws.rs.Produces;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
-import jakarta.ws.rs.core.UriBuilder;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -97,7 +91,7 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
   @POST
   @Timed
   @Path("/copy-artifact-to-folder")
-  @Operation(summary = "Copy artifact", description = "Copy artifact to a given folder. A copy of the given artifact will be created in the given folder, "
+  @Operation(summary = "Copy artifact", description = "Copy an artifact to a folder. A value constraint starts a separate draft series at 0.0.1. A bound schema requires read access to each source revision. A copy is created in the given folder, "
           + "with a new name. Only artifacts (fields, elements, templates, instances) can be copied. The caller may "
           + "choose the copy's identifier in copyId; an identifier already in use is refused with 409 before "
           + "anything is written, so repeating a copy whose answer was lost cannot make a second one.",
@@ -165,11 +159,9 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
     CedarPermission permission2 = null;
     switch (resourceType) {
       case VALUE_CONSTRAINT:
-        c.must(c.user()).have(CedarPermission.VALUE_CONSTRAINT_READ);
-        return CedarResponse.badRequest()
-            .errorKey(CedarErrorKey.INVALID_ARTIFACT_TYPE)
-            .message("Copying a value constraint is not available")
-            .build();
+        permission1 = CedarPermission.VALUE_CONSTRAINT_READ;
+        permission2 = CedarPermission.VALUE_CONSTRAINT_CREATE;
+        break;
       case FIELD:
         permission1 = CedarPermission.TEMPLATE_FIELD_READ;
         permission2 = CedarPermission.TEMPLATE_FIELD_CREATE;
@@ -207,11 +199,34 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
     userMustHaveCapabilityOnFolder(c, targetFolderId,
         org.metadatacenter.server.security.model.permission.resource.ResourceCapability.COPY_INTO_FOLDER);
 
+    // A copy of a value constraint is a definition write. It is refused while the deployment disables
+    // them, and it never accepts the resource server's internal artifact-server parameters from a caller.
+    boolean valueConstraint = resourceType == CedarResourceType.VALUE_CONSTRAINT;
+    if (valueConstraint) {
+      Response internal = ValueConstraintCopy.callerParameterRefusal(
+          uriInfo == null ? null : uriInfo.getQueryParameters(), id);
+      if (internal != null) {
+        return internal;
+      }
+      Response writesDisabled = ValueConstraintLifecycle.writesDisabledRefusal(
+          cedarConfig.getValueConstraintFeatures().isDefinitionWrites(), CedarErrorKey.VALUE_CONSTRAINT_NOT_CREATED);
+      if (writesDisabled != null) {
+        return writesDisabled;
+      }
+    }
+
     // A copy at the identity the caller chose can be looked up when the answer is lost, and a repeat of
     // the request finds the identity taken instead of making a second copy.
     Optional<CedarArtifactId> copyId = Optional.empty();
     if (!copyIdParam.isEmpty()) {
       copyId = Optional.of(suppliedArtifactIdentity(COPY_ID, presentValue(copyIdParam), resourceType));
+      if (valueConstraint) {
+        Response malformed = ValueConstraintCopy.copyIdRefusal(
+            linkedDataUtil.getLinkedDataId(CedarResourceType.VALUE_CONSTRAINT, ""), copyId.get().getId());
+        if (malformed != null) {
+          return malformed;
+        }
+      }
       Response occupied = occupiedIdentityRefusal(c, resourceType, copyId.get());
       if (occupied != null) {
         return occupied;
@@ -259,6 +274,13 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
         ((ObjectNode) jsonNode).put(BIBO_STATUS, BiboStatus.DRAFT.getValue());
         ((ObjectNode) jsonNode).remove(PAV_PREVIOUS_VERSION);
       }
+      if (valueConstraint) {
+        if (ValueConstraintCopy.hasReferenceOperand(jsonNode)) {
+          return ValueConstraintCopy.referenceOperandRefusal(id);
+        }
+        // Whether the source is a draft or published, the copy is the first draft of its own series.
+        ValueConstraintCopy.freshSeries((ObjectNode) jsonNode);
+      }
       if (jsonNode.get(SCHEMA_ORG_IDENTIFIER) != null) {
         String schemaId = jsonNode.get(SCHEMA_ORG_IDENTIFIER).asText();
         // Since we are creating a copy, we remove the schema:identifier to avoid confusion with the original artifact
@@ -272,6 +294,17 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
       throw e;
     } catch (Exception e) {
       throw new CedarProcessingException(e);
+    }
+
+    // A copied binding is a new use of each revision it references. The stored rules are authorized as a
+    // new binding write for this caller before anything is written, and only then does the request to the
+    // artifact server carry the resource server's own binding parameter.
+    if (SchemaBindingWrite.schema(resourceType) && originalDocument.contains("\"_valueConstraintRef\"")) {
+      Response internal = ValueConstraintCopy.callerParameterRefusal(
+          uriInfo == null ? null : uriInfo.getQueryParameters(), id);
+      if (internal != null) return internal;
+      Response refusal = derivedBindingRefusal(c, resourceType, originalDocument);
+      if (refusal != null) return refusal;
     }
 
     AtomicReference<Undo> undo = new AtomicReference<>();
@@ -291,15 +324,17 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
   private Response copyThenRegister(CedarRequestContext c, CedarResourceType resourceType,
                                     CedarArtifactId sourceArtifactId, CedarFolderId targetFolderId,
                                     Optional<CedarArtifactId> copyId, String originalDocument,
-                                    FolderServiceSession folderSession, AtomicReference<Undo> undo)
+                                    FolderServiceSession folderSession,
+                                    AtomicReference<Undo> undo)
       throws CedarException {
     String cleanupJob = artifactCreateCleanupService().prepare(resourceType, "copy", copyId);
     boolean stored = false;
     String storedId = copyId.map(CedarArtifactId::getId).orElse(null);
     boolean registered = false;
     try {
-      ClassicHttpResponse templateProxyResponse =
-          sendCreateToArtifactServer(c, resourceType, copyId, originalDocument, cleanupJob);
+      ClassicHttpResponse templateProxyResponse = sendCreateToArtifactServer(c, resourceType, copyId,
+          originalDocument, cleanupJob, resourceType == CedarResourceType.VALUE_CONSTRAINT
+              ? org.metadatacenter.cedar.resource.artifact.ArtifactServerUtil.ValueConstraintTransition.COPY : null);
       ProxyUtil.proxyResponseHeaders(templateProxyResponse, response);
 
       int statusCode = templateProxyResponse.getCode();

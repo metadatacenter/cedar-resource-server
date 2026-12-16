@@ -2,8 +2,6 @@ package org.metadatacenter.cedar.resource.resources;
 
 import static org.metadatacenter.rest.assertion.GenericAssertions.LoggedIn;
 import static org.metadatacenter.model.ModelNodeNames.*;
-import jakarta.ws.rs.Produces;
-import jakarta.ws.rs.Path;
 import jakarta.ws.rs.POST;
 import org.metadatacenter.server.VersionedResourcePermissions;
 import org.metadatacenter.server.VersionedResource;
@@ -19,21 +17,8 @@ import org.metadatacenter.exception.CedarProcessingException;
 import org.metadatacenter.exception.CedarObjectNotFoundException;
 import org.metadatacenter.exception.CedarException;
 import org.metadatacenter.exception.CedarBackendException;
-import org.metadatacenter.error.CedarErrorType;
-import org.metadatacenter.constant.LinkedData;
-import org.metadatacenter.util.artifact.ArtifactDocument;
 import org.metadatacenter.util.http.CedarError;
-import org.apache.hc.core5.http.Header;
-import io.swagger.v3.oas.annotations.tags.Tag;
-import io.swagger.v3.oas.annotations.security.SecurityRequirement;
-import io.swagger.v3.oas.annotations.responses.ApiResponses;
-import io.swagger.v3.oas.annotations.responses.ApiResponse;
-import io.swagger.v3.oas.annotations.parameters.RequestBody;
-import io.swagger.v3.oas.annotations.Parameter;
-import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.media.Content;
-import io.swagger.v3.oas.annotations.Operation;
-import com.codahale.metrics.annotation.Timed;
 import java.util.Locale;
 
 import org.metadatacenter.server.ArtifactGraphUpdateResult;
@@ -48,7 +33,6 @@ import org.apache.hc.core5.http.ParseException;
 import org.apache.hc.core5.http.io.entity.EntityUtils;
 import org.metadatacenter.bridge.CedarDataServices;
 import org.metadatacenter.bridge.GraphDbPermissionReader;
-import org.metadatacenter.bridge.PathInfoBuilder;
 import org.metadatacenter.cedar.resource.artifact.ArtifactServerRefusal;
 import org.metadatacenter.cedar.resource.artifact.ArtifactServerUtil;
 import org.metadatacenter.cedar.resource.deletion.ArtifactDeletionCompletionService;
@@ -73,8 +57,6 @@ import org.metadatacenter.model.folderserver.extract.FolderServerArtifactExtract
 import org.metadatacenter.model.folderserver.extract.FolderServerResourceExtract;
 import org.metadatacenter.model.folderserver.report.FolderServerArtifactReport;
 import org.metadatacenter.model.request.NodeListQueryType;
-import org.metadatacenter.model.request.NodeListRequest;
-import org.metadatacenter.model.response.FolderServerNodeListResponse;
 import org.metadatacenter.operation.CedarOperations;
 import org.metadatacenter.proxy.ArtifactProxy;
 import org.metadatacenter.rest.assertion.noun.CedarInPlaceParameter;
@@ -90,7 +72,6 @@ import org.metadatacenter.server.search.elasticsearch.service.NodeIndexingServic
 import org.metadatacenter.server.search.elasticsearch.service.NodeSearchingService;
 import org.metadatacenter.server.search.permission.SearchPermissionEnqueueService;
 import org.metadatacenter.server.search.util.InclusionSubgraphUtil;
-import org.metadatacenter.server.security.model.auth.CedarNodePermissionsWithExtract;
 import org.metadatacenter.server.security.model.auth.CedarPermission;
 import org.metadatacenter.server.security.model.permission.category.CategoryCapability;
 import org.metadatacenter.server.security.model.permission.resource.ResourceCapability;
@@ -400,9 +381,10 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
                                                            String cleanupJob,
                                                            ArtifactServerUtil.@Nullable ValueConstraintTransition transition)
       throws CedarProcessingException {
-    if (transition != null && (transition != ArtifactServerUtil.ValueConstraintTransition.SUCCESSOR
-        || resourceType != CedarResourceType.VALUE_CONSTRAINT || identity.isPresent())) {
-      throw new IllegalArgumentException("Only a value-constraint successor is created with a transition, by POST");
+    if (transition != null && (resourceType != CedarResourceType.VALUE_CONSTRAINT
+        || (transition != ArtifactServerUtil.ValueConstraintTransition.COPY
+        && (transition != ArtifactServerUtil.ValueConstraintTransition.SUCCESSOR || identity.isPresent())))) {
+      throw new IllegalArgumentException("Only a copy or a minted value-constraint successor can use a create transition");
     }
     ArtifactServiceClient client = new ArtifactServiceClient(cedarConfig);
     try {
@@ -411,9 +393,9 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
         if (transition != null) {
           url = ArtifactServerUtil.withValueConstraintTransition(url, transition);
         }
-        return client.post(url, context, content);
+        return client.post(bindingTarget(url, resourceType, content), context, content);
       }
-      return putCreate(client, context, resourceType, identity.get(), content, cleanupJob);
+      return putCreate(client, context, resourceType, identity.get(), content, cleanupJob, transition);
     } catch (ArtifactRequestNotSentException notSent) {
       artifactCreateCleanupService().notSent(cleanupJob);
       throw notSent;
@@ -423,10 +405,13 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
   /** A create at the identity its caller chose, which is read back when the create's answer is lost. */
   private ClassicHttpResponse putCreate(ArtifactServiceClient client, CedarRequestContext context,
                                         CedarResourceType resourceType, CedarArtifactId identity, String content,
-                                        String cleanupJob) throws CedarProcessingException {
+                                        String cleanupJob, ArtifactServerUtil.@Nullable ValueConstraintTransition transition)
+      throws CedarProcessingException {
     String url = microserviceUrlUtil.getArtifact().getArtifactTypeWithId(resourceType, identity);
+    String target = transition == null ? bindingTarget(url, resourceType, content)
+        : ArtifactServerUtil.withValueConstraintTransition(url, transition);
     try {
-      return client.put(url, context, content, null);
+      return client.put(target, context, content, null);
     } catch (ArtifactRequestNotSentException notSent) {
       // Nothing reached the artifact server, so there is nothing to read back.
       throw notSent;
@@ -511,37 +496,45 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     return ArtifactYamlTranscoder.isYaml(httpHeaders.getMediaType()) ? body : artifactRequestBodyAsJson(body, kind);
   }
 
-  private SchemaBindingWrite bindingWrite(CedarRequestContext context) {
-    return new SchemaBindingWrite(id -> {
-      String collection = linkedDataUtil.getLinkedDataId(CedarResourceType.VALUE_CONSTRAINT, "");
-      if (!id.startsWith(collection) || !id.substring(collection.length()).matches(
-          "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")) return null;
-      var vid = org.metadatacenter.id.CedarValueConstraintId.build(id);
-      try {
-        context.must(context.user()).have(CedarPermission.VALUE_CONSTRAINT_READ);
-        if (!dataServices.getResourcePermissionServiceSession(context)
-            .userHasCapability(vid, ResourceCapability.READ_RESOURCE)) return null;
-      } catch (org.metadatacenter.rest.exception.CedarAssertionException hidden) {
-        return null;
-      }
-      String url = microserviceUrlUtil.getArtifact().getArtifactTypeWithId(CedarResourceType.VALUE_CONSTRAINT, vid);
-      try (ClassicHttpResponse result = new ArtifactServiceClient(cedarConfig).get(url, context,
-          org.metadatacenter.util.http.HttpTimeouts.INTERACTIVE.withoutRedirects())) {
-        if (result.getCode() == 403 || result.getCode() == 404) return null;
-        if (result.getCode() != 200 || result.getEntity() == null) throw SchemaBindingWrite.unavailable();
-        byte[] bytes = result.getEntity().getContent().readNBytes(2 * 1024 * 1024 + 1);
-        if (bytes.length > 2 * 1024 * 1024) throw SchemaBindingWrite.unavailable();
-        if (JsonMapper.STRICT_MAPPER.readTree(bytes) instanceof ObjectNode definition) return definition;
-        throw SchemaBindingWrite.unavailable();
-      }
-    });
+  protected final SchemaBindingWrite bindingWrite(CedarRequestContext c) {
+    String collection = linkedDataUtil.getLinkedDataId(CedarResourceType.VALUE_CONSTRAINT, "");
+    return new SchemaBindingWrite(new ValueConstraintCommandSource(collection,
+        vid -> {
+          try {
+            c.must(c.user()).have(CedarPermission.VALUE_CONSTRAINT_READ);
+          } catch (org.metadatacenter.rest.exception.CedarAssertionException hidden) {
+            return false;
+          }
+          return dataServices.getResourcePermissionServiceSession(c)
+              .userHasCapability(vid, ResourceCapability.READ_RESOURCE);
+        },
+        vid -> {
+          String url = microserviceUrlUtil.getArtifact().getArtifactTypeWithId(CedarResourceType.VALUE_CONSTRAINT, vid);
+          try (ClassicHttpResponse result = new ArtifactServiceClient(cedarConfig).get(url, c,
+              org.metadatacenter.util.http.HttpTimeouts.INTERACTIVE.withoutRedirects())) {
+            HttpEntity entity = result.getEntity();
+            return new ValueConstraintCommandSource.Answer(result.getCode(), entity == null ? null
+                : entity.getContent().readNBytes(ValueConstraintCommandSource.MAX_BYTES + 1));
+          }
+        }));
   }
 
-  // Only the service-to-service routes below opt into a new binding. A generic copy, import or
-  // request query parameter cannot opt another path in. Storage independently checks every rule.
+  /** A copy or successor is a new use, even if the actor can read the original schema's snapshot. */
+  protected final @Nullable Response derivedBindingRefusal(CedarRequestContext context, CedarResourceType type,
+                                                            String content) {
+    if (!SchemaBindingWrite.schema(type) || !content.contains("\"_valueConstraintRef\"")) return null;
+    try {
+      bindingWrite(context).prepare(type, content, false, cedarConfig.getValueConstraintFeatures().isBindingWrites(), null);
+      return null;
+    } catch (SchemaBindingWrite.Refusal refusal) {
+      return refusal.response;
+    }
+  }
+
+  // Only called after the write, copy or draft path has checked the exact sources under this caller.
   private static String bindingTarget(String url, CedarResourceType type, String content) {
     if (!SchemaBindingWrite.schema(type) || !content.contains("\"_valueConstraintRef\"")) return url;
-    return url + (url.contains("?") ? "&" : "?") + "resolveBindings=true";
+    return ValueConstraintCopy.withResolvedBindings(url);
   }
 
   // Proxy methods for artifact types

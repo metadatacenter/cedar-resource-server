@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import java.util.*;
 import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.*;
@@ -200,6 +201,79 @@ class RecursiveFolderDeletionTest {
     var service = new RecursiveFolderDeletion(store, "user", "root");
     assertEquals("completed", service.execute(service.plan().token()).status());
     assertEquals(List.of("draft", "root"), store.removed);
+  }
+  // Value constraints. No service can yet prove, for a whole tree and before deletion begins, that no
+  // saved artifact references a value-constraint revision, so any value constraint blocks the plan.
+
+  private static final Entry CONSTRAINT = entry("constraint", VALUE_CONSTRAINT, "sub", 2);
+
+  @ParameterizedTest(name = "value constraint at depth {0}")
+  @ValueSource(ints = {1, 2, 5})
+  void aValueConstraintAnywhereRefusesTheWholeTreeBeforeAnythingIsDeleted(int depth) throws Exception {
+    Fake store = new Fake();
+    Entry constraint = entry("constraint", VALUE_CONSTRAINT, depth == 1 ? "root" : "sub", depth);
+    store.current = new Inventory(List.of(ROOT, SUB, TEMPLATE, INSTANCE, constraint), store.current.references());
+    var service = new RecursiveFolderDeletion(store, "user", "root");
+    Plan plan = service.plan();
+    assertFalse(plan.allowed());
+    assertEquals(1, plan.restrictedItems());
+    assertEquals(0, plan.protectedFolders()); assertEquals(0, plan.templatesWithOutsideInstances());
+    Item item = plan.items().stream().filter(i -> i.type().equals(VALUE_CONSTRAINT)).findFirst().orElseThrow();
+    assertEquals("constraint", item.id()); assertFalse(item.deletable());
+    assertTrue(plan.items().stream().filter(i -> !i.type().equals(VALUE_CONSTRAINT)).allMatch(Item::deletable),
+        "the other members stay deletable, so only the value constraint is reported as the blocker");
+    Outcome outcome = service.execute(plan.token());
+    assertEquals("blocked", outcome.status()); assertEquals(Reason.BLOCKED.code(), outcome.code());
+    assertEquals(5, outcome.remaining());
+    assertTrue(store.removed.isEmpty(), "the instance, which would go first, must survive too");
+    assertTrue(outcome.deleted().values().stream().allMatch(n -> n == 0));
+  }
+  @Test void valueConstraintsAreCountedUnderTheirOwnType() throws Exception {
+    Fake store = new Fake();
+    store.current = new Inventory(List.of(ROOT, SUB, CONSTRAINT, entry("successor", VALUE_CONSTRAINT, "root", 1)), Map.of());
+    Plan plan = new RecursiveFolderDeletion(store, "user", "root").plan();
+    assertEquals(Map.of("folder", 2L, "template", 0L, "element", 0L, "field", 0L, "instance", 0L,
+        VALUE_CONSTRAINT, 2L), plan.counts());
+    assertEquals(2, plan.restrictedItems(), "each value constraint is one blocker");
+  }
+  @Test void aFolderWithoutValueConstraintsKeepsItsLegacyCounts() throws Exception {
+    Fake store = new Fake(); var service = new RecursiveFolderDeletion(store, "user", "root");
+    Plan plan = service.plan();
+    assertEquals(List.of("folder", "template", "element", "field", "instance"), List.copyOf(plan.counts().keySet()));
+    Outcome outcome = service.execute(plan.token());
+    assertEquals(List.of("folder", "template", "element", "field", "instance"), List.copyOf(outcome.deleted().keySet()));
+  }
+  @ParameterizedTest(name = "caller may delete it: {0}")
+  @ValueSource(booleans = {true, false})
+  void aHiddenValueConstraintBlocksOnceWithoutRevealingItsIdentity(boolean deletable) throws Exception {
+    Fake store = new Fake();
+    var hidden = new Entry("private-constraint", "Private constraint", VALUE_CONSTRAINT, "sub", 2, 1, "\"1\"",
+        false, deletable, false, null);
+    store.current = new Inventory(List.of(ROOT, SUB, hidden), Map.of());
+    var service = new RecursiveFolderDeletion(store, "user", "root");
+    Plan plan = service.plan();
+    assertFalse(plan.allowed()); assertEquals(1, plan.restrictedItems());
+    Item item = plan.items().stream().filter(i -> i.type().equals(VALUE_CONSTRAINT)).findFirst().orElseThrow();
+    assertNull(item.id()); assertNull(item.name()); assertNull(item.parentId());
+    assertEquals(0, item.instancesInside()); assertEquals(0, item.instancesOutside());
+    assertFalse(plan.toString().contains("private-constraint")); assertFalse(plan.toString().contains("Private constraint"));
+    assertEquals("blocked", service.execute(plan.token()).status()); assertTrue(store.removed.isEmpty());
+  }
+  @Test void aValueConstraintAddedAfterConfirmationIsRefusedAndThenBlocks() throws Exception {
+    Fake store = new Fake(); var service = new RecursiveFolderDeletion(store, "user", "root");
+    String token = service.plan().token();
+    store.current = new Inventory(List.of(ROOT, SUB, TEMPLATE, INSTANCE, CONSTRAINT), store.current.references());
+    assertEquals("changed", service.execute(token).status()); assertTrue(store.removed.isEmpty());
+    assertEquals("blocked", service.execute(service.plan().token()).status()); assertTrue(store.removed.isEmpty());
+  }
+  /** Experimental spellings of the type, and any other unknown type, make the inventory inconsistent. */
+  @ParameterizedTest(name = "type {0}")
+  @ValueSource(strings = {"value-domain", "valueDomain", "ValueConstraint", "value-constraints", ""})
+  void anUnrecognizedTypeFailsClosed(String type) {
+    Fake store = new Fake();
+    store.current = new Inventory(List.of(ROOT, entry("unknown", type, "root", 1)), Map.of());
+    assertThrows(IllegalStateException.class, () -> new RecursiveFolderDeletion(store, "user", "root").plan());
+    assertTrue(store.removed.isEmpty());
   }
   @Test void aCyclicVersionChainStillOrdersAndDeletesEverything() throws Exception {
     Fake store = new Fake();

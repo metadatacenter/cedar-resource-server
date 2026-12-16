@@ -56,12 +56,24 @@ paths:
       - Service
   /artifact-conversions:
     post:
-      description: Convert the resource supplied in the request body to the requested
-        output format.
+      description: "Convert the resource supplied in the request body to the requested\
+        \ output format. Nothing is stored. A standalone value constraint can be sent\
+        \ as JSON, or as YAML in the full or minimal form; the compact form is refused.\
+        \ It is read with the same rules as a create and can be converted to JSON-LD,\
+        \ JSON, or full or compact YAML, chosen by format and compact, or by the Accept\
+        \ header when format is absent. It has no RDF form. Converting it requires\
+        \ the value-constraint read permission. A field, element or template that\
+        \ holds a value-constraint binding is converted only when every binding identifies\
+        \ a published revision the caller can read, at exactly the stated version,\
+        \ and its effective rules match that revision. A missing and an unreadable\
+        \ revision are refused alike. A verified JSON schema with bindings also supports\
+        \ full or compact YAML output. Any other artifact is converted as before and\
+        \ must be JSON."
       operationId: convertResource
       parameters:
-      - description: "Output format type to display the content of the template instance.\
-          \ The allowed values are: 'jsonld', 'json', 'rdf-nquad'"
+      - description: "Output format. The allowed values are: 'jsonld', 'json', 'rdf-nquad',\
+          \ and 'yaml' for a value constraint or a bound schema. A value constraint\
+          \ has no 'rdf-nquad' form."
         in: query
         name: format
         schema:
@@ -70,12 +82,27 @@ paths:
           - jsonld
           - json
           - rdf-nquad
+          - yaml
+      - description: Produce compact YAML for a value constraint or bound schema.
+          Requires YAML output.
+        in: query
+        name: compact
+        schema:
+          type: boolean
       requestBody:
         content:
           application/json:
             schema:
               $ref: "#/components/schemas/ArtifactDocument"
-        description: The artifact to convert
+          application/x-yaml:
+            schema:
+              type: string
+              description: A value constraint in the full or minimal YAML form.
+          application/yaml:
+            schema:
+              type: string
+              description: A value constraint in the full or minimal YAML form.
+        description: The artifact to convert. YAML is accepted only for a value constraint.
         required: true
       responses:
         "200":
@@ -87,16 +114,38 @@ paths:
               schema:
                 type: string
                 description: "The artifact as RDF N-Quads, one statement per line."
+            application/x-yaml:
+              schema:
+                type: string
+                description: A value constraint in the full or compact YAML form.
+            application/yaml:
+              schema:
+                type: string
+                description: A value constraint in the full or compact YAML form.
           description: "The converted artifact, in the requested format"
         "400":
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/CedarError"
-          description: Bad request
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: "Bad request, an invalid value constraint or binding, or compact\
+            \ requested without YAML. A value-constraint refusal names its reason\
+            \ and, where known, the path of the offending key"
         "401":
           content:
             application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
               schema:
                 $ref: "#/components/schemas/CedarError"
           description: Unauthorized
@@ -105,25 +154,77 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CedarError"
-          description: Forbidden
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: "Forbidden, a referenced value constraint is missing or not\
+            \ readable, or binding resolution is disabled on this deployment"
         "404":
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/CedarError"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
           description: Not found
+        "406":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: "The requested representation is not available, such as RDF\
+            \ for a value constraint"
         "415":
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/CedarError"
-          description: Unsupported media type
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: "Unsupported media type, or a YAML body that is not a value\
+            \ constraint"
         "500":
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/CedarError"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
           description: Internal server error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/x-yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+            application/yaml:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: A referenced value constraint could not be verified; the request
+            can be retried
       security:
       - api_key: []
       summary: Convert a resource
@@ -131,21 +232,28 @@ paths:
       - Command
   /artifact-validations/{resource_type}:
     post:
-      description: "Validate CEDAR resources (i.e., templates, elements, fields and\
-        \ instances) against the CEDAR meta-model. To use this service you will need\
-        \ to append the resource text in the request body as the payload. However,\
-        \ in the case of validating the template instance, you have an additional\
-        \ option to include the template text by organizing them as follows: { \"\
-        schema\": <template text>, \"instance\": <instance text> }. Raw JSON-LD instances\
-        \ preserve ordinary fields named instance or schema; only the surrounding\
-        \ composite object treats these names as wrapper keys. The validation service\
-        \ returns a JSON report with canSave, isValid, findings, warnings and errors.\
-        \ A completed validation returns 200 whether or not the artifact is valid;\
-        \ inspect the report to decide whether to save."
+      description: "Validate CEDAR resources (i.e., templates, elements, fields, instances\
+        \ and value constraints) against the CEDAR meta-model. Nothing is stored.\
+        \ To use this service you will need to append the resource text in the request\
+        \ body as the payload. However, in the case of validating the template instance,\
+        \ you have an additional option to include the template text by organizing\
+        \ them as follows: { \"schema\": <template text>, \"instance\": <instance\
+        \ text> }. Raw JSON-LD instances preserve ordinary fields named instance or\
+        \ schema; only the surrounding composite object treats these names as wrapper\
+        \ keys. The validation service returns a JSON report with canSave, isValid,\
+        \ findings, warnings and errors. A completed validation returns 200 whether\
+        \ or not the artifact is valid; inspect the report to decide whether to save.\
+        \ A value constraint can be sent as JSON, or as YAML in the full or minimal\
+        \ form, and requires the value-constraint read permission; the compact YAML\
+        \ form is refused. A field, element or template that holds a value-constraint\
+        \ binding is checked as a new use would be: every binding must identify a\
+        \ published revision the caller can read, at exactly the stated version. A\
+        \ missing and an unreadable revision are refused alike, before anything is\
+        \ validated."
       operationId: validateResource
       parameters:
       - description: "The type of CEDAR resource. The allowed values are: 'field',\
-          \ 'element', 'template', 'instance'"
+          \ 'element', 'template', 'instance', 'value-constraint'"
         in: path
         name: resource_type
         required: true
@@ -156,6 +264,7 @@ paths:
           - element
           - field
           - instance
+          - value-constraint
       requestBody:
         content:
           application/json:
@@ -182,7 +291,9 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CedarError"
-          description: Bad request
+          description: "Bad request, or a body or binding that can not be read. A\
+            \ value-constraint refusal names its reason and, where known, the path\
+            \ of the offending key"
         "401":
           content:
             application/json:
@@ -194,7 +305,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CedarError"
-          description: Forbidden
+          description: "Forbidden, a referenced value constraint is missing or not\
+            \ readable, or binding resolution is disabled on this deployment"
         "404":
           content:
             application/json:
@@ -213,6 +325,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/CedarError"
           description: Internal server error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: A referenced value constraint could not be verified; the request
+            can be retried
       security:
       - api_key: []
       summary: Validate resources
@@ -1056,12 +1175,13 @@ paths:
       - Command
   /command/copy-artifact-to-folder:
     post:
-      description: "Copy artifact to a given folder. A copy of the given artifact\
-        \ will be created in the given folder, with a new name. Only artifacts (fields,\
-        \ elements, templates, instances) can be copied. The caller may choose the\
-        \ copy's identifier in copyId; an identifier already in use is refused with\
-        \ 409 before anything is written, so repeating a copy whose answer was lost\
-        \ cannot make a second one."
+      description: "Copy an artifact to a folder. A value constraint starts a separate\
+        \ draft series at 0.0.1. A bound schema requires read access to each source\
+        \ revision. A copy is created in the given folder, with a new name. Only artifacts\
+        \ (fields, elements, templates, instances) can be copied. The caller may choose\
+        \ the copy's identifier in copyId; an identifier already in use is refused\
+        \ with 409 before anything is written, so repeating a copy whose answer was\
+        \ lost cannot make a second one."
       operationId: copyResourceToFolder
       requestBody:
         content:
@@ -8905,6 +9025,72 @@ paths:
       tags:
       - Value Constraints
   /value-constraints/{id}:
+    delete:
+      description: Requires delete access and If-Match. A saved dependency or successor
+        prevents deletion.
+      operationId: deleteValueConstraint
+      parameters:
+      - $ref: "#/components/parameters/IfMatch"
+      - description: Value constraint identifier.
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "202":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArtifactDeletionAccepted"
+          description: Deletion recorded. Content removal or cleanup is pending.
+        "204":
+          description: Revision deleted
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Bad request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Deletion not permitted
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Revision not found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Revision in use
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Internal server error
+      security:
+      - api_key: []
+      summary: Delete an unused value constraint revision
+      tags:
+      - Value Constraints
     get:
       description: Get a value constraint as JSON or YAML.
       operationId: findValueConstraint
@@ -9035,9 +9221,9 @@ paths:
       - Value Constraints
     patch:
       description: "Set schema:name and/or schema:description of a draft value constraint.\
-        \ Use the ETag returned by GET /value-constraints/{id}/details. A published\
-        \ value constraint can not be changed, and the OpenView state is not available\
-        \ for value constraints. Refused with 403 unless the deployment enables value-constraint\
+        \ Use the ETag returned by GET /value-constraints/{id}. A published value\
+        \ constraint can not be changed, and the OpenView state is not available for\
+        \ value constraints. Refused with 403 unless the deployment enables value-constraint\
         \ definition writes."
       operationId: patchValueConstraint
       parameters:

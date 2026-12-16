@@ -69,6 +69,10 @@ public final class VersionProjectionService implements AutoCloseable {
     VersionChainTransaction.initialize(driver);
   }
 
+  public ValueConstraintPublicationRecovery publications() {
+    return new ValueConstraintPublicationRecovery(driver);
+  }
+
   /** Failed projections remain durable; an HTTP retry must not repeat a committed lifecycle change. */
   public void completePending(NodeIndexingService indexing, CedarRequestContext context) {
     try (var session=driver.session()) {
@@ -395,7 +399,11 @@ public final class VersionProjectionService implements AutoCloseable {
     if (executor!=null) return;
     executor=Executors.newSingleThreadScheduledExecutor(r -> { var t=new Thread(r,"version-projection-relay"); t.setDaemon(true); return t; });
     relayTask=executor.scheduleWithFixedDelay(() -> {
-      try { completePending(index,CedarRequestContextFactory.fromAdminUser(config(),users())); }
+      try {
+        var context = CedarRequestContextFactory.fromAdminUser(config(), users());
+        completePending(index, context);
+        publications().resume(config(), context);
+      }
       catch (Exception e) { LoggerFactory.getLogger(getClass()).warn("Cannot resume version projections",e); }
     },5,5,TimeUnit.SECONDS);
   }
