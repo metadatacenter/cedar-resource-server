@@ -329,7 +329,7 @@ public class ValueConstraintsResourceTest {
     HttpResponse<String> created = send("POST", "/value-constraints", json(minimalJson("YAML only")), ownerAuth, null,
         JSON, YAML);
     Assertions.assertEquals(201, created.statusCode(), created.body());
-    Assertions.assertTrue(created.body().contains("type: \"value-constraint\""), created.body());
+    Assertions.assertEquals("type: value-constraint", created.body().lines().findFirst().orElse(""), created.body());
   }
 
   @Test
@@ -352,7 +352,7 @@ public class ValueConstraintsResourceTest {
     for (String suffix : List.of("", "/download", "?compact=true")) {
       var yaml = send("GET", path(id) + suffix, null, ownerAuth, null, null, YAML);
       Assertions.assertEquals(200, yaml.statusCode(), yaml.body());
-      Assertions.assertTrue(yaml.body().contains("type: \"value-constraint\""), yaml.body());
+      Assertions.assertEquals("type: value-constraint", yaml.body().lines().findFirst().orElse(""), yaml.body());
       if (suffix.equals("/download")) {
         Assertions.assertTrue(yaml.headers().firstValue("Content-Disposition").orElse("").contains(".yaml"));
       }
@@ -364,7 +364,7 @@ public class ValueConstraintsResourceTest {
     HttpResponse<String> preferringYaml = send("GET", path(id), null, ownerAuth, null, null,
         "application/yaml, application/json;q=0.5");
     Assertions.assertEquals(200, preferringYaml.statusCode(), preferringYaml.body());
-    Assertions.assertTrue(preferringYaml.body().contains("type: \"value-constraint\""), preferringYaml.body());
+    Assertions.assertEquals("type: value-constraint", preferringYaml.body().lines().findFirst().orElse(""), preferringYaml.body());
 
     HttpResponse<String> asJson = send("GET", path(id) + "?format=json", null, ownerAuth, null, null, JSON);
     Assertions.assertEquals(200, asJson.statusCode(), asJson.body());
