@@ -15,7 +15,11 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * A {@link ControlledTermVersionFreezer.VersionResolver} that calls the terminology server's
@@ -37,6 +41,7 @@ public class TerminologyVersionResolver implements ControlledTermVersionFreezer.
   private final @Nullable String authorization; // the publishing user's Authorization header (or null)
   private final RequestSender sender;
   private int skippedResolutionCount;
+  private final Map<String, Set<String>> releaseIds = new HashMap<>();
 
   @FunctionalInterface
   interface RequestSender {
@@ -66,6 +71,42 @@ public class TerminologyVersionResolver implements ControlledTermVersionFreezer.
   @Override
   public Optional<VersionSpec> currentVersionByValueSetCollection(String vsCollection) {
     return get("versions/current?collection=" + enc(vsCollection));
+  }
+
+  /**
+   * Check a pre-existing pin by content identity, including historical releases. The resolver
+   * lives for one publication. A missing catalogue or a malformed response proves nothing.
+   */
+  public boolean hasRelease(String acronym, String versionId) {
+    if (acronym.isBlank() || acronym.equals(".") || acronym.equals("..") || versionId.isBlank()) return false;
+    return releaseIds.computeIfAbsent(acronym, this::loadReleaseIds).contains(versionId);
+  }
+
+  private Set<String> loadReleaseIds(String acronym) {
+    if (releaseIds.size() >= 128) throw new IllegalStateException("Too many release catalogues");
+    try {
+      String segment = enc(acronym).replace("+", "%20");
+      HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(base + "bioportal/ontologies/" + segment
+          + "/versions")).timeout(Duration.ofSeconds(3)).GET();
+      if (authorization != null) request.header("Authorization", authorization);
+      HttpResponse<String> response = sender.send(request.build());
+      if (response.statusCode() != 200) throw new IllegalStateException("Release catalogue unavailable");
+      JsonNode versions = MAPPER.readTree(response.body());
+      if (versions == null || !versions.isArray() || versions.isEmpty())
+        throw new IllegalStateException("Missing release catalogue");
+      Set<String> ids = new HashSet<>();
+      for (JsonNode version : versions) {
+        JsonNode id = version.path("versionId");
+        if (!id.isTextual() || id.asText().isBlank()) throw new IllegalStateException("Invalid release identity");
+        ids.add(id.asText());
+      }
+      return Set.copyOf(ids);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException("Release lookup interrupted", e);
+    } catch (Exception e) {
+      throw new IllegalStateException("Cannot verify terminology releases", e);
+    }
   }
 
   /** Number of requested pins that could not be resolved during this publish operation. */

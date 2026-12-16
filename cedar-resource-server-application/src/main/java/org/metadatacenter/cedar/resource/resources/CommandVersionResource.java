@@ -147,6 +147,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
     CedarResourceType type = switch (kind) {
       case "templates" -> CedarResourceType.TEMPLATE;
       case "template-elements" -> CedarResourceType.ELEMENT;
+      case ValueConstraintLifecycle.ROUTE_KIND -> CedarResourceType.VALUE_CONSTRAINT;
       default -> CedarResourceType.FIELD;
     };
     id = linkedDataUtil.resolveResourceId(type, id);
@@ -163,34 +164,49 @@ public class CommandVersionResource extends AbstractResourceServerResource {
           .build();
     }
 
-    return publishArtifact(c, aid, newVersion);
-  }
-
-  private Response publishArtifact(CedarRequestContext c, CedarUntypedSchemaArtifactId aid,
-                                   ResourceVersion newVersion) throws CedarException {
-    return publishArtifact(c, aid, newVersion, null, null, true);
+    return publishArtifact(c, aid, newVersion, null, null, true, type == CedarResourceType.VALUE_CONSTRAINT);
   }
 
   private Response publishArtifact(CedarRequestContext c, CedarUntypedSchemaArtifactId aid,
                                    ResourceVersion newVersion, ArtifactServerUtil.ArtifactContent source,
                                    AtomicReference<Publication> published) throws CedarException {
-    return publishArtifact(c, aid, newVersion, source, published, false);
+    return publishArtifact(c, aid, newVersion, source, published, false, false);
   }
 
   /**
    * As above. When {@code published} is given, it receives what putting the publication back would take,
    * as soon as both stores describe the publication. A command that publishes on the way to a later step
    * needs it if that step fails.
+   *
+   * <p>A value constraint is published only through its own route ({@code valueConstraintRoute}), only
+   * as a direct conditional command, and with a strict freeze. A failed freeze writes nothing. Its
+   * publication is sent with the resource server's publish transition. A published document is never put
+   * back, so a graph failure after the publication is reported as needing repair.
    */
   private Response publishArtifact(CedarRequestContext c, CedarUntypedSchemaArtifactId aid,
                                    ResourceVersion newVersion, ArtifactServerUtil.@Nullable ArtifactContent source,
-                                   @Nullable AtomicReference<Publication> published, boolean requireIfMatch) throws CedarException {
+                                   @Nullable AtomicReference<Publication> published, boolean requireIfMatch,
+                                   boolean valueConstraintRoute) throws CedarException {
     userMustHaveCapabilityOnArtifact(c, aid, org.metadatacenter.server.security.model.permission.resource.ResourceCapability.READ_RESOURCE);
 
     FolderServerArtifactCurrentUserReport folderServerResourceOld = getArtifactReport(c, aid);
-    Response lifecycleRefusal = valueConstraintLifecycleRefusal(folderServerResourceOld, aid);
-    if (lifecycleRefusal != null) {
-      return lifecycleRefusal;
+    Response routeRefusal = ValueConstraintLifecycle.routeRefusal(valueConstraintRoute,
+        folderServerResourceOld.getType(), aid.getId());
+    if (routeRefusal != null) {
+      return routeRefusal;
+    }
+    boolean valueConstraint = folderServerResourceOld.getType() == CedarResourceType.VALUE_CONSTRAINT;
+    if (valueConstraint) {
+      if (source != null || published != null || !requireIfMatch) {
+        // Only the direct, conditional command publishes a value constraint. A composite command that
+        // would undo the publication later must never reach it.
+        return valueConstraintLifecycleRefusal(aid);
+      }
+      Response callerTransition = ValueConstraintLifecycle.callerTransitionRefusal(
+          uriInfo == null ? null : uriInfo.getQueryParameters(), aid.getId());
+      if (callerTransition != null) {
+        return callerTransition;
+      }
     }
 
     CurrentUserResourcePermissions currentUserResourcePermissions = folderServerResourceOld.getCurrentUserPermissions();
@@ -215,6 +231,14 @@ public class CommandVersionResource extends AbstractResourceServerResource {
     // Check update permission
     c.must(c.user()).have(updatePermission);
 
+    if (valueConstraint) {
+      Response writesDisabled = ValueConstraintLifecycle.writesDisabledRefusal(
+          cedarConfig.getValueConstraintFeatures().isDefinitionWrites(), CedarErrorKey.VALUE_CONSTRAINT_NOT_UPDATED);
+      if (writesDisabled != null) {
+        return writesDisabled;
+      }
+    }
+
     String ifMatch = requireIfMatch ? c.getIfMatchHeader() : null;
     if (requireIfMatch && (ifMatch == null || RevisionPreconditionParser.isAbsent(ifMatch))) {
       return CedarResponse.preconditionRequired()
@@ -226,6 +250,9 @@ public class CommandVersionResource extends AbstractResourceServerResource {
 
     var artifactContent = source != null ? source
         : ArtifactServerUtil.getSchemaArtifactWithEtagFromArtifactServer(resourceType, aid, c, cedarConfig, response);
+    if (valueConstraint && (artifactContent.etag() == null || artifactContent.etag().isBlank())) {
+      return ValueConstraintLifecycle.unconditionalPublicationRefusal(aid.getId());
+    }
     if (requireIfMatch && artifactContent.etag() != null && !artifactContent.etag().isBlank()
         && !etagMatches(ifMatch, artifactContent.etag())) {
       return CedarResponse.status(CedarResponseStatus.PRECONDITION_FAILED)
@@ -261,11 +288,39 @@ public class CommandVersionResource extends AbstractResourceServerResource {
           // transition when their publication states disagree.
           JsonNode oldStatusNode = getJsonNode.get(BIBO_STATUS);
           if (oldStatusNode != null && BiboStatus.PUBLISHED.getValue().equals(oldStatusNode.textValue())) {
+            // The durable write can precede a lost response or failed graph update. An owner
+            // retrying the same command with the current exact ETag can finish that update.
+            // Never rewrite an immutable document or promote a different version on retry.
+            if (valueConstraint && artifactContent.etag().equals(ifMatch)
+                && folderServerResourceOld instanceof FolderServerSchemaArtifactCurrentUserReport report
+                && report.getPublicationStatus() == BiboStatus.DRAFT
+                && report.getVersion() != null && !newVersion.isBefore(report.getVersion())
+                && newVersion.getValue().equals(oldVersion.getValue())
+                && aid.getId().equals(getJsonNode.path("@id").asText())
+                && "https://schema.metadatacenter.org/core/ValueConstraint".equals(getJsonNode.path("@type").asText())) {
+              return recordValueConstraintPublication(c, aid, newVersion, getJsonNode, artifactContent.etag(), report, undo);
+            }
             return CedarResponse.badRequest()
                 .errorKey(CedarErrorKey.PUBLISH_ONLY_DRAFT)
                 .message("Only a draft artifact can be published; this artifact is already published.")
                 .parameter("id", aid.getId())
                 .build();
+          }
+
+          if (valueConstraint) {
+            if (!(getJsonNode instanceof ObjectNode storedDraft)) {
+              throw new CedarProcessingException("The stored value constraint is not a JSON object");
+            }
+            // A value constraint states its draft status explicitly; a missing status is not a draft.
+            if (oldStatusNode == null || !BiboStatus.DRAFT.getValue().equals(oldStatusNode.textValue())) {
+              return CedarResponse.badRequest()
+                  .errorKey(CedarErrorKey.PUBLISH_ONLY_DRAFT)
+                  .message("Only a draft value constraint can be published; nothing was changed")
+                  .parameter("id", aid.getId())
+                  .build();
+            }
+            return publishValueConstraint(c, aid, newVersion, storedDraft, artifactContent.etag(),
+                folderServerResourceOld, undo);
           }
 
           //publish on the artifact server
@@ -384,6 +439,85 @@ public class CommandVersionResource extends AbstractResourceServerResource {
   }
 
   /**
+   * Publishes a value-constraint draft once the shared checks have passed: owner, publish capability,
+   * update permission, definition writes, If-Match against the stored ETag, version order and draft
+   * status in both stores.
+   *
+   * <p>The strict freeze runs on a copy of the stored draft before anything is written. A release it can
+   * not resolve, a pin it can not verify, or a change beyond the lifecycle and new pins refuses the
+   * publication and leaves the draft and its ETag as they were. The publication is a PUT conditional on
+   * the draft's ETag, with the publish transition. After it, a graph that does not record the
+   * publication is never answered by putting the draft back over the published document. The failure
+   * says the graph record needs repair instead, through {@code undo}.
+   */
+  private Response publishValueConstraint(CedarRequestContext c, CedarUntypedSchemaArtifactId aid,
+                                          ResourceVersion newVersion, ObjectNode storedDraft, String draftEtag, FolderServerArtifactCurrentUserReport report,
+                                          AtomicReference<Undo> undo) throws Exception {
+    String terminologyBase = cedarConfig.getServers().getTerminology().getBase();
+    TerminologyVersionResolver resolver = new TerminologyVersionResolver(terminologyBase, c.getAuthorizationHeader());
+    ValueConstraintLifecycle.PinVerification pins = ValueConstraintLifecycle.PinVerification.backedBy(
+        resolver::hasRelease);
+    ObjectNode candidate;
+    try {
+      candidate = ValueConstraintLifecycle.publicationCandidate(storedDraft, newVersion, resolver, pins);
+    } catch (IllegalStateException unresolved) {
+      log.warn("Strict freeze refused the publication of value constraint {}: {} ({} unresolved lookups, {} "
+              + "unverified and {} refused pins)", aid.getId(), unresolved.getMessage(),
+          resolver.getSkippedResolutionCount(), pins.unverifiedCount(), pins.refusedCount());
+      return ValueConstraintLifecycle.freezeRefusal(aid.getId(), resolver.getSkippedResolutionCount(), pins,
+          String.valueOf(unresolved.getMessage()));
+    } catch (ValueConstraintLifecycle.UnfrozenPublicationException unfrozen) {
+      log.error("Strict freeze of value constraint {} changed more than it may; nothing was written", aid.getId(),
+          unfrozen);
+      return ValueConstraintLifecycle.unfrozenPublicationRefusal(aid.getId());
+    }
+
+    String content = JsonMapper.STRICT_MAPPER.writeValueAsString(candidate);
+    Response putResponse = ArtifactServerUtil.putValueConstraintPublicationToArtifactServer(aid, c, content,
+        cedarConfig, draftEtag);
+    if (putResponse.getStatus() != HttpStatus.SC_OK) {
+      return putResponse;
+    }
+    return recordValueConstraintPublication(c, aid, newVersion, putResponse.getEntity(),
+        putResponse.getHeaderString(HttpHeaders.ETAG), report, undo);
+  }
+
+  private Response recordValueConstraintPublication(CedarRequestContext c, CedarUntypedSchemaArtifactId aid,
+      ResourceVersion newVersion, Object document, @Nullable String publishedEtag,
+      FolderServerArtifactCurrentUserReport report, AtomicReference<Undo> undo) throws Exception {
+    boolean graphUpdated = false;
+    try {
+      FolderServiceSession folderSession = dataServices.getFolderServiceSession(c);
+      if (report instanceof FolderServerSchemaArtifactCurrentUserReport schemaArtifact) {
+        schemaArtifact.setLatestPublishedVersion(true);
+      }
+      Map<NodeProperty, String> updates = new HashMap<>();
+      updates.put(NodeProperty.VERSION, newVersion.getValue());
+      updates.put(NodeProperty.PUBLICATION_STATUS, BiboStatus.PUBLISHED.getValue());
+      FolderServerArtifact publishedResource = folderSession.updateArtifactById(aid, CedarResourceType.VALUE_CONSTRAINT,
+          updates, null, null, stampedModificationProvenance(document)).resource();
+      if (publishedResource == null) {
+        throw new CedarProcessingException("The published value constraint could not be updated in the graph");
+      }
+      graphUpdated = true;
+
+      completeVersionProjections(c, relatedVersionIds(aid.getId()));
+      FolderServerArtifact updatedResource = folderSession.findArtifactById(aid);
+      Response.ResponseBuilder okResp = Response.ok().entity(updatedResource);
+      if (publishedEtag != null && !publishedEtag.isBlank()) {
+        okResp.header(HttpHeaders.ETAG, publishedEtag);
+      }
+      return okResp.build();
+    } finally {
+      if (!graphUpdated) {
+        log.error("REPAIR NEEDED: value constraint {} was published on the artifact server at ETag {} but the graph "
+            + "did not record the publication; the published document was not put back", aid.getId(), publishedEtag);
+        undo.set(new Undo(ValueConstraintLifecycle.graphRepairNeeded(aid.getId(), publishedEtag), publishedEtag));
+      }
+    }
+  }
+
+  /**
    * Restore a publish write only while its exact replacement ETag is still current.
    *
    * @return what became of the document, for the failure the publication is answered with
@@ -474,9 +608,22 @@ public class CommandVersionResource extends AbstractResourceServerResource {
     userMustHaveCapabilityOnArtifact(c, aid, org.metadatacenter.server.security.model.permission.resource.ResourceCapability.READ_RESOURCE);
 
     FolderServerArtifactCurrentUserReport folderServerResourceOld = getArtifactReport(c, aid);
-    Response lifecycleRefusal = valueConstraintLifecycleRefusal(folderServerResourceOld, aid);
-    if (lifecycleRefusal != null) {
-      return lifecycleRefusal;
+    boolean valueConstraint = folderServerResourceOld.getType() == CedarResourceType.VALUE_CONSTRAINT;
+    if (valueConstraint) {
+      if (created != null) {
+        // Only the direct command drafts a value constraint; a composite command never reaches it.
+        return valueConstraintLifecycleRefusal(aid);
+      }
+      Response callerTransition = ValueConstraintLifecycle.callerTransitionRefusal(
+          uriInfo == null ? null : uriInfo.getQueryParameters(), aid.getId());
+      if (callerTransition != null) {
+        return callerTransition;
+      }
+      if (requestedDraftId.isPresent()) {
+        // The artifact server creates a successor only by POST, which mints its identity.
+        return ValueConstraintLifecycle.successorRefusal(folderServerResourceOld,
+            JsonMapper.STRICT_MAPPER.createObjectNode(), aid.getId(), true);
+      }
     }
 
     // A draft at the identity the caller chose can be looked up when the answer is lost. A repeat of the
@@ -513,6 +660,14 @@ public class CommandVersionResource extends AbstractResourceServerResource {
 
     // Check update permission
     c.must(c.user()).have(updatePermission);
+
+    if (valueConstraint) {
+      Response writesDisabled = ValueConstraintLifecycle.writesDisabledRefusal(
+          cedarConfig.getValueConstraintFeatures().isDefinitionWrites(), CedarErrorKey.VALUE_CONSTRAINT_NOT_CREATED);
+      if (writesDisabled != null) {
+        return writesDisabled;
+      }
+    }
 
     FolderServiceSession folderSession = dataServices.getFolderServiceSession(c);
 
@@ -552,6 +707,14 @@ public class CommandVersionResource extends AbstractResourceServerResource {
                 .build();
           }
 
+          if (valueConstraint) {
+            Response notExact = ValueConstraintLifecycle.successorRefusal(folderServerResourceOld, getJsonNode,
+                aid.getId(), false);
+            if (notExact != null) {
+              return notExact;
+            }
+          }
+
           ObjectNode newDocument = draftDocumentOf(getJsonNode, aid, newVersion, draftId);
 
           userMustHaveCapabilityOnFolder(c, fid, org.metadatacenter.server.security.model.permission.resource.ResourceCapability.CREATE_IN_FOLDER);
@@ -563,8 +726,11 @@ public class CommandVersionResource extends AbstractResourceServerResource {
           String storedId = draftId.map(CedarArtifactId::getId).orElse(null);
           boolean registered = false;
           try {
+            // A value-constraint successor is a POST with the resource server's own successor transition; its
+            // pav:previousVersion is the exact published revision checked above.
             Response artifactServerPostResponse = executeResourceCreateOnArtifactServer(c, artifactType,
-                draftId, artifactServerPostRequestBodyAsString, cleanupJob);
+                draftId, artifactServerPostRequestBodyAsString, cleanupJob,
+                valueConstraint ? ArtifactServerUtil.ValueConstraintTransition.SUCCESSOR : null);
 
             int artifactServerPostStatus = artifactServerPostResponse.getStatus();
             InputStream is = (InputStream) artifactServerPostResponse.getEntity();
@@ -1213,20 +1379,15 @@ public class CommandVersionResource extends AbstractResourceServerResource {
   }
 
   /**
-   * The refusal of a publication or successor draft of a value constraint, or null for any other type. These
-   * commands find an artifact's type in the graph, whatever route named it, so without this a value
-   * constraint could be published through a field's publication route. Publishing a value constraint must
-   * freeze every floating terminology release or refuse atomically, which this path does not do, so both
-   * commands are refused until a strict publisher exists. The caller's read capability is checked before.
+   * The refusal of a value-constraint transition requested by a composite command. Only the direct
+   * publication and create-draft commands transition a value constraint, because a composite command
+   * may later undo a publication by putting the draft back, and a published value constraint is never
+   * put back. The caller's read capability is checked before.
    */
-  private static @Nullable Response valueConstraintLifecycleRefusal(FolderServerArtifactCurrentUserReport artifact,
-                                                                    CedarUntypedSchemaArtifactId aid) {
-    if (artifact.getType() != CedarResourceType.VALUE_CONSTRAINT) {
-      return null;
-    }
+  private static Response valueConstraintLifecycleRefusal(CedarUntypedSchemaArtifactId aid) {
     return CedarResponse.badRequest()
         .errorKey(CedarErrorKey.INVALID_ARTIFACT_TYPE)
-        .message("Value constraints can not yet be published or drafted; nothing was changed")
+        .message("Value constraints are published and drafted only by their own commands; nothing was changed")
         .parameter("id", aid.getId())
         .parameter("resourceType", CedarResourceType.VALUE_CONSTRAINT.getValue())
         .build();

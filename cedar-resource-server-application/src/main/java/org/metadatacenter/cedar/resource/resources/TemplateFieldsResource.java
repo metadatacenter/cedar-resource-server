@@ -76,7 +76,7 @@ public class TemplateFieldsResource extends AbstractResourceServerResource {
     c.must(c.user()).be(LoggedIn);
     c.must(c.user()).have(CedarPermission.TEMPLATE_FIELD_CREATE);
     rejectCompactOnWriteOperations(compactParam);
-    String content = artifactRequestBodyAsJson(requestBody, CedarResourceType.FIELD);
+    String content = schemaRequestBody(requestBody, CedarResourceType.FIELD);
     Response artifactResponse = executeResourceCreationOnArtifactServerAndGraphDb(c, CedarResourceType.FIELD, Optional.empty(), folderId, content);
     return negotiateArtifactResponse(artifactResponse, CedarResourceType.FIELD);
   }
@@ -231,7 +231,7 @@ public class TemplateFieldsResource extends AbstractResourceServerResource {
       c.must(c.user()).have(CedarPermission.WRITE_ARTIFACT_VERBATIM);
     }
     rejectYamlVerbatimWrite(verbatim);
-    String content = artifactRequestBodyAsJson(requestBody, CedarResourceType.FIELD);
+    String content = schemaRequestBody(requestBody, CedarResourceType.FIELD);
     Response artifactResponse = executeResourceCreateOrUpdateViaPut(c, CedarResourceType.FIELD, fid, folderId, content, verbatim);
     return negotiateArtifactResponse(artifactResponse, CedarResourceType.FIELD);
   }

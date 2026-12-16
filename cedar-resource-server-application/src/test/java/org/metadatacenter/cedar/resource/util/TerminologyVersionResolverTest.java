@@ -23,6 +23,30 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class TerminologyVersionResolverTest {
 
   @Test
+  void historicalPinsUseContentIdentityWithinTheRequestedOntology() {
+    AtomicReference<HttpRequest> seen = new AtomicReference<>();
+    var resolver = resolver("https://terms.example/api", "Bearer user", seen, 200,
+        """
+        [{"versionId":"new","version":"display","latest":true},{"versionId":"previous","latest":false}]
+        """);
+    assertTrue(resolver.hasRelease("MY ONT", "previous"));
+    assertEquals("https://terms.example/api/bioportal/ontologies/MY%20ONT/versions", seen.get().uri().toString());
+    assertEquals(Optional.of("Bearer user"), seen.get().headers().firstValue("Authorization"));
+    seen.set(null);
+    org.junit.jupiter.api.Assertions.assertFalse(resolver.hasRelease("MY ONT", "display"));
+    org.junit.jupiter.api.Assertions.assertNull(seen.get());
+  }
+
+  @Test
+  void missingReleaseEvidenceIsAnOutageAndNeverAMatch() {
+    for (String body : List.of("[]", "{}", "null", "[{}]", "invalid")) {
+      var lookup = resolver("https://terms.example", null, new AtomicReference<>(), 200, body);
+      org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () -> lookup.hasRelease("CL", "id"));
+    }
+  }
+
+
+  @Test
   void acronymLookupEncodesThePathPropagatesAuthorizationAndParsesTheFullTriple() {
     AtomicReference<HttpRequest> seen = new AtomicReference<>();
     TerminologyVersionResolver resolver = resolver("https://terms.example/api/", "Bearer abc", seen,

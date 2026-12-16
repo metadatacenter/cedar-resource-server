@@ -59,9 +59,8 @@ import static org.metadatacenter.rest.assertion.GenericAssertions.LoggedIn;
  * <p>Writes to a definition are accepted only while the deployment's {@code definitionWrites} switch is
  * on. With it on, a client can create a draft, replace a draft under If-Match, and change a draft's name
  * or description. A published value constraint is never changed, and its version, status and predecessor
- * are never changed by replacement. Publication, successor drafts, copies, verbatim writes, OpenView and
- * deletion are not offered: each waits for a strict path of its own, and deletion waits for the
- * authoritative reference check. Reads, sharing and ownership transfer work whatever the switch says.
+ * are never changed by replacement. Only the version commands can publish or start a successor draft.
+ * Copies, verbatim writes, OpenView and deletion remain unavailable. Reads, sharing and ownership transfer work whatever the switch says.
  *
  * <p>JSON and YAML use the same reader, renderer and compact-read rules as the other schema artifacts.
  */
@@ -512,6 +511,35 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
           .parameter("id", id);
     }
     return CedarValueConstraintId.build(resolved);
+  }
+
+  @PATCH
+  @Timed
+  @Path("/{id}/publication")
+  @Consumes(MediaType.APPLICATION_JSON)
+  @Operation(summary = "Publish a value constraint", description = "Publish this draft at the requested version. "
+      + "Requires the draft ETag in If-Match and authority to publish. Required terminology releases must resolve.",
+      tags = {"Value Constraints", "Versioning"}, parameters = @Parameter(ref = "#/components/parameters/IfMatch"))
+  @RequestBody(required = true, content = @Content(schema = @Schema(implementation =
+      org.metadatacenter.cedar.resource.resources.swaggermodel.PublishArtifactRequest.class)))
+  @ApiResponses({
+      @ApiResponse(responseCode = "200", description = "Published revision",
+          content = @Content(schema = @Schema(ref = "#/components/schemas/ArtifactRecord")),
+          headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
+      @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Invalid revision, version or release"),
+      @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Authentication required"),
+      @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Publication is disabled or forbidden"),
+      @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "No such revision"),
+      @ApiResponse(responseCode = "409", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Revision conflict"),
+      @ApiResponse(responseCode = "412", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Draft changed"),
+      @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
+      @ApiResponse(responseCode = "503", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "A required terminology release cannot be verified")
+  })
+  public Response publishArtifact(@PathParam(PP_ID) String id) throws CedarException {
+    CedarRequestContext c = buildRequestContext();
+    c.must(c.user()).be(LoggedIn);
+    return operationResource(new CommandVersionResource(cedarConfig))
+        .publishArtifact(ValueConstraintLifecycle.ROUTE_KIND, valueConstraintId(id).getId());
   }
 
   private static Response writesDisabled(CedarErrorKey errorKey) {

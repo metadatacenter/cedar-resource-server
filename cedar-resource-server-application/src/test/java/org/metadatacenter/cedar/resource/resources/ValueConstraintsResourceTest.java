@@ -79,6 +79,8 @@ public class ValueConstraintsResourceTest {
   private static final List<String> WRITES = new CopyOnWriteArrayList<>();
   /** The last body the stub received on a write. */
   private static volatile JsonNode lastWrittenBody;
+  /** The raw query of the last write the stub received, or null when it had none. */
+  private static volatile String lastWriteQuery;
 
   private static HttpServer artifactServer;
 
@@ -555,10 +557,10 @@ public class ValueConstraintsResourceTest {
     }
   }
 
-  // Lifecycle, copy and deletion stay closed
+  // Lifecycle: publication only through its own route, successors only from an exact published revision
 
   @Test
-  public void publicationAndDraftingAreRefusedOnEveryRoute() throws Exception {
+  public void aDraftIsNeitherPublishedThroughAFieldRouteNorDraftedNorCopied() throws Exception {
     definitionWrites(true);
     String id = createdValueConstraint("Lifecycle route fixture");
     String before = storedState(id);
@@ -569,21 +571,100 @@ public class ValueConstraintsResourceTest {
     Assertions.assertEquals(400, viaFieldRoute.statusCode(), viaFieldRoute.body());
     Assertions.assertTrue(viaFieldRoute.body().contains("invalidInput"), viaFieldRoute.body());
 
-    HttpResponse<String> draft = send("POST", "/command/create-draft-artifact",
-        "{\"@id\": \"" + id + "\", \"newVersion\": \"0.0.2\", \"folderId\": \"" + homeFolderId.getId()
-            + "\", \"propagateSharing\": false}", ownerAuth, null, JSON, JSON);
+    // A successor needs a published predecessor; this one is a draft.
+    HttpResponse<String> draft = send("POST", "/command/create-draft-artifact", draftCommand(id, "0.0.2"),
+        ownerAuth, null, JSON, JSON);
     Assertions.assertEquals(400, draft.statusCode(), draft.body());
-    Assertions.assertTrue(draft.body().contains("invalidArtifactType"), draft.body());
 
     HttpResponse<String> copy = send("POST", "/command/copy-artifact-to-folder",
         "{\"@id\": \"" + id + "\", \"targetFolderId\": \"" + homeFolderId.getId() + "\", \"nameTemplate\": \"Copy of {{name}}\"}",
         ownerAuth, null, JSON, JSON);
     Assertions.assertEquals(400, copy.statusCode(), copy.body());
 
-    Assertions.assertEquals(404, send("PATCH", path(id) + "/publication", "{\"newVersion\": \"1.0.0\"}", ownerAuth, "*",
-        JSON, JSON).statusCode(), "no publication route is registered for value constraints");
-
     Assertions.assertEquals(writes, WRITES.size(), "a lifecycle command reached the artifact server: " + WRITES);
+    Assertions.assertEquals(before, storedState(id));
+  }
+
+  @Test
+  public void retryWithCurrentTagRepairsOnlyTheGraphAfterALostPublicationResponse() throws Exception {
+    definitionWrites(true);
+    String id = createdValueConstraint("Lost publication response");
+    String endpoint = path(id) + "/publication";
+    String stale = etagOf(id);
+    // Only the artifact server committed. The folder still reports the original draft.
+    STORED.get(id).put("bibo:status", "bibo:published").put("pav:version", "1.2.2");
+    REVISION_OF.compute(id, (key, old) -> old + 1);
+    int writes = WRITES.size();
+    String command = "{\"newVersion\":\"1.2.2\"}";
+    Assertions.assertEquals(412, send("PATCH", endpoint, command, ownerAuth, stale, JSON, JSON).statusCode());
+    Assertions.assertEquals(400, send("PATCH", endpoint, "{\"newVersion\":\"1.3.0\"}", ownerAuth, etagOf(id),
+        JSON, JSON).statusCode());
+    var repaired = send("PATCH", endpoint, command, ownerAuth, etagOf(id), JSON, JSON);
+    Assertions.assertEquals(200, repaired.statusCode(), repaired.body());
+    var graph = (org.metadatacenter.model.folderserver.basic.FolderServerSchemaArtifact)
+        ownerFolderSession.findArtifactById(CedarValueConstraintId.build(id));
+    Assertions.assertEquals("bibo:published", graph.getPublicationStatus().getValue());
+    Assertions.assertEquals("1.2.2", graph.getVersion().getValue());
+    Assertions.assertEquals(writes, WRITES.size(), "repair must not rewrite any document");
+  }
+
+  @Test
+  public void aPublishedValueConstraintGetsASuccessorByThePostTransition() throws Exception {
+    definitionWrites(true);
+    String id = createdValueConstraint("Successor fixture");
+    markPublished(id);
+    String before = storedState(id);
+
+    HttpResponse<String> drafted = send("POST", "/command/create-draft-artifact", draftCommand(id, "0.0.2"),
+        ownerAuth, null, JSON, JSON);
+    Assertions.assertEquals(201, drafted.statusCode(), drafted.body());
+
+    Assertions.assertEquals("POST " + COLLECTION, WRITES.get(WRITES.size() - 1));
+    Assertions.assertEquals("valueConstraintTransition=successor", lastWriteQuery,
+        "only the resource server's successor transition may accompany the create");
+    Assertions.assertEquals(id, lastWrittenBody.path("pav:previousVersion").asText());
+    Assertions.assertEquals("bibo:draft", lastWrittenBody.path("bibo:status").asText());
+    Assertions.assertEquals("0.0.2", lastWrittenBody.path("pav:version").asText());
+    Assertions.assertNotEquals(id, JsonMapper.STRICT_MAPPER.readTree(drafted.body()).path("@id").asText());
+    Assertions.assertEquals(before, storedState(id), "the published predecessor must not change");
+  }
+
+  @Test
+  public void aSuccessorIsRefusedWhileDefinitionWritesAreDisabled() throws Exception {
+    String id = createdValueConstraint("Disabled successor fixture");
+    markPublished(id);
+    String before = storedState(id);
+    int writes = WRITES.size();
+
+    HttpResponse<String> refused = send("POST", "/command/create-draft-artifact", draftCommand(id, "0.0.2"),
+        ownerAuth, null, JSON, JSON);
+    assertRefused(refused, 403, "valueConstraintNotCreated");
+    Assertions.assertEquals(writes, WRITES.size(), "a refused successor reached the artifact server: " + WRITES);
+    Assertions.assertEquals(before, storedState(id));
+  }
+
+  @Test
+  public void aSuccessorCanNotChooseItsIdentityOrSendTheTransitionItself() throws Exception {
+    definitionWrites(true);
+    String id = createdValueConstraint("Successor input fixture");
+    markPublished(id);
+    String before = storedState(id);
+    int writes = WRITES.size();
+
+    String chosen = cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.VALUE_CONSTRAINT);
+    ObjectNode withIdentity = (ObjectNode) JsonMapper.STRICT_MAPPER.readTree(draftCommand(id, "0.0.2"));
+    withIdentity.put("draftId", chosen);
+    assertRefused(send("POST", "/command/create-draft-artifact", withIdentity.toString(), ownerAuth, null, JSON, JSON),
+        400, "invalidInput");
+
+    assertRefused(send("POST", "/command/create-draft-artifact?valueConstraintTransition=successor",
+        draftCommand(id, "0.0.2"), ownerAuth, null, JSON, JSON), 400, "invalidInput");
+
+    int stranger = send("POST", "/command/create-draft-artifact", draftCommand(id, "0.0.2"), strangerAuth, null, JSON,
+        JSON).statusCode();
+    Assertions.assertTrue(Set.of(403, 404).contains(stranger), "a stranger's successor answered " + stranger);
+
+    Assertions.assertEquals(writes, WRITES.size(), "a refused successor reached the artifact server: " + WRITES);
     Assertions.assertEquals(before, storedState(id));
   }
 
@@ -646,6 +727,11 @@ public class ValueConstraintsResourceTest {
     ownerFolderSession.updateArtifactById(CedarValueConstraintId.build(id), CedarResourceType.VALUE_CONSTRAINT,
         Map.of(NodeProperty.PUBLICATION_STATUS, "bibo:published", NodeProperty.VERSION, "0.0.1"));
     STORED.get(id).put("bibo:status", "bibo:published");
+  }
+
+  private static String draftCommand(String id, String newVersion) {
+    return "{\"@id\": \"" + id + "\", \"newVersion\": \"" + newVersion + "\", \"folderId\": \"" + homeFolderId.getId()
+        + "\", \"propagateSharing\": false}";
   }
 
   private static String etagOf(String id) {
@@ -713,11 +799,22 @@ public class ValueConstraintsResourceTest {
     String named = path.length() > COLLECTION.length() ? path.substring(COLLECTION.length()) : null;
     String id = named == null ? null : cedarConfig.getLinkedDataUtil().resolveResourceId(
         CedarResourceType.VALUE_CONSTRAINT, URLDecoder.decode(named, StandardCharsets.UTF_8));
+    String query = exchange.getRequestURI().getRawQuery();
+    if (!"GET".equals(method)) {
+      lastWriteQuery = query;
+    }
 
     if ("POST".equals(method) && id == null) {
       WRITES.add("POST " + COLLECTION);
       ObjectNode created = (ObjectNode) JsonMapper.STRICT_MAPPER.readTree(requestBody);
       lastWrittenBody = created.deepCopy();
+      // As the artifact server does: a create naming a predecessor is a successor, accepted only with the
+      // resource server's successor transition, and the transition is accepted only with a predecessor.
+      boolean successor = "valueConstraintTransition=successor".equals(query);
+      if (created.hasNonNull("pav:previousVersion") != successor || (query != null && !successor)) {
+        respondRefusal(exchange, 400, "A successor needs exactly the successor transition");
+        return;
+      }
       String minted = cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.VALUE_CONSTRAINT);
       created.put("@id", minted);
       if (!created.has("pav:version")) created.put("pav:version", "0.0.1");

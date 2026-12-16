@@ -76,7 +76,7 @@ public class TemplateElementsResource extends AbstractResourceServerResource {
     c.must(c.user()).be(LoggedIn);
     c.must(c.user()).have(CedarPermission.TEMPLATE_ELEMENT_CREATE);
     rejectCompactOnWriteOperations(compactParam);
-    String content = artifactRequestBodyAsJson(requestBody, CedarResourceType.ELEMENT);
+    String content = schemaRequestBody(requestBody, CedarResourceType.ELEMENT);
     Response artifactResponse = executeResourceCreationOnArtifactServerAndGraphDb(c, CedarResourceType.ELEMENT, Optional.empty(), folderId, content);
     return negotiateArtifactResponse(artifactResponse, CedarResourceType.ELEMENT);
   }
@@ -230,7 +230,7 @@ public class TemplateElementsResource extends AbstractResourceServerResource {
       c.must(c.user()).have(CedarPermission.WRITE_ARTIFACT_VERBATIM);
     }
     rejectYamlVerbatimWrite(verbatim);
-    String content = artifactRequestBodyAsJson(requestBody, CedarResourceType.ELEMENT);
+    String content = schemaRequestBody(requestBody, CedarResourceType.ELEMENT);
     Response artifactResponse = executeResourceCreateOrUpdateViaPut(c, CedarResourceType.ELEMENT, eid, folderId, content, verbatim);
     return negotiateArtifactResponse(artifactResponse, CedarResourceType.ELEMENT);
   }

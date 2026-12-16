@@ -81,6 +81,65 @@ public class ArtifactServerUtil {
     return buildPutResponse(templateProxyResponse);
   }
 
+  /**
+   * The internal query parameter that tells the artifact server a value-constraint write is a lifecycle
+   * transition. Only the resource server sets it, on the two requests below, after its own owner, state,
+   * precondition and freeze checks. A caller's request never supplies it: the resource server builds the
+   * artifact-server URL itself and never copies a caller's query parameters onto it.
+   */
+  public static final String VALUE_CONSTRAINT_TRANSITION = "valueConstraintTransition";
+
+  /** The value-constraint lifecycle transitions the artifact server accepts from the resource server. */
+  public enum ValueConstraintTransition {
+    /** A conditional PUT that publishes a draft, sent with If-Match. */
+    PUBLISH("publish"),
+    /** A POST that creates a successor draft whose pav:previousVersion identifies a published revision. */
+    SUCCESSOR("successor");
+
+    private final String value;
+
+    ValueConstraintTransition(String value) {
+      this.value = value;
+    }
+
+    public String value() {
+      return value;
+    }
+  }
+
+  /**
+   * The artifact-server URL with the transition parameter. The URL must carry no query of its own, so the
+   * parameter can never be combined with, or overridden by, another one.
+   */
+  public static String withValueConstraintTransition(String url, ValueConstraintTransition transition) {
+    if (url == null || transition == null) {
+      throw new IllegalArgumentException("A value-constraint transition needs a URL and a transition");
+    }
+    if (url.indexOf('?') >= 0 || url.indexOf('#') >= 0) {
+      throw new IllegalArgumentException("A value-constraint transition URL must not carry a query or fragment");
+    }
+    return url + "?" + VALUE_CONSTRAINT_TRANSITION + "=" + transition.value();
+  }
+
+  /**
+   * Publishes a value-constraint draft on the artifact server: a PUT of the frozen published document,
+   * conditional on the draft's ETag, with the publish transition parameter. The ETag is required, since an
+   * unconditional publication could overwrite a write made after the draft was read.
+   */
+  public static Response putValueConstraintPublicationToArtifactServer(CedarSchemaArtifactId id,
+                                                                       CedarRequestContext context, String content,
+                                                                       CedarConfig cedarConfig, String expectedEtag)
+      throws CedarProcessingException {
+    if (expectedEtag == null || expectedEtag.isBlank()) {
+      throw new IllegalArgumentException("Publishing a value constraint requires the draft's ETag");
+    }
+    String url = withValueConstraintTransition(
+        cedarConfig.getMicroserviceUrlUtil().getArtifact().getArtifactTypeWithId(CedarResourceType.VALUE_CONSTRAINT, id),
+        ValueConstraintTransition.PUBLISH);
+    ClassicHttpResponse proxyResponse = new ArtifactServiceClient(cedarConfig).put(url, context, content, expectedEtag);
+    return buildPutResponse(proxyResponse);
+  }
+
   static Response buildPutResponse(ClassicHttpResponse templateProxyResponse) {
     HttpEntity entity = templateProxyResponse.getEntity();
     int statusCode = templateProxyResponse.getCode();
