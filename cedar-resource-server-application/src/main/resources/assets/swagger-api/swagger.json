@@ -14630,6 +14630,98 @@
         "tags" : [ "Value Constraints", "Versioning" ]
       }
     },
+    "/value-constraints/{id}/references" : {
+      "get" : {
+        "description" : "Return saved fields, elements, templates and value constraints that bind or reference this value-constraint revision. Only schemas the caller can read are listed; unreadable dependents are counted in restrictedCount without disclosing their identifiers or names.",
+        "operationId" : "getValueConstraintReferences",
+        "parameters" : [ {
+          "description" : "Value constraint identifier.",
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ValueConstraintReferencesResponse"
+                }
+              }
+            },
+            "description" : "Permission-scoped referencing schemas"
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Bad request"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unauthorized"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Forbidden"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Not found"
+          },
+          "500" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Internal server error"
+          },
+          "503" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Reference inventory unavailable"
+          }
+        },
+        "security" : [ {
+          "api_key" : [ ]
+        } ],
+        "summary" : "List saved schemas referencing a value constraint",
+        "tags" : [ "Value Constraints", "Resource Report" ]
+      }
+    },
     "/value-constraints/{id}/report" : {
       "get" : {
         "description" : "Get report of a value constraint.",
@@ -16790,6 +16882,27 @@
         },
         "required" : [ "template" ]
       },
+      "ReferencingSchema" : {
+        "type" : "object",
+        "description" : "Referencing schemas the caller is permitted to read.",
+        "properties" : {
+          "@id" : {
+            "type" : "string"
+          },
+          "bibo:status" : {
+            "type" : "string"
+          },
+          "pav:version" : {
+            "type" : "string"
+          },
+          "resourceType" : {
+            "type" : "string"
+          },
+          "schema:name" : {
+            "type" : "string"
+          }
+        }
+      },
       "RenameRequest" : {
         "type" : "object",
         "additionalProperties" : false,
@@ -17372,6 +17485,29 @@
         }, {
           "$ref" : "#/components/schemas/InstanceWithSchema"
         } ]
+      },
+      "ValueConstraintReferencesResponse" : {
+        "type" : "object",
+        "description" : "Permission-scoped list of saved schemas referencing a value-constraint revision.",
+        "properties" : {
+          "references" : {
+            "type" : "array",
+            "description" : "Referencing schemas the caller is permitted to read.",
+            "items" : {
+              "$ref" : "#/components/schemas/ReferencingSchema"
+            }
+          },
+          "restrictedCount" : {
+            "type" : "integer",
+            "format" : "int32",
+            "description" : "Number of referencing schemas the caller does not have permission to read."
+          },
+          "totalCount" : {
+            "type" : "integer",
+            "format" : "int32",
+            "description" : "Total number of saved schemas referencing this value-constraint revision."
+          }
+        }
       },
       "VersionListResponse" : {
         "type" : "object",

@@ -78,6 +78,7 @@ public class ValueConstraintsResourceTest {
   private static final String JSON_LD_TYPE = "https://schema.metadatacenter.org/core/ValueConstraint";
 
   private static final Map<String, ObjectNode> STORED = new ConcurrentHashMap<>();
+  private static final Map<String, List<String>> REFERENCES = new ConcurrentHashMap<>();
   private static final Map<String, Integer> REVISION_OF = new ConcurrentHashMap<>();
   private static final AtomicInteger REVISIONS = new AtomicInteger();
   private static final Set<String> REQUEST_IDS = ConcurrentHashMap.newKeySet();
@@ -149,7 +150,7 @@ public class ValueConstraintsResourceTest {
 
   @AfterAll
   public static void oneTimeTearDown() {
-    definitionWrites(false);
+    definitionWrites(true);
     Objects.requireNonNull(AbstractResourceServerResource.versionProjectionService).close();
     SERVER.after();
     artifactServer.stop(0);
@@ -157,7 +158,8 @@ public class ValueConstraintsResourceTest {
 
   @AfterEach
   public void restoreTheDeploymentSwitch() {
-    definitionWrites(false);
+    definitionWrites(true);
+    REFERENCES.clear();
   }
 
   // The embedded server shares one configuration for the life of the fork. Keep all switch
@@ -171,17 +173,18 @@ public class ValueConstraintsResourceTest {
     }
   }
 
-  // Writes are off by default
+  // Writes are on by default; kill-switch still blocks writes cleanly
 
   @Test
-  public void theDeploymentSwitchIsOffByDefault() {
-    Assertions.assertFalse(cedarConfig.getValueConstraintFeatures().isDefinitionWrites(),
-        "value-constraint definition writes must be off unless a deployment enables them");
+  public void theDeploymentSwitchIsOnByDefault() {
+    Assertions.assertTrue(cedarConfig.getValueConstraintFeatures().isDefinitionWrites(),
+        "value-constraint definition writes are enabled by default");
   }
 
   @Test
   public void withWritesDisabledEveryDefinitionWriteIsRefusedAndNothingIsWritten() throws Exception {
     String id = createdValueConstraint("Disabled-switch fixture");
+    definitionWrites(false);
     String before = storedState(id);
     int writes = WRITES.size();
 
@@ -209,18 +212,48 @@ public class ValueConstraintsResourceTest {
   @Test
   public void readsWorkWhateverTheSwitchSays() throws Exception {
     String id = createdValueConstraint("Readable with writes disabled");
+    definitionWrites(false);
 
     HttpResponse<String> read = send("GET", path(id), null, ownerAuth, null, null, JSON);
     Assertions.assertEquals(200, read.statusCode(), read.body());
     Assertions.assertEquals(storedDocument(id), JsonMapper.STRICT_MAPPER.readTree(read.body()));
     Assertions.assertEquals("\"" + REVISION_OF.get(id) + "\"", read.headers().firstValue("ETag").orElseThrow());
 
-    for (String suffix : List.of("/details", "/permissions", "/report", "/versions")) {
+    for (String suffix : List.of("/details", "/permissions", "/report", "/versions", "/references")) {
       HttpResponse<String> answer = send("GET", path(id) + suffix, null, ownerAuth, null, null, JSON);
       Assertions.assertEquals(200, answer.statusCode(), suffix + ": " + answer.body());
     }
     HttpResponse<String> details = send("GET", path(id) + "/details", null, ownerAuth, null, null, JSON);
     Assertions.assertTrue(details.headers().firstValue("ETag").isPresent(), "details carry the graph revision");
+  }
+
+  @Test
+  public void referencesListsReadableSchemasAndCountsRestrictedOnes() throws Exception {
+    String id = createdValueConstraint("Referenced constraint");
+    String readableFieldId = cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.FIELD);
+    var readableField = new org.metadatacenter.model.folderserver.basic.FolderServerField();
+    readableField.setId(readableFieldId);
+    readableField.setName("Readable bound field");
+    readableField.setVersion("1.0.0");
+    readableField.setPublicationStatus("bibo:published");
+    readableField.setOwnedBy(TestAuthUtil.getTestUser1(cedarConfig).getId());
+    ownerFolderSession.createResourceAsChildOfId(readableField, homeFolderId);
+
+    String privateTemplateId = cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.TEMPLATE);
+    REFERENCES.put(id, List.of(readableFieldId, privateTemplateId));
+
+    HttpResponse<String> response = send("GET", path(id) + "/references", null, ownerAuth, null, null, JSON);
+    Assertions.assertEquals(200, response.statusCode(), response.body());
+    JsonNode json = JsonMapper.STRICT_MAPPER.readTree(response.body());
+    Assertions.assertEquals(2, json.path("totalCount").asInt(), response.body());
+    Assertions.assertEquals(1, json.path("restrictedCount").asInt(), response.body());
+    Assertions.assertEquals(1, json.path("references").size(), response.body());
+    Assertions.assertEquals(readableFieldId, json.path("references").get(0).path("@id").asText());
+    Assertions.assertEquals("field", json.path("references").get(0).path("resourceType").asText());
+    Assertions.assertEquals("Readable bound field", json.path("references").get(0).path("schema:name").asText());
+    Assertions.assertEquals("1.0.0", json.path("references").get(0).path("pav:version").asText());
+    Assertions.assertEquals("bibo:published", json.path("references").get(0).path("bibo:status").asText());
+    Assertions.assertFalse(response.body().contains(privateTemplateId), "private dependent ID must not leak");
   }
 
   // Authentication and access
@@ -769,11 +802,16 @@ public class ValueConstraintsResourceTest {
     String before = storedState(id);
     int writes = WRITES.size();
 
-    HttpResponse<String> refused = send("POST", "/command/create-draft-artifact", draftCommand(id, "0.0.2"),
-        ownerAuth, null, JSON, JSON);
-    assertRefused(refused, 403, "valueConstraintNotCreated");
-    Assertions.assertEquals(writes, WRITES.size(), "a refused successor reached the artifact server: " + WRITES);
-    Assertions.assertEquals(before, storedState(id));
+    definitionWrites(false);
+    try {
+      HttpResponse<String> refused = send("POST", "/command/create-draft-artifact", draftCommand(id, "0.0.2"),
+          ownerAuth, null, JSON, JSON);
+      assertRefused(refused, 403, "valueConstraintNotCreated");
+      Assertions.assertEquals(writes, WRITES.size(), "a refused successor reached the artifact server: " + WRITES);
+      Assertions.assertEquals(before, storedState(id));
+    } finally {
+      definitionWrites(true);
+    }
   }
 
   @Test
@@ -960,6 +998,10 @@ public class ValueConstraintsResourceTest {
       return;
     }
     String named = path.length() > COLLECTION.length() ? path.substring(COLLECTION.length()) : null;
+    boolean referencesLookup = named != null && named.endsWith("/references");
+    if (referencesLookup) {
+      named = named.substring(0, named.length() - "/references".length());
+    }
     String id = named == null ? null : cedarConfig.getLinkedDataUtil().resolveResourceId(
         CedarResourceType.VALUE_CONSTRAINT, URLDecoder.decode(named, StandardCharsets.UTF_8));
     String query = exchange.getRequestURI().getRawQuery();
@@ -1002,6 +1044,15 @@ public class ValueConstraintsResourceTest {
       }
       store(id, replacement);
       respond(exchange, creates ? 201 : 200, replacement, creates ? id : null);
+      return;
+    }
+    if ("GET".equals(method) && referencesLookup && id != null && STORED.containsKey(id)) {
+      ObjectNode body = JsonMapper.STRICT_MAPPER.createObjectNode();
+      var refs = body.putArray("references");
+      for (String ref : REFERENCES.getOrDefault(id, List.of())) {
+        refs.add(ref);
+      }
+      respond(exchange, 200, body, null);
       return;
     }
     if ("GET".equals(method) && id != null && STORED.containsKey(id)) {

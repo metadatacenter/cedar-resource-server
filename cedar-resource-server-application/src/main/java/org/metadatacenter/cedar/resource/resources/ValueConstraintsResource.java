@@ -25,22 +25,36 @@ import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import org.apache.hc.core5.http.io.entity.EntityUtils;
+import org.metadatacenter.cedar.resource.resources.swaggermodel.ValueConstraintReferencesResponse;
 import org.metadatacenter.config.CedarConfig;
 import org.metadatacenter.constant.HttpConstants;
 import org.metadatacenter.error.CedarErrorKey;
 import org.metadatacenter.exception.CedarException;
 import org.metadatacenter.exception.CedarObjectNotFoundException;
 import org.metadatacenter.http.CedarResponseStatus;
+import org.metadatacenter.id.CedarUntypedArtifactId;
 import org.metadatacenter.id.CedarValueConstraintId;
 import org.metadatacenter.model.CedarResourceType;
+import org.metadatacenter.model.folderserver.basic.FolderServerArtifact;
+import org.metadatacenter.model.folderserver.basic.FolderServerSchemaArtifact;
 import org.metadatacenter.rest.context.CedarRequestContext;
+import org.metadatacenter.server.FolderServiceSession;
+import org.metadatacenter.server.ResourcePermissionServiceSession;
 import org.metadatacenter.server.security.model.auth.CedarNodePermissionsWithExtract;
 import org.metadatacenter.server.security.model.auth.CedarPermission;
 import org.metadatacenter.server.security.model.permission.resource.ResourceCapability;
 import org.metadatacenter.util.artifact.SchemaArtifactDocument;
+import org.metadatacenter.util.http.ArtifactServiceClient;
 import org.metadatacenter.util.http.CedarError;
 import org.metadatacenter.util.http.CedarResponse;
+import org.metadatacenter.util.http.HttpTimeouts;
+import org.metadatacenter.util.json.JsonMapper;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
@@ -505,6 +519,109 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
     CedarValueConstraintId vid = valueConstraintId(id);
     c.must(c.user()).have(CedarPermission.VALUE_CONSTRAINT_READ);
     return generateNodeVersionsResponse(c, vid);
+  }
+
+  @GET
+  @Timed
+  @Path("/{id}/references")
+  @Operation(summary = "List saved schemas referencing a value constraint",
+      description = "Return saved fields, elements, templates and value constraints that bind or reference this "
+          + "value-constraint revision. Only schemas the caller can read are listed; unreadable dependents are "
+          + "counted in restrictedCount without disclosing their identifiers or names.",
+      tags = {"Value Constraints", "Resource Report"})
+  @ApiResponses({
+      @ApiResponse(responseCode = "200", description = "Permission-scoped referencing schemas",
+          content = @Content(schema = @Schema(implementation = ValueConstraintReferencesResponse.class))),
+      @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
+      @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
+      @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
+      @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "503", content = @Content(schema = @Schema(implementation = CedarError.class)),
+          description = "Reference inventory unavailable"),
+      @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
+  })
+  public Response getValueConstraintReferences(
+      @Parameter(description = "Value constraint identifier.", required = true) @PathParam(PP_ID) String id)
+      throws CedarException {
+    CedarRequestContext c = buildRequestContext();
+    c.must(c.user()).be(LoggedIn);
+    CedarValueConstraintId vid = valueConstraintId(id);
+    c.must(c.user()).have(CedarPermission.VALUE_CONSTRAINT_READ);
+    userMustHaveCapabilityOnArtifact(c, vid, ResourceCapability.READ_RESOURCE);
+
+    String encodedPathId = URLEncoder.encode(linkedDataUtil.resourcePathId(VALUE_CONSTRAINT, vid.getId()),
+        StandardCharsets.UTF_8);
+    String url = cedarConfig.getServers().getArtifact().getBase().replaceAll("/$", "")
+        + "/value-constraints/" + encodedPathId + "/references";
+
+    List<String> rawIds = new ArrayList<>();
+    try (var response = new ArtifactServiceClient(cedarConfig).get(url, c, HttpTimeouts.BATCH)) {
+      int status = response.getCode();
+      String body = response.getEntity() == null ? "" : EntityUtils.toString(response.getEntity(), StandardCharsets.UTF_8);
+      if (status == 404) {
+        throw new CedarObjectNotFoundException("No value constraint has this identifier")
+            .errorKey(CedarErrorKey.VALUE_CONSTRAINT_NOT_FOUND)
+            .parameter("id", id);
+      }
+      if (status != 200) {
+        return CedarResponse.status(CedarResponseStatus.SERVICE_UNAVAILABLE)
+            .errorKey(CedarErrorKey.VALUE_CONSTRAINT_NOT_FOUND)
+            .message("Unable to verify value constraint references")
+            .build();
+      }
+      JsonNode root = JsonMapper.STRICT_MAPPER.readTree(body);
+      JsonNode list = root == null ? null : root.get("references");
+      if (list == null || !list.isArray()) {
+        return CedarResponse.status(CedarResponseStatus.SERVICE_UNAVAILABLE)
+            .errorKey(CedarErrorKey.VALUE_CONSTRAINT_NOT_FOUND)
+            .message("Invalid reference inventory from artifact service")
+            .build();
+      }
+      for (JsonNode entry : list) {
+        if (entry != null && entry.isTextual() && !entry.asText().isBlank()) {
+          rawIds.add(entry.asText());
+        }
+      }
+    } catch (CedarException e) {
+      throw e;
+    } catch (Exception e) {
+      return CedarResponse.status(CedarResponseStatus.SERVICE_UNAVAILABLE)
+          .errorKey(CedarErrorKey.VALUE_CONSTRAINT_NOT_FOUND)
+          .message("Unable to verify value constraint references")
+          .build();
+    }
+
+    FolderServiceSession folderSession = dataServices.getFolderServiceSession(c);
+    ResourcePermissionServiceSession permissionSession = dataServices.getResourcePermissionServiceSession(c);
+    List<ValueConstraintReferencesResponse.ReferencingSchema> readable = new ArrayList<>();
+    int restricted = 0;
+    for (String refId : rawIds) {
+      CedarUntypedArtifactId artifactId = CedarUntypedArtifactId.build(refId);
+      if (artifactId == null || !permissionSession.userHasCapability(artifactId, ResourceCapability.READ_RESOURCE)) {
+        restricted++;
+        continue;
+      }
+      FolderServerArtifact artifact = folderSession.findArtifactById(artifactId);
+      if (artifact == null) {
+        restricted++;
+        continue;
+      }
+      String version = null;
+      String status = null;
+      if (artifact instanceof FolderServerSchemaArtifact schemaArtifact) {
+        version = schemaArtifact.getVersion() != null ? schemaArtifact.getVersion().getValue() : null;
+        status = schemaArtifact.getPublicationStatus() != null ? schemaArtifact.getPublicationStatus().getValue() : null;
+      }
+      readable.add(new ValueConstraintReferencesResponse.ReferencingSchema(
+          artifact.getId(),
+          artifact.getType().getValue(),
+          artifact.getName(),
+          version,
+          status));
+    }
+    return Response.ok(new ValueConstraintReferencesResponse(rawIds.size(), restricted, readable))
+        .header("Cache-Control", "no-store")
+        .build();
   }
 
   /**
