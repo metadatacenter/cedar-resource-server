@@ -63,8 +63,9 @@ public final class ValueConstraintPublicationRecovery {
     }
   }
 
+  private static final int MAX_UNLANDED_ATTEMPTS = 24;
+
   public void resume(CedarConfig config, CedarRequestContext context) {
-    if (!config.getValueConstraintFeatures().isDefinitionWrites()) return;
     try (var session = driver.session()) {
       var jobs = session.run("MATCH (j:CedarValueConstraintPublication) WHERE j.due <= timestamp() "
           + "RETURN j.job AS job ORDER BY j.due LIMIT 10", GraphTransactionTimeouts.request())
@@ -81,14 +82,13 @@ public final class ValueConstraintPublicationRecovery {
 
   /** Claim briefly, then leave the lifecycle lock before the HTTP read. */
   private void reconcile(String job, CedarConfig config, CedarRequestContext context) throws Exception {
-    if (!config.getValueConstraintFeatures().isDefinitionWrites()) return;
     try (var session = driver.session()) {
       var row = session.writeTransaction(tx -> {
         VersionChainTransaction.lock(tx);
         var result = tx.run("MATCH (j:CedarValueConstraintPublication {job:$job}) "
             + "WHERE j.due <= timestamp() SET j.attempts=coalesce(j.attempts,0)+1, "
             + "j.due=timestamp()+CASE WHEN j.attempts >= 5 THEN 3600000 ELSE 120000 END "
-            + "RETURN j.resourceId AS id, j.revision AS revision, j.version AS version",
+            + "RETURN j.resourceId AS id, j.revision AS revision, j.version AS version, j.attempts AS attempts",
             Map.of("job", job));
         return result.hasNext() ? result.single() : null;
       }, GraphTransactionTimeouts.request());
@@ -96,6 +96,7 @@ public final class ValueConstraintPublicationRecovery {
       String id = row.get("id").asString();
       String version = row.get("version").asString();
       long expected = row.get("revision").asLong();
+      long attempts = row.get("attempts").asLong(0L);
       var aid = CedarValueConstraintId.build(id);
       String url = config.getMicroserviceUrlUtil().getArtifact().getArtifactTypeWithId(CedarResourceType.VALUE_CONSTRAINT, aid);
       ArtifactModificationProvenance provenance;
@@ -110,7 +111,12 @@ public final class ValueConstraintPublicationRecovery {
         var revisions = RevisionPreconditionParser.parse(response.getFirstHeader("ETag").getValue()).revisions();
         if (revisions.size() != 1) throw new IllegalStateException("Expected one stored revision");
         long current = revisions.iterator().next();
-        if (current < expected) return; // A delayed conditional write can still land.
+        if (current < expected) {
+          if (attempts >= MAX_UNLANDED_ATTEMPTS) {
+            discard(job);
+          }
+          return; // A delayed conditional write can still land until attempts expire.
+        }
         var body = JsonMapper.STRICT_MAPPER.readTree(EntityUtils.toString(response.getEntity()));
         if (current != expected || !id.equals(body.path("@id").asText())
             || !"https://schema.metadatacenter.org/core/ValueConstraint".equals(body.path("@type").asText())

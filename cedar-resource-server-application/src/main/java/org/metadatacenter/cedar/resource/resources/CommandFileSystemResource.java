@@ -92,7 +92,7 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
   @Timed
   @Path("/copy-artifact-to-folder")
   @Operation(summary = "Copy artifact", description = "Copy an artifact to a folder. A value constraint starts a separate draft series at 0.0.1. A bound schema requires read access to each source revision. A copy is created in the given folder, "
-          + "with a new name. Only artifacts (fields, elements, templates, instances) can be copied. The caller may "
+          + "with a new name. Only artifacts (fields, elements, templates, instances, value constraints) can be copied. The caller may "
           + "choose the copy's identifier in copyId; an identifier already in use is refused with 409 before "
           + "anything is written, so repeating a copy whose answer was lost cannot make a second one.",
       tags = {"Command", "File Operations"})
@@ -145,6 +145,14 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
       return CedarResponse.badRequest()
           .errorKey(CedarErrorKey.FOLDER_COPY_NOT_ALLOWED)
           .message("Folder copy is not allowed")
+          .build();
+    }
+
+    if (resourceType == null) {
+      return CedarResponse.notFound()
+          .id(id)
+          .errorKey(CedarErrorKey.SOURCE_RESOURCE_NOT_FOUND)
+          .message("The source artifact can not be found")
           .build();
     }
 

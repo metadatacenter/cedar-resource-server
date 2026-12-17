@@ -546,7 +546,8 @@ public class CommandVersionResource extends AbstractResourceServerResource {
     }
     try {
       Response rollback = ArtifactServerUtil.putSchemaArtifactToArtifactServer(resourceType, artifactId, context,
-          preImage, cedarConfig, publishedEtag);
+          preImage, cedarConfig, publishedEtag, false,
+          org.metadatacenter.util.http.ValueConstraintQuery.RESTORE + "=true");
       if (rollback.getStatus() != HttpStatus.SC_OK) {
         log.error("Failed publish left {} changed on the artifact server: conditional rollback answered {}",
             artifactId, rollback.getStatus());
@@ -1332,7 +1333,8 @@ public class CommandVersionResource extends AbstractResourceServerResource {
   private Undo returnSourceToDraft(CedarRequestContext c, CedarTemplateId sourceId, ResourceVersion version,
                                    Publication publication) throws CedarException {
     Response restored = ArtifactServerUtil.putSchemaArtifactToArtifactServer(CedarResourceType.TEMPLATE, sourceId, c,
-        publication.preImage(), cedarConfig, publication.publishedEtag());
+        publication.preImage(), cedarConfig, publication.publishedEtag(), false,
+        org.metadatacenter.util.http.ValueConstraintQuery.RESTORE + "=true");
     if (restored.getStatus() != HttpStatus.SC_OK) {
       log.error("The failed publication of {} could not be undone: putting its draft document back answered {}",
           sourceId, restored.getStatus());

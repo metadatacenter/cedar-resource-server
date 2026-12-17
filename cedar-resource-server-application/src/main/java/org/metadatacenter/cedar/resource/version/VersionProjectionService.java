@@ -374,6 +374,8 @@ public final class VersionProjectionService implements AutoCloseable {
   }
 
   private void syncPrevious(FolderServerArtifact artifact,@Nullable String previous) throws Exception {
+    // Value constraint predecessor links are immutable in storage; PUT /version-predecessor intentionally returns 405.
+    if (artifact.getType() == org.metadatacenter.model.CedarResourceType.VALUE_CONSTRAINT) return;
     CedarConfig config = config();
     var admin=CedarRequestContextFactory.fromAdminUser(config,users());
     var artifactId=org.metadatacenter.id.CedarArtifactId.build(artifact.getId(),artifact.getType());

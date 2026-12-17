@@ -88,7 +88,7 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
   @Consumes({MediaType.APPLICATION_JSON, HttpConstants.CONTENT_TYPE_APPLICATION_YAML, "application/yaml"})
   @Operation(summary = "Create a value constraint", description = "Create a draft value constraint at version 0.0.1. "
       + "The body can be JSON, or YAML in the full or minimal form, selected via the Content-Type header. The compact "
-      + "form is refused. The response is JSON. Refused with 403 unless the deployment enables value-constraint "
+      + "form is refused. The response is JSON or YAML. Refused with 403 unless the deployment enables value-constraint "
       + "definition writes.")
   @RequestBody(description = "The value constraint to be created. "
       + BOOLEAN_EXAMPLE, required = true,

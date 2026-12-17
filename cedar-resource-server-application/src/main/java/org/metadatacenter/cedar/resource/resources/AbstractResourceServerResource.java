@@ -533,8 +533,33 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
 
   // Only called after the write, copy or draft path has checked the exact sources under this caller.
   private static String bindingTarget(String url, CedarResourceType type, String content) {
-    if (!SchemaBindingWrite.schema(type) || !content.contains("\"_valueConstraintRef\"")) return url;
-    return ValueConstraintCopy.withResolvedBindings(url);
+    return bindingTarget(url, type, content, false);
+  }
+
+  private static String bindingTarget(String url, CedarResourceType type, String content, boolean detach) {
+    if (!SchemaBindingWrite.schema(type)) return url;
+    if (detach) url = ValueConstraintCopy.withDetachedBindings(url);
+    if (content.contains("\"_valueConstraintRef\"")) url = ValueConstraintCopy.withResolvedBindings(url);
+    return url;
+  }
+
+  private boolean detachBindingsRequested(CedarResourceType resourceType) throws CedarException {
+    if (uriInfo == null || uriInfo.getQueryParameters() == null) return false;
+    var values = uriInfo.getQueryParameters().get(org.metadatacenter.util.http.ValueConstraintQuery.DETACH);
+    if (values == null || values.isEmpty()) return false;
+    if (!SchemaBindingWrite.schema(resourceType) || values.size() != 1) {
+      throw new org.metadatacenter.exception.CedarBadRequestException(
+          new org.metadatacenter.error.CedarErrorPack()
+              .errorKey(CedarErrorKey.INVALID_INPUT)
+              .message(org.metadatacenter.util.http.ValueConstraintQuery.DETACH + " must be true or false"));
+    }
+    String raw = values.get(0);
+    if ("true".equals(raw)) return true;
+    if ("false".equals(raw)) return false;
+    throw new org.metadatacenter.exception.CedarBadRequestException(
+        new org.metadatacenter.error.CedarErrorPack()
+            .errorKey(CedarErrorKey.INVALID_INPUT)
+            .message(org.metadatacenter.util.http.ValueConstraintQuery.DETACH + " must be true or false"));
   }
 
   // Proxy methods for artifact types
@@ -1210,10 +1235,11 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       }
     }
 
+    boolean detachBindings = detachBindingsRequested(resourceType);
     if (SchemaBindingWrite.schema(resourceType)) {
       boolean yaml = ArtifactYamlTranscoder.isYaml(httpHeaders.getMediaType());
       try {
-        if (yaml || SchemaBindingWrite.bound(JsonMapper.STRICT_MAPPER.readTree(content))) {
+        if (yaml || detachBindings || SchemaBindingWrite.bound(JsonMapper.STRICT_MAPPER.readTree(content))) {
           String url = microserviceUrlUtil.getArtifact().getArtifactTypeWithId(resourceType, id);
           try (ClassicHttpResponse stored = new ArtifactServiceClient(cedarConfig).get(url, context)) {
             if (stored.getCode() != 200 || stored.getEntity() == null) throw SchemaBindingWrite.unavailable();
@@ -1227,7 +1253,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
             var prior = JsonMapper.STRICT_MAPPER.readTree(stored.getEntity().getContent());
             if (!(prior instanceof ObjectNode before)) throw SchemaBindingWrite.unavailable();
             content = bindingWrite(context).prepare(resourceType, content, yaml,
-                cedarConfig.getValueConstraintFeatures().isBindingWrites(), before);
+                cedarConfig.getValueConstraintFeatures().isBindingWrites(), before, detachBindings);
           }
         }
       } catch (SchemaBindingWrite.Refusal refusal) {
@@ -1282,7 +1308,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     AtomicReference<Undo> undo = new AtomicReference<>();
     try {
       return describeUndo(updateArtifactThenGraph(context, resourceType, id, content, verbatim, expectedEtag,
-          folderSession, folderServerOldResource, undo), undo.get());
+          folderSession, folderServerOldResource, undo, detachBindings), undo.get());
     } catch (CedarException e) {
       throw describeUndo(e, undo.get());
     }
@@ -1297,7 +1323,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
                                            CedarArtifactId id, String content, boolean verbatim,
                                            @Nullable String expectedEtag, FolderServiceSession folderSession,
                                            FolderServerArtifact folderServerOldResource,
-                                           AtomicReference<Undo> undo) throws CedarException {
+                                           AtomicReference<Undo> undo, boolean detachBindings) throws CedarException {
     boolean artifactUpdated = false;
     boolean graphUpdated = false;
     boolean supersededWrite = false;
@@ -1344,7 +1370,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       // Even a wildcard client precondition must not overwrite a link repair or publication
       // that lands after this request read the document used for its lifecycle check.
       if (resourceType.isVersioned() && "*".equals(expectedEtag)) expectedEtag = artifactPreImage.etag();
-      ClassicHttpResponse templateProxyResponse = new ArtifactServiceClient(cedarConfig).put(bindingTarget(url, resourceType, content), context, content, expectedEtag);
+      ClassicHttpResponse templateProxyResponse = new ArtifactServiceClient(cedarConfig).put(bindingTarget(url, resourceType, content, detachBindings), context, content, expectedEtag);
       ProxyUtil.proxyResponseHeaders(templateProxyResponse, response);
       int statusCode = templateProxyResponse.getCode();
       if (statusCode != HttpConstants.CREATED && statusCode != HttpConstants.OK) {
@@ -1516,6 +1542,9 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       String url = microserviceUrlUtil.getArtifact().getArtifactTypeWithId(resourceType, artifactId);
       if (verbatim) {
         url += (url.contains("?") ? "&" : "?") + QP_VERBATIM + "=true";
+      }
+      if (SchemaBindingWrite.schema(resourceType)) {
+        url = ValueConstraintCopy.withRestoredBindings(url);
       }
       ClassicHttpResponse rollbackResponse =
           new ArtifactServiceClient(cedarConfig).put(url, context, preImageContent, replacementEtag);
@@ -2004,7 +2033,10 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
 
     if (!artifactAlreadyDeleted) {
       try {
-        try (ClassicHttpResponse proxyResponse = new ArtifactServiceClient(cedarConfig).delete(url, c, deletion.artifactEtag())) {
+        var deleteTimeout = resourceType == CedarResourceType.VALUE_CONSTRAINT
+            ? org.metadatacenter.util.http.HttpTimeouts.BATCH
+            : org.metadatacenter.util.http.HttpTimeouts.INTERACTIVE;
+        try (ClassicHttpResponse proxyResponse = new ArtifactServiceClient(cedarConfig).delete(url, c, deletion.artifactEtag(), deleteTimeout)) {
           int statusCode = proxyResponse.getCode();
           if (statusCode >= 500) {
             // The artifact server may or may not have deleted the document, and the recorded deletion

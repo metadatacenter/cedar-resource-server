@@ -255,7 +255,8 @@ public final class RecursiveFolderResource extends AbstractResourceServerResourc
           try {
             String request = JsonMapper.STRICT_MAPPER.writeValueAsString(
                 batch.stream().map(linkedDataUtil::resourceRequestId).toList());
-            try (var response = new ArtifactServiceClient(cedarConfig).post(url, c, request)) {
+            try (var response = new ArtifactServiceClient(cedarConfig).post(url, c, request,
+                org.metadatacenter.util.http.HttpTimeouts.BATCH)) {
               if (response.getCode() != 200 || response.getEntity() == null)
                 throw new IllegalStateException("Reference check failed");
               var results = JsonMapper.STRICT_MAPPER.readTree(EntityUtils.toString(response.getEntity()));
@@ -305,7 +306,8 @@ public final class RecursiveFolderResource extends AbstractResourceServerResourc
             + "/value-constraints/deletion-reservations";
         String body = JsonMapper.STRICT_MAPPER.writeValueAsString(
             Map.of("operation", operation.toString(), "ids", ids, "release", release));
-        try (var response = new ArtifactServiceClient(cedarConfig).post(url, c, body)) {
+        try (var response = new ArtifactServiceClient(cedarConfig).post(url, c, body,
+            org.metadatacenter.util.http.HttpTimeouts.BATCH)) {
           EntityUtils.consume(response.getEntity());
           if (response.getCode() != 204) throw new IllegalStateException("Deletion reservation refused");
         }

@@ -219,6 +219,21 @@ public class CommandInclusionSubgraphResource extends AbstractResourceServerReso
         outcomes.add(InclusionSubgraphUpdateOutcome.unchanged(todo.getSourceId(), todo.getTargetId()));
         continue;
       }
+      if (targetJsonNode instanceof com.fasterxml.jackson.databind.node.ObjectNode targetObj
+          && SchemaBindingWrite.bound(targetObj)) {
+        targetObj.put(org.metadatacenter.model.ModelNodeNames.SCHEMA_ORG_SCHEMA_VERSION,
+            org.metadatacenter.model.ModelNodeNames.VALUE_CONSTRAINT_MODEL_VERSION);
+      }
+      if (SchemaBindingWrite.bound(targetJsonNode) || SchemaBindingWrite.bound(storedTarget)) {
+        try {
+          bindingWrite(c).prepare(targetArtifactId.getType(),
+              JsonMapper.STRICT_MAPPER.writeValueAsString(targetJsonNode), false,
+              cedarConfig.getValueConstraintFeatures().isBindingWrites(),
+              storedTarget instanceof com.fasterxml.jackson.databind.node.ObjectNode before ? before : null);
+        } catch (SchemaBindingWrite.Refusal refusal) {
+          return refusal.response;
+        }
+      }
       if (targetArtifactId.getType() == CedarResourceType.TEMPLATE) {
         long instances = folderSession.getNumberOfInstances(CedarTemplateId.build(todo.getTargetId()));
         if (requiresNewVersion(instances, storedTarget, targetJsonNode)) {
@@ -245,8 +260,10 @@ public class CommandInclusionSubgraphResource extends AbstractResourceServerReso
       JsonNode targetJsonNode = update.document();
       String newTargetContent = JsonMapper.STRICT_MAPPER.writeValueAsString(targetJsonNode);
 
+      String bindingQuery = SchemaBindingWrite.bound(targetJsonNode)
+          ? org.metadatacenter.util.http.ValueConstraintQuery.RESOLVE + "=true" : null;
       Response putResponse = ArtifactServerUtil.putSchemaArtifactToArtifactServer(targetArtifactId.getType(),
-          targetArtifactId, c, newTargetContent, cedarConfig, update.etag(), update.requireNoInstances());
+          targetArtifactId, c, newTargetContent, cedarConfig, update.etag(), update.requireNoInstances(), bindingQuery);
       int putStatus = putResponse.getStatus();
       if (putStatus >= 400) {
         log.error("The artifact server refused the propagation of {} into {} with status {}",

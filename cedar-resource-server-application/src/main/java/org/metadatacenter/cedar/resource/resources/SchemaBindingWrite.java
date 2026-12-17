@@ -83,22 +83,31 @@ final class SchemaBindingWrite implements ValueConstraintResolver {
   /** Preserve JSON as submitted. Only YAML needs a projection built before ordinary write validation. */
   String prepare(CedarResourceType kind, String input, boolean yaml, boolean enabled,
                  @Nullable ObjectNode stored) {
+    return prepare(kind, input, yaml, enabled, stored, false);
+  }
+
+  String prepare(CedarResourceType kind, String input, boolean yaml, boolean enabled,
+                 @Nullable ObjectNode stored, boolean detach) {
     try {
       ObjectNode json = null;
       if (!yaml) {
         JsonNode tree = JsonMapper.STRICT_MAPPER.readTree(input);
-        if (!(tree instanceof ObjectNode body) || !bound(body)) return input;
+        if (!(tree instanceof ObjectNode body) || (!bound(body) && !(detach && stored != null && bound(stored)))) {
+          return input;
+        }
         json = body;
       }
       SchemaArtifact prior = stored != null && bound(stored) ? read(kind, stored) : null;
       // Only a YAML body leaves no parsed JSON object.
       if (json == null) {
+        if (detach && prior != null && !enabled) throw disabled();
         return ArtifactYamlTranscoder.yamlToJsonString(input, kind, null,
-            enabled ? this : id -> { throw disabled(); }, prior);
+            enabled ? this : id -> { throw disabled(); }, detach ? null : prior);
       }
       if (!enabled) throw disabled();
+      if (!bound(json)) return input;
       SchemaArtifact request = read(kind, json);
-      if (prior == null) ValueConstraintProjection.resolve(request, this);
+      if (prior == null || detach) ValueConstraintProjection.resolve(request, this);
       else ValueConstraintProjection.resolveForUpdate(request, prior, this);
       return input;
     } catch (Refusal e) {

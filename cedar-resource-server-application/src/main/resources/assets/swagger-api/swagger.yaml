@@ -1177,10 +1177,10 @@ paths:
       description: "Copy an artifact to a folder. A value constraint starts a separate\
         \ draft series at 0.0.1. A bound schema requires read access to each source\
         \ revision. A copy is created in the given folder, with a new name. Only artifacts\
-        \ (fields, elements, templates, instances) can be copied. The caller may choose\
-        \ the copy's identifier in copyId; an identifier already in use is refused\
-        \ with 409 before anything is written, so repeating a copy whose answer was\
-        \ lost cannot make a second one."
+        \ (fields, elements, templates, instances, value constraints) can be copied.\
+        \ The caller may choose the copy's identifier in copyId; an identifier already\
+        \ in use is refused with 409 before anything is written, so repeating a copy\
+        \ whose answer was lost cannot make a second one."
       operationId: copyResourceToFolder
       requestBody:
         content:
@@ -9037,8 +9037,8 @@ paths:
     post:
       description: "Create a draft value constraint at version 0.0.1. The body can\
         \ be JSON, or YAML in the full or minimal form, selected via the Content-Type\
-        \ header. The compact form is refused. The response is JSON. Refused with\
-        \ 403 unless the deployment enables value-constraint definition writes."
+        \ header. The compact form is refused. The response is JSON or YAML. Refused\
+        \ with 403 unless the deployment enables value-constraint definition writes."
       operationId: createValueConstraint
       parameters:
       - description: "Folder identifier. The value constraint will be created in this\

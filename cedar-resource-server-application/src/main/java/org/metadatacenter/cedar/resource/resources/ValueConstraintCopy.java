@@ -84,7 +84,8 @@ final class ValueConstraintCopy {
       return null;
     }
     for (String internal : new String[]{ValueConstraintQuery.OLD_RESOLVE, ValueConstraintQuery.OLD_TRANSITION,
-        RESOLVE_BINDINGS, ValueConstraintQuery.TRANSITION, ValueConstraintQuery.EXACT_VERSION}) {
+        RESOLVE_BINDINGS, ValueConstraintQuery.RESTORE, ValueConstraintQuery.TRANSITION,
+        ValueConstraintQuery.EXACT_VERSION}) {
       if (query.containsKey(internal)) {
         return CedarResponse.badRequest()
             .id(id)
@@ -151,9 +152,21 @@ final class ValueConstraintCopy {
    * the caller's bindings were authorized for the requested write.
    */
   static String withResolvedBindings(String url) {
+    return withParam(url, RESOLVE_BINDINGS);
+  }
+
+  static String withDetachedBindings(String url) {
+    return withParam(url, ValueConstraintQuery.DETACH);
+  }
+
+  static String withRestoredBindings(String url) {
+    return withParam(url, ValueConstraintQuery.RESTORE);
+  }
+
+  private static String withParam(String url, String param) {
     if (url == null || url.indexOf('#') >= 0) {
       throw new IllegalArgumentException("A binding-resolution URL needs a target without a fragment");
     }
-    return url + (url.indexOf('?') >= 0 ? "&" : "?") + RESOLVE_BINDINGS + "=true";
+    return url + (url.indexOf('?') >= 0 ? "&" : "?") + param + "=true";
   }
 }
