@@ -587,7 +587,7 @@ public class ValueConstraintCommandTest {
   }
 
   private static String reason(Response response) {
-    return parameter(response, "reason");
+    return parameter(response, "errorReasonKey");
   }
 
   private static String parameter(Response response, String name) {

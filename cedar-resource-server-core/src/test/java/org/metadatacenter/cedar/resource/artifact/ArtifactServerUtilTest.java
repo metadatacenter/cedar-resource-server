@@ -45,9 +45,9 @@ class ArtifactServerUtilTest {
   @Test
   void addsTheValueConstraintTransitionAsTheOnlyQueryParameter() {
     String base = "http://artifact:9001/value-constraints/https%3A%2F%2Frepo%2Fvalue-constraints%2Fabc";
-    assertEquals(base + "?valueConstraintTransition=publish", ArtifactServerUtil.withValueConstraintTransition(base,
+    assertEquals(base + "?value_constraint_transition=publish", ArtifactServerUtil.withValueConstraintTransition(base,
         ArtifactServerUtil.ValueConstraintTransition.PUBLISH));
-    assertEquals("http://artifact:9001/value-constraints?valueConstraintTransition=successor",
+    assertEquals("http://artifact:9001/value-constraints?value_constraint_transition=successor",
         ArtifactServerUtil.withValueConstraintTransition("http://artifact:9001/value-constraints",
             ArtifactServerUtil.ValueConstraintTransition.SUCCESSOR));
   }
@@ -55,7 +55,7 @@ class ArtifactServerUtilTest {
   @Test
   void refusesToCombineTheTransitionWithAnotherQueryOrNothing() {
     assertThrows(IllegalArgumentException.class, () -> ArtifactServerUtil.withValueConstraintTransition(
-        "http://artifact/value-constraints?valueConstraintTransition=successor",
+        "http://artifact/value-constraints?value_constraint_transition=successor",
         ArtifactServerUtil.ValueConstraintTransition.PUBLISH));
     assertThrows(IllegalArgumentException.class, () -> ArtifactServerUtil.withValueConstraintTransition(
         "http://artifact/value-constraints#x", ArtifactServerUtil.ValueConstraintTransition.PUBLISH));

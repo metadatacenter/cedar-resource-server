@@ -1,5 +1,6 @@
 package org.metadatacenter.cedar.resource.resources;
 
+import org.metadatacenter.error.CedarErrorReasonKey;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.ws.rs.core.Response;
@@ -108,7 +109,7 @@ final class SchemaBindingWrite implements ValueConstraintResolver {
       if (e instanceof ValueConstraintDiagnostic d) {
         boolean hidden = d.failure() == ValueConstraintFailure.DEPENDENCY_UNAVAILABLE;
         throw new Refusal(CedarResponse.status(hidden ? CedarResponseStatus.FORBIDDEN : CedarResponseStatus.BAD_REQUEST)
-            .errorKey(CedarErrorKey.INVALID_DATA).parameter("reason", d.failure().code()).parameter("path", d.path())
+            .errorKey(CedarErrorKey.INVALID_DATA).errorReasonKey(CedarErrorReasonKey.fromCode(d.failure().code())).parameter("path", d.path())
             .message(hidden ? "The referenced value constraint is not available" : "Invalid field binding").build());
       }
       // The ordinary YAML reader names the offending key and how to fix it. Binding diagnostics
@@ -125,12 +126,12 @@ final class SchemaBindingWrite implements ValueConstraintResolver {
 
   static Refusal disabled() {
     return new Refusal(CedarResponse.status(CedarResponseStatus.FORBIDDEN).errorKey(CedarErrorKey.INVALID_DATA)
-        .parameter("reason", "bindingWritesDisabled").message("Value constraint binding writes are disabled").build());
+        .errorReasonKey(CedarErrorReasonKey.BINDING_WRITES_DISABLED).message("Value constraint binding writes are disabled").build());
   }
 
   static Refusal unavailable() {
     return new Refusal(CedarResponse.status(CedarResponseStatus.SERVICE_UNAVAILABLE).errorKey(CedarErrorKey.INVALID_DATA)
-        .parameter("reason", "bindingVerificationUnavailable").message("Could not verify a value constraint").build());
+        .errorReasonKey(CedarErrorReasonKey.BINDING_VERIFICATION_UNAVAILABLE).message("Could not verify a value constraint").build());
   }
 
   static final class Refusal extends RuntimeException {

@@ -1,5 +1,7 @@
 package org.metadatacenter.cedar.resource.resources;
 
+import org.metadatacenter.util.http.ValueConstraintQuery;
+import org.metadatacenter.error.CedarErrorReasonKey;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.ws.rs.core.MultivaluedMap;
@@ -31,7 +33,7 @@ import java.util.regex.Pattern;
 final class ValueConstraintCopy {
 
   /** The internal artifact-server parameter that requests resolution of a verified binding write. */
-  static final String RESOLVE_BINDINGS = "resolveBindings";
+  static final String RESOLVE_BINDINGS = ValueConstraintQuery.RESOLVE;
 
   private static final Pattern UUID = Pattern.compile(
       "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
@@ -81,8 +83,8 @@ final class ValueConstraintCopy {
     if (query == null) {
       return null;
     }
-    for (String internal : new String[]{RESOLVE_BINDINGS,
-        org.metadatacenter.cedar.resource.artifact.ArtifactServerUtil.VALUE_CONSTRAINT_TRANSITION}) {
+    for (String internal : new String[]{ValueConstraintQuery.OLD_RESOLVE, ValueConstraintQuery.OLD_TRANSITION,
+        RESOLVE_BINDINGS, ValueConstraintQuery.TRANSITION, ValueConstraintQuery.EXACT_VERSION}) {
       if (query.containsKey(internal)) {
         return CedarResponse.badRequest()
             .id(id)
@@ -137,7 +139,7 @@ final class ValueConstraintCopy {
     return CedarResponse.status(CedarResponseStatus.FORBIDDEN)
         .id(id)
         .errorKey(CedarErrorKey.VALUE_CONSTRAINT_NOT_CREATED)
-        .parameter("reason", "referenceOperandCopyUnavailable")
+        .errorReasonKey(CedarErrorReasonKey.REFERENCE_OPERAND_COPY_UNAVAILABLE)
         .parameter("id", id)
         .message("A value constraint that references other value constraints can not be copied yet; nothing was "
             + "written")

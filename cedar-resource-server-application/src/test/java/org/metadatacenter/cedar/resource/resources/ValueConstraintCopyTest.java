@@ -48,7 +48,7 @@ class ValueConstraintCopyTest {
     MultivaluedHashMap<String, String> ordinary = new MultivaluedHashMap<>();
     ordinary.add("format", "json");
     Assertions.assertNull(ValueConstraintCopy.callerParameterRefusal(ordinary, "id"));
-    for (String internal : new String[]{"resolveBindings", "valueConstraintTransition"}) {
+    for (String internal : new String[]{"resolve_bindings", "value_constraint_transition", "valueConstraintTransition", "resolveBindings", "exact_version"}) {
       MultivaluedHashMap<String, String> query = new MultivaluedHashMap<>();
       query.add(internal, "true");
       Response refusal = ValueConstraintCopy.callerParameterRefusal(query, "id");
@@ -81,9 +81,9 @@ class ValueConstraintCopyTest {
 
   @Test
   void theBindingParameterIsAppendedToTheResourceServersOwnUrl() {
-    Assertions.assertEquals("http://artifact/template-fields?resolveBindings=true",
+    Assertions.assertEquals("http://artifact/template-fields?resolve_bindings=true",
         ValueConstraintCopy.withResolvedBindings("http://artifact/template-fields"));
-    Assertions.assertEquals("http://artifact/template-fields/x?a=b&resolveBindings=true",
+    Assertions.assertEquals("http://artifact/template-fields/x?a=b&resolve_bindings=true",
         ValueConstraintCopy.withResolvedBindings("http://artifact/template-fields/x?a=b"));
     Assertions.assertThrows(IllegalArgumentException.class,
         () -> ValueConstraintCopy.withResolvedBindings("http://artifact/x#fragment"));

@@ -1,5 +1,6 @@
 package org.metadatacenter.cedar.resource.resources;
 
+import org.metadatacenter.error.CedarErrorReasonKey;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.ws.rs.core.MediaType;
@@ -28,7 +29,7 @@ import java.util.Optional;
  * <p>A standalone value constraint is read with the same reader and rendered with the same renderer as a
  * stored one, so a conversion can never accept a document that a create would refuse, and it never drops
  * a key. Every refusal is a {@link SchemaBindingWrite.Refusal} carrying the CEDAR error envelope, with the
- * library's stable failure code as {@code reason} and the offending location as {@code path} where the
+ * library's stable failure code as {@code errorReasonKey} and the offending location as {@code path} where the
  * library supplies one.
  */
 final class ValueConstraintCommandBody {
@@ -131,7 +132,7 @@ final class ValueConstraintCommandBody {
         case "json" -> Output.JSON;
         case "yaml" -> Output.YAML;
         case "rdf-nquad" -> throw new SchemaBindingWrite.Refusal(CedarResponse.notAcceptable()
-            .errorKey(CedarErrorKey.INVALID_DATA).parameter("reason", "noRdfForm")
+            .errorKey(CedarErrorKey.INVALID_DATA).errorReasonKey(CedarErrorReasonKey.NO_RDF_FORM)
             .message("A value constraint has no RDF representation. Request jsonld, json or yaml.").build());
         default -> throw new SchemaBindingWrite.Refusal(CedarResponse.badRequest()
             .errorKey(CedarErrorKey.UNKNOWN_INSTANCE_OUTPUT_FORMAT).parameter("expectedFormats", "jsonld, json, yaml")
@@ -182,7 +183,7 @@ final class ValueConstraintCommandBody {
   /** The refusal of a YAML conversion of anything but a standalone value constraint. */
   static SchemaBindingWrite.Refusal unsupportedYamlConversion() {
     return new SchemaBindingWrite.Refusal(CedarResponse.unsupportedMediaType()
-        .errorKey(CedarErrorKey.INVALID_DATA).parameter("reason", "yamlConversionUnsupported")
+        .errorKey(CedarErrorKey.INVALID_DATA).errorReasonKey(CedarErrorReasonKey.YAML_CONVERSION_UNSUPPORTED)
         .message("A YAML body can be converted only when it is a value constraint; send other artifacts as JSON")
         .build());
   }
@@ -214,7 +215,7 @@ final class ValueConstraintCommandBody {
   static SchemaBindingWrite.Refusal refusal(CedarResponseStatus status, @Nullable String reason,
                                             @Nullable String path, String message) {
     var builder = CedarResponse.status(status).errorKey(CedarErrorKey.INVALID_DATA).message(message);
-    if (reason != null) builder.parameter("reason", reason);
+    if (reason != null) builder.errorReasonKey(CedarErrorReasonKey.fromCode(reason));
     if (path != null) builder.parameter("path", path);
     return new SchemaBindingWrite.Refusal(builder.build());
   }

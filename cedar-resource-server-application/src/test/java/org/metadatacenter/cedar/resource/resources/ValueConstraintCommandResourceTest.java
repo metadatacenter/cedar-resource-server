@@ -1,5 +1,7 @@
 package org.metadatacenter.cedar.resource.resources;
 
+import org.metadatacenter.id.CedarUserId;
+import org.metadatacenter.server.security.model.auth.CedarPermission;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.HttpExchange;
@@ -411,7 +413,7 @@ public class ValueConstraintCommandResourceTest {
 
   private static void assertRefused(HttpResponse<String> answer, int status, String reason) throws IOException {
     Assertions.assertEquals(status, answer.statusCode(), answer.body());
-    JsonNode value = JsonMapper.STRICT_MAPPER.readTree(answer.body()).findValue("reason");
+    JsonNode value = JsonMapper.STRICT_MAPPER.readTree(answer.body()).findValue("errorReasonKey");
     Assertions.assertEquals(reason, value == null ? null : value.asText(), answer.body());
   }
 
@@ -552,5 +554,30 @@ public class ValueConstraintCommandResourceTest {
       Assertions.assertEquals(amount, field.at("/_valueConstraints/defaultValue").asText());
     }
     Assertions.assertEquals(writes, WRITES.size());
+  }
+
+  @Test
+  public void submittedDefinitionsRequireNoStoredDefinitionPermissions() throws Exception {
+    switches(false, true);
+    var fixture = TestAuthUtil.getTestUser1(cedarConfig);
+    var users = TestAuthUtil.getInMemoryUserService(cedarConfig);
+    var id = CedarUserId.build(fixture.getId());
+    var original = List.copyOf(fixture.getPermissions());
+    var reduced = new java.util.ArrayList<>(original);
+    reduced.remove(CedarPermission.VALUE_CONSTRAINT_CREATE.getPermissionName());
+    reduced.remove(CedarPermission.VALUE_CONSTRAINT_READ.getPermissionName());
+    try {
+      users.replaceRolesAndPermissions(id, fixture.getRoles(), reduced);
+      Assertions.assertFalse(users.findUser(id).has(CedarPermission.VALUE_CONSTRAINT_READ));
+      Assertions.assertEquals(200, send("/artifact-validations/value-constraint",
+          MINIMAL_DEFINITION, ownerAuth, YAML, JSON).statusCode());
+      Assertions.assertEquals(200, send("/artifact-conversions", MINIMAL_DEFINITION, ownerAuth, YAML, JSON).statusCode());
+      READS.clear();
+      assertRefused(send("/artifact-validations/field", BOUND_FIELD.formatted(publishedId, "1.2.2"),
+          ownerAuth, YAML, JSON), 403, "dependency-unavailable");
+      Assertions.assertTrue(READS.isEmpty());
+    } finally {
+      users.replaceRolesAndPermissions(id, fixture.getRoles(), original);
+    }
   }
 }

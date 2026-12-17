@@ -524,14 +524,14 @@ public class ResourceStateRoundTripIT {
     }
   }
 
-  // ── 15. Value constraint under an open folder, without standalone OpenView ───
+  // ── 15. Value constraint under an open folder, with standalone OpenView ───
 
   @Test
-  void aValueConstraintIsOpenThroughItsFolderOnlyWhileTheFolderIsOpenAndNeverOffersOpenView() throws Exception {
+  void aValueConstraintIsOpenThroughItsFolderOnlyWhileTheFolderIsOpenAndOffersExplicitOpenView() throws Exception {
     String parent = createFolder(user1Home, "vc open parent");
     String vc = createValueConstraint(parent, "vc open child");
     assertImplicitlyOpen(vc, parent, false);
-    assertOffers(user1Auth, vc, parent, Set.of(), Set.of("enableOpenView", "disableOpenView"));
+    assertOffers(user1Auth, vc, parent, Set.of("enableOpenView"), Set.of("disableOpenView"));
 
     for (boolean open : new boolean[]{true, false}) {
       String etag = etag(send("GET", "/folders/" + enc(parent), null, user1Auth, null));
@@ -539,7 +539,7 @@ public class ResourceStateRoundTripIT {
           json(Map.of("isOpen", open)), user1Auth, etag);
       Assertions.assertEquals(200, changed.statusCode(), changed.body());
       assertImplicitlyOpen(vc, parent, open);
-      assertOffers(user1Auth, vc, parent, Set.of(), Set.of("enableOpenView", "disableOpenView"));
+      assertOffers(user1Auth, vc, parent, Set.of("enableOpenView"), Set.of("disableOpenView"));
     }
   }
 
@@ -1022,7 +1022,7 @@ public class ResourceStateRoundTripIT {
     if ("POST".equals(method) && id == null) {
       ObjectNode created = (ObjectNode) JsonMapper.STRICT_MAPPER.readTree(body);
       if (resourceType == CedarResourceType.VALUE_CONSTRAINT) {
-        boolean successor = "valueConstraintTransition=successor".equals(query);
+        boolean successor = "value_constraint_transition=successor".equals(query);
         if (created.hasNonNull("pav:previousVersion") != successor || (query != null && !successor)) {
           respond(exchange, 400, JsonMapper.STRICT_MAPPER.createObjectNode()
               .put("message", "A value-constraint successor needs exactly the successor transition"), null);
@@ -1073,7 +1073,7 @@ public class ResourceStateRoundTripIT {
     if ("PUT".equals(method)) {
       ObjectNode replacement = (ObjectNode) JsonMapper.STRICT_MAPPER.readTree(body);
       if (resourceType == CedarResourceType.VALUE_CONSTRAINT) {
-        boolean publishTransition = "valueConstraintTransition=publish".equals(query);
+        boolean publishTransition = "value_constraint_transition=publish".equals(query);
         if (query != null && !publishTransition) {
           respond(exchange, 400, JsonMapper.STRICT_MAPPER.createObjectNode()
               .put("message", "Unexpected query on value-constraint PUT: " + query), null);

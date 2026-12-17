@@ -544,6 +544,10 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
 
   protected Response executeResourceCreationOnArtifactServerAndGraphDb(CedarRequestContext context, CedarResourceType resourceType, Optional<String> artifactId, Optional<String> folderId,
                                                                        String content) throws CedarException {
+    if (uriInfo != null && (resourceType == CedarResourceType.VALUE_CONSTRAINT || SchemaBindingWrite.schema(resourceType))) {
+      Response refusal = ValueConstraintCopy.callerParameterRefusal(uriInfo.getQueryParameters(), resourceType.getValue());
+      if (refusal != null) return refusal;
+    }
     String folderIdS;
 
     CedarParameter folderIdP = context.request().wrapQueryParam(QP_FOLDER_ID, folderId);
@@ -863,56 +867,45 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
    */
   protected Response downloadArtifact(CedarRequestContext context, CedarResourceType resourceType, CedarArtifactId id,
                                       Optional<Boolean> compact) throws CedarException {
-    Optional<String> format = Optional.ofNullable(uriInfo.getQueryParameters().getFirst("format"));
-    if (resourceType == CedarResourceType.INSTANCE && format.isEmpty() && ArtifactYamlTranscoder.APPLICATION_NQUADS_TYPE.equals(
-        ArtifactYamlTranscoder.negotiateInstanceResponseType(httpHeaders.getAcceptableMediaTypes()).orElse(null))) {
-      format = Optional.of("rdf-nquad");
-    }
-    if (format.isPresent()) {
-      Response rendered = org.metadatacenter.proxy.ArtifactProxy.executeResourceGetByProxyFromArtifactServer(
-          cedarConfig, response, resourceType, id.getId(), format, compact, context);
-      if (rendered.getStatus() != 200) return rendered;
-      String extension = switch (format.get()) {
-        case "yaml" -> ".yaml";
-        case "rdf-nquad" -> ".nq";
-        default -> ".json";
-      };
-      return Response.fromResponse(rendered).header("Content-Disposition", "attachment; filename=\""
-          + linkedDataUtil.getUUID(id.getId(), resourceType) + extension + "\"").build();
-    }
-    Optional<MediaType> responseType = negotiatedArtifactResponseType();
-    if (responseType.isEmpty()) {
-      return notAcceptableArtifactFormatResponse();
-    }
-    String url = microserviceUrlUtil.getArtifact().getArtifactTypeWithId(resourceType, id);
-    ClassicHttpResponse proxyResponse = new ArtifactServiceClient(cedarConfig).get(url, context);
-    if (proxyResponse.getCode() != HttpStatus.SC_OK) {
-      return relayedReadRefusal(proxyResponse);
-    }
-    JsonNode artifactNode = readArtifact(proxyResponse);
-    String fileName = linkedDataUtil.getUUID(id.getId(), resourceType);
-    if (ArtifactYamlTranscoder.isYaml(responseType.get())) {
-      try {
-        String yamlContent = ArtifactYamlTranscoder.jsonToYaml(artifactNode, resourceType,
-            compact.isPresent() && compact.get());
-        return CedarResponse.ok()
-            .type(responseType.get().toString())
-            .header(HttpHeaders.VARY, HttpHeaders.ACCEPT)
-            .contentDispositionAttachment(fileName + ".yaml")
-            .entity(yamlContent)
-            .build();
-      } catch (ArtifactYamlTranscoder.UnreadableArtifactException e) {
-        if (!acceptsJson()) {
-          return noYamlFormResponse(id.getId(), resourceType, e);
+    Response rendered = executeArtifactGetNegotiated(context, resourceType, id, compact);
+    if (rendered.getStatus() != 200) return rendered;
+    return attachment(conditionalRead(rendered, downloadRequest), linkedDataUtil.getUUID(id.getId(), resourceType));
+  }
+
+  static Response attachment(Response selected, String fileStem) {
+    if (selected.getStatus() != 200) return selected;
+    MediaType media = selected.getMediaType();
+    String extension = ArtifactYamlTranscoder.isYaml(media) ? ".yaml"
+        : ArtifactYamlTranscoder.APPLICATION_NQUADS_TYPE.isCompatible(media) ? ".nq" : ".json";
+    return Response.fromResponse(selected)
+        .header(HttpHeaders.VARY, null).header(HttpHeaders.VARY, HttpHeaders.ACCEPT)
+        .header("Content-Disposition", "attachment; filename=\""
+            + fileStem + extension + "\"").build();
+  }
+
+  @jakarta.ws.rs.core.Context
+  private jakarta.ws.rs.core.Request downloadRequest;
+
+  // Check the selected representation only after the permission and capability checks. The proxy
+  // copies a JSON tag to the servlet response while the YAML renderer supplies it on the result.
+  protected Response conditionalRead(Response result, jakarta.ws.rs.core.Request request) throws CedarException {
+    if (result.getStatus() != 200) return result;
+    String tag = result.getHeaderString(HttpHeaders.ETAG);
+    if (tag == null) tag = response.getHeader(HttpHeaders.ETAG);
+    if (tag == null) return result;
+    var etag = jakarta.ws.rs.core.EntityTag.valueOf(tag);
+    var conditional = request.evaluatePreconditions(etag);
+    if (conditional != null) {
+      if (result.getEntity() instanceof java.io.InputStream stream) {
+        try {
+          stream.close();
+        } catch (java.io.IOException e) {
+          throw new org.metadatacenter.exception.CedarProcessingException(e);
         }
       }
+      return conditional.tag(etag).header(HttpHeaders.VARY, HttpHeaders.ACCEPT).build();
     }
-    return CedarResponse.ok()
-        .type(MediaType.APPLICATION_JSON)
-        .header(HttpHeaders.VARY, HttpHeaders.ACCEPT)
-        .contentDispositionAttachment(fileName + ".json")
-        .entity(artifactNode)
-        .build();
+    return result;
   }
 
   /**
@@ -1124,6 +1117,10 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
   protected Response executeResourceCreateOrUpdateViaPut(CedarRequestContext context, CedarResourceType resourceType,
                                                           CedarArtifactId id, Optional<String> folderId, String content,
                                                           boolean verbatim, @Nullable String expectedEtag) throws CedarException {
+    if (uriInfo != null && (resourceType == CedarResourceType.VALUE_CONSTRAINT || SchemaBindingWrite.schema(resourceType))) {
+      Response refusal = ValueConstraintCopy.callerParameterRefusal(uriInfo.getQueryParameters(), resourceType.getValue());
+      if (refusal != null) return refusal;
+    }
     FolderServiceSession folderSession = dataServices.getFolderServiceSession(context);
     FolderServerArtifact folderServerOldResource = folderSession.findArtifactById(id);
 

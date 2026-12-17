@@ -195,14 +195,13 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
   public Response downloadValueConstraint(
       @Parameter(description = "Value constraint identifier.", required = true) @PathParam(PP_ID) String id,
       @Parameter(description = "Use the compact YAML representation for reading.")
-      @QueryParam(QP_COMPACT) Optional<Boolean> compactParam,
-      @jakarta.ws.rs.core.Context jakarta.ws.rs.core.Request request) throws CedarException {
+      @QueryParam(QP_COMPACT) Optional<Boolean> compactParam) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
     CedarValueConstraintId vid = valueConstraintId(id);
     c.must(c.user()).have(CedarPermission.VALUE_CONSTRAINT_READ);
     userMustHaveCapabilityOnArtifact(c, vid, ResourceCapability.READ_RESOURCE);
-    return conditionalRead(downloadArtifact(c, VALUE_CONSTRAINT, vid, compactParam), request);
+    return downloadArtifact(c, VALUE_CONSTRAINT, vid, compactParam);
   }
 
   @GET
@@ -300,12 +299,12 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
   @Path("/{id}")
   @Consumes(HttpConstants.CONTENT_TYPE_APPLICATION_MERGE_PATCH_JSON)
   @Produces(MediaType.APPLICATION_JSON)
-  @Operation(summary = "Change the name or description of a value constraint", description = "Set schema:name and/or "
+  @Operation(summary = "Change the name, description or open state of a value constraint", description = "Set schema:name and/or "
       + "schema:description of a draft value constraint. Use the ETag returned by GET /value-constraints/{id}. "
-      + "A published value constraint can not be changed, and the OpenView state is not available for value "
-      + "constraints. Refused with 403 unless the deployment enables value-constraint definition writes.",
+      + "For OpenView send isOpen alone with the ETag from /details. Only changes to draft content "
+      + "require definition writes to be enabled.",
       parameters = @Parameter(ref = "#/components/parameters/IfMatch"))
-  @RequestBody(description = "The new name and/or description", required = true,
+  @RequestBody(description = "The new name and/or description, or isOpen alone", required = true,
       content = @Content(schema = @Schema(ref = "#/components/schemas/ResourceStatePatch")))
   @ApiResponses({
       @ApiResponse(responseCode = "200", description = "The value constraint, renamed",
@@ -330,12 +329,7 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
     CedarValueConstraintId vid = valueConstraintId(id);
     JsonNode patch = c.request().getRequestBody().asJson();
     if (patch != null && patch.has("isOpen")) {
-      return CedarResponse.badRequest()
-          .id(vid)
-          .errorKey(CedarErrorKey.INVALID_DATA)
-          .message("OpenView is not available for value constraints; only schema:name and schema:description can be "
-              + "patched")
-          .build();
+      return patchArtifactOpenState(VALUE_CONSTRAINT, vid.getId(), c);
     }
     if (!cedarConfig.getValueConstraintFeatures().isDefinitionWrites()) {
       return writesDisabled(CedarErrorKey.VALUE_CONSTRAINT_NOT_UPDATED);
@@ -461,7 +455,6 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
     CedarValueConstraintId vid = valueConstraintId(id);
-    c.must(c.user()).have(CedarPermission.VALUE_CONSTRAINT_UPDATE);
     // The shared transfer checks the transferOwnership capability and the permissions ETag.
     return transferResourceOwnership(VALUE_CONSTRAINT, vid.getId());
   }
@@ -562,29 +555,8 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
   private static Response writesDisabled(CedarErrorKey errorKey) {
     return CedarResponse.status(CedarResponseStatus.FORBIDDEN)
         .errorKey(errorKey)
+        .errorReasonKey(org.metadatacenter.error.CedarErrorReasonKey.DEFINITION_WRITES_DISABLED)
         .message("Value-constraint definition writes are disabled on this deployment; nothing was written")
         .build();
-  }
-
-  // Check the selected representation only after the permission and capability checks. The proxy
-  // copies a JSON tag to the servlet response while the YAML renderer supplies it on the result.
-  private Response conditionalRead(Response result, jakarta.ws.rs.core.Request request) throws CedarException {
-    if (result.getStatus() != 200) return result;
-    String tag = result.getHeaderString(HttpHeaders.ETAG);
-    if (tag == null) tag = response.getHeader(HttpHeaders.ETAG);
-    if (tag == null) return result;
-    var etag = jakarta.ws.rs.core.EntityTag.valueOf(tag);
-    var conditional = request.evaluatePreconditions(etag);
-    if (conditional != null) {
-      if (result.getEntity() instanceof java.io.InputStream stream) {
-        try {
-          stream.close();
-        } catch (java.io.IOException e) {
-          throw new org.metadatacenter.exception.CedarProcessingException(e);
-        }
-      }
-      return conditional.tag(etag).header(HttpHeaders.VARY, HttpHeaders.ACCEPT).build();
-    }
-    return result;
   }
 }

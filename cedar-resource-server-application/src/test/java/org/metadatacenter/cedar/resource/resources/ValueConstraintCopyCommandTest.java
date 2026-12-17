@@ -192,7 +192,7 @@ public class ValueConstraintCopyCommandTest {
     Assertions.assertEquals(201, copied.statusCode(), copied.body());
     String copyId = JsonMapper.STRICT_MAPPER.readTree(copied.body()).path("@id").asText();
     assertFreshSeries(source, copyId, "Copy of Draft copy source");
-    Assertions.assertEquals("POST /" + VALUE_CONSTRAINTS + "?valueConstraintTransition=copy", WRITES.get(WRITES.size() - 1),
+    Assertions.assertEquals("POST /" + VALUE_CONSTRAINTS + "?value_constraint_transition=copy", WRITES.get(WRITES.size() - 1),
         "a copy carries the verified internal copy request");
     Assertions.assertEquals(before, STORED.get(source).toString(), "the source must not change");
   }
@@ -228,7 +228,7 @@ public class ValueConstraintCopyCommandTest {
     HttpResponse<String> first = copy(source, chosen, ownerAuth, "");
     Assertions.assertEquals(201, first.statusCode(), first.body());
     Assertions.assertEquals(chosen, JsonMapper.STRICT_MAPPER.readTree(first.body()).path("@id").asText());
-    Assertions.assertTrue(WRITES.contains("PUT /" + VALUE_CONSTRAINTS + "/" + chosen + "?valueConstraintTransition=copy"), WRITES.toString());
+    Assertions.assertTrue(WRITES.contains("PUT /" + VALUE_CONSTRAINTS + "/" + chosen + "?value_constraint_transition=copy"), WRITES.toString());
     assertFreshSeries(source, chosen, "Copy of Chosen identity source");
 
     int writes = WRITES.size();
@@ -252,8 +252,8 @@ public class ValueConstraintCopyCommandTest {
     int stranger = copy(source, null, strangerAuth, "").statusCode();
     Assertions.assertTrue(Set.of(403, 404).contains(stranger), "a stranger's copy answered " + stranger);
 
-    assertRefused(copy(source, null, ownerAuth, "?valueConstraintTransition=successor"), 400, "invalidInput");
-    assertRefused(copy(source, null, ownerAuth, "?resolveBindings=true"), 400, "invalidInput");
+    assertRefused(copy(source, null, ownerAuth, "?value_constraint_transition=successor"), 400, "invalidInput");
+    assertRefused(copy(source, null, ownerAuth, "?resolve_bindings=true"), 400, "invalidInput");
 
     Assertions.assertEquals(writes, WRITES.size(), "a refused copy reached the artifact server: " + WRITES);
   }
@@ -299,7 +299,7 @@ public class ValueConstraintCopyCommandTest {
   public void aFieldThatBindsNothingIsCopiedAsBeforeAndIgnoresTheCallersQuery() throws Exception {
     String field = field(plainFieldDocument("Plain copied field"));
 
-    HttpResponse<String> copied = copy(field, null, ownerAuth, "?resolveBindings=true");
+    HttpResponse<String> copied = copy(field, null, ownerAuth, "?resolve_bindings=true");
 
     Assertions.assertEquals(201, copied.statusCode(), copied.body());
     Assertions.assertEquals("POST /" + FIELDS, WRITES.get(WRITES.size() - 1),
@@ -337,7 +337,7 @@ public class ValueConstraintCopyCommandTest {
         write.prepare(CedarResourceType.FIELD, yaml, true, true, null)));
     HttpResponse<String> copied = copy(original, null, ownerAuth, "");
     Assertions.assertEquals(201, copied.statusCode(), copied.body());
-    Assertions.assertEquals("POST /" + FIELDS + "?resolveBindings=true", WRITES.get(WRITES.size() - 1));
+    Assertions.assertEquals("POST /" + FIELDS + "?resolve_bindings=true", WRITES.get(WRITES.size() - 1));
     Assertions.assertEquals(STORED.get(original).path("_valueConstraintRef"), lastCreatedBody.path("_valueConstraintRef"));
     Assertions.assertEquals(JsonMapper.STRICT_MAPPER.readTree("false"), lastCreatedBody.at("/_valueConstraints/defaultValue"));
   }
@@ -351,7 +351,7 @@ public class ValueConstraintCopyCommandTest {
     HttpResponse<String> copied = copy(field, null, ownerAuth, "");
 
     Assertions.assertEquals(201, copied.statusCode(), copied.body());
-    Assertions.assertEquals("POST /" + FIELDS + "?resolveBindings=true", WRITES.get(WRITES.size() - 1));
+    Assertions.assertEquals("POST /" + FIELDS + "?resolve_bindings=true", WRITES.get(WRITES.size() - 1));
     Assertions.assertEquals(STORED.get(field).path("_valueConstraintRef"), lastCreatedBody.path("_valueConstraintRef"),
         "the copy must keep the exact binding");
     Assertions.assertEquals(STORED.get(field).path("_valueConstraints"), lastCreatedBody.path("_valueConstraints"),
@@ -394,7 +394,7 @@ public class ValueConstraintCopyCommandTest {
     String field = field(boundFieldDocument(constraint));
     int writes = WRITES.size();
 
-    assertRefused(copy(field, null, ownerAuth, "?resolveBindings=true"), 400, "invalidInput");
+    assertRefused(copy(field, null, ownerAuth, "?resolve_bindings=true"), 400, "invalidInput");
     Assertions.assertEquals(writes, WRITES.size(), "a refused copy reached the artifact server: " + WRITES);
   }
 

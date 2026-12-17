@@ -61,9 +61,9 @@ paths:
         \ as JSON, or as YAML in the full or minimal form; the compact form is refused.\
         \ It is read with the same rules as a create and can be converted to JSON-LD,\
         \ JSON, or full or compact YAML, chosen by format and compact, or by the Accept\
-        \ header when format is absent. It has no RDF form. Converting it requires\
-        \ the value-constraint read permission. A field, element or template that\
-        \ holds a value-constraint binding is converted only when every binding identifies\
+        \ header when format is absent. It has no RDF form. Conversion of a supplied\
+        \ definition requires authentication. A field, element or template that holds\
+        \ a value-constraint binding is converted only when every binding identifies\
         \ a published revision the caller can read, at exactly the stated version,\
         \ and its effective rules match that revision. A missing and an unreadable\
         \ revision are refused alike. A verified JSON schema with bindings also supports\
@@ -135,7 +135,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/CedarError"
           description: "Bad request, an invalid value constraint or binding, or compact\
-            \ requested without YAML. A value-constraint refusal names its reason\
+            \ requested without YAML. A value-constraint refusal names its errorReasonKey\
             \ and, where known, the path of the offending key"
         "401":
           content:
@@ -244,12 +244,11 @@ paths:
         \ findings, warnings and errors. A completed validation returns 200 whether\
         \ or not the artifact is valid; inspect the report to decide whether to save.\
         \ A value constraint can be sent as JSON, or as YAML in the full or minimal\
-        \ form, and requires the value-constraint read permission; the compact YAML\
-        \ form is refused. A field, element or template that holds a value-constraint\
-        \ binding is checked as a new use would be: every binding must identify a\
-        \ published revision the caller can read, at exactly the stated version. A\
-        \ missing and an unreadable revision are refused alike, before anything is\
-        \ validated."
+        \ form. The compact YAML form is refused. A field, element or template that\
+        \ holds a value-constraint binding is checked as a new use would be: every\
+        \ binding must identify a published revision the caller can read, at exactly\
+        \ the stated version. A missing and an unreadable revision are refused alike,\
+        \ before anything is validated."
       operationId: validateResource
       parameters:
       - description: "The type of CEDAR resource. The allowed values are: 'field',\
@@ -292,8 +291,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/CedarError"
           description: "Bad request, or a body or binding that can not be read. A\
-            \ value-constraint refusal names its reason and, where known, the path\
-            \ of the offending key"
+            \ value-constraint refusal names its errorReasonKey and, where known,\
+            \ the path of the offending key"
         "401":
           content:
             application/json:
@@ -3334,13 +3333,13 @@ paths:
         schema:
           type: string
       - description: "Comma-separated resource types to include, in place of all of\
-          \ them: 'folder', 'field', 'element', 'template', 'instance'."
+          \ them: 'folder', 'field', 'element', 'template', 'instance', 'value-constraint'."
         in: query
         name: resource_types
         schema:
           type: string
-      - description: "Which versions of fields, elements and templates to include:\
-          \ 'latest', 'latest-by-status' or 'all'."
+      - description: "Which versions of fields, elements, templates and value constraints\
+          \ to include: 'latest', 'latest-by-status' or 'all'."
         in: query
         name: version
         schema:
@@ -3349,8 +3348,8 @@ paths:
           - latest
           - latest-by-status
           - all
-      - description: "Publication status of fields, elements and templates to include:\
-          \ 'bibo:draft', 'bibo:published' or 'all'."
+      - description: "Publication status of fields, elements, templates and value\
+          \ constraints to include: 'bibo:draft', 'bibo:published' or 'all'."
         in: query
         name: publication_status
         schema:
@@ -3570,6 +3569,84 @@ paths:
                 $ref: "#/components/schemas/CedarError"
           description: A required backend is unavailable
       summary: Read an open template anonymously
+      tags:
+      - Open artifacts
+  /open/value-constraints/{id}:
+    get:
+      description: User credentials never broaden access.
+      operationId: valueConstraint
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SchemaArtifactDocument"
+          description: The open artifact as JSON
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: "The artifact or folder is private, and so is every folder\
+            \ above it"
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: The artifact or folder does not exist
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: A required backend is unavailable
+      summary: Read an open value constraint anonymously
+      tags:
+      - Open artifacts
+  /open/value-constraints/{id}/download:
+    get:
+      description: User credentials never broaden access.
+      operationId: downloadValueConstraint
+      parameters:
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SchemaArtifactDocument"
+          description: The open artifact as JSON
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: "The artifact or folder is private, and so is every folder\
+            \ above it"
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: The artifact or folder does not exist
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: A required backend is unavailable
+      summary: Download an open value constraint anonymously
       tags:
       - Open artifacts
   /search:
@@ -9301,10 +9378,9 @@ paths:
       - Value Constraints
     patch:
       description: "Set schema:name and/or schema:description of a draft value constraint.\
-        \ Use the ETag returned by GET /value-constraints/{id}. A published value\
-        \ constraint can not be changed, and the OpenView state is not available for\
-        \ value constraints. Refused with 403 unless the deployment enables value-constraint\
-        \ definition writes."
+        \ Use the ETag returned by GET /value-constraints/{id}. For OpenView send\
+        \ isOpen alone with the ETag from /details. Only changes to draft content\
+        \ require definition writes to be enabled."
       operationId: patchValueConstraint
       parameters:
       - $ref: "#/components/parameters/IfMatch"
@@ -9319,7 +9395,7 @@ paths:
           application/merge-patch+json:
             schema:
               $ref: "#/components/schemas/ResourceStatePatch"
-        description: The new name and/or description
+        description: "The new name and/or description, or isOpen alone"
         required: true
       responses:
         "200":
@@ -9375,7 +9451,7 @@ paths:
           description: Internal server error
       security:
       - api_key: []
-      summary: Change the name or description of a value constraint
+      summary: "Change the name, description or open state of a value constraint"
       tags:
       - Value Constraints
     put:
@@ -9604,7 +9680,7 @@ paths:
   /value-constraints/{id}/download:
     get:
       description: Download a value constraint as a JSON or YAML attachment.
-      operationId: downloadValueConstraint
+      operationId: downloadValueConstraint_1
       parameters:
       - description: "Output representation; overrides Accept. JSON, JSON-LD and YAML\
           \ are supported. RDF N-Quads returns 406. Unknown or repeated values return\
@@ -10190,6 +10266,9 @@ components:
           type: integer
           format: int64
         template:
+          type: integer
+          format: int64
+        valueConstraint:
           type: integer
           format: int64
     ArtifactDeletionAccepted:
@@ -11259,6 +11338,7 @@ components:
           folder: "#/components/schemas/Folder"
           instance: "#/components/schemas/ArtifactRecord"
           template: "#/components/schemas/ArtifactRecord"
+          value-constraint: "#/components/schemas/ArtifactRecord"
         propertyName: resourceType
       oneOf:
       - $ref: "#/components/schemas/Folder"

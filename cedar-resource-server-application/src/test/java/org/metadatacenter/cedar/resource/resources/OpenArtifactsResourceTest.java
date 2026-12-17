@@ -105,7 +105,7 @@ class OpenArtifactsResourceTest {
   @Test void everyFamilyUsesOnlyExplicitOrInheritedOpennessRegardlessOfCaller() throws Exception {
     upstreamStatus.set(200);
     for (CedarResourceType type : List.of(CedarResourceType.TEMPLATE, CedarResourceType.ELEMENT,
-        CedarResourceType.FIELD, CedarResourceType.INSTANCE)) {
+        CedarResourceType.FIELD, CedarResourceType.INSTANCE, CedarResourceType.VALUE_CONSTRAINT)) {
       FolderServerArtifact privateArtifact = create(type, home);
       String id = privateArtifact.getId();
       for (String auth : Arrays.asList(null, ownerAuth, "apiKey invalid")) {
@@ -178,6 +178,20 @@ class OpenArtifactsResourceTest {
             "the explicit reader keeps content and export access after the move");
       }
     }
+  }
+
+  @Test void inheritedConstraintListingUsesTheSameProjectionAndFilterForCounts() throws Exception {
+    var parent = folder(openChild);
+    create(CedarResourceType.FIELD, parent.getResourceId());
+    var child = create(CedarResourceType.VALUE_CONSTRAINT, parent.getResourceId());
+    var page = getFolder(parent.getId(), null, "?resource_types=value-constraint&limit=1");
+    assertEquals(200, page.statusCode(), page.body());
+    JsonNode body = JsonMapper.STRICT_MAPPER.readTree(page.body());
+    assertEquals(1, body.path("totalCount").asInt());
+    assertEquals(child.getId(), body.at("/resources/0/@id").asText());
+    assertEquals(Set.of("@id", "resourceType", "schema:name", "pav:version", "bibo:status"),
+        fieldNames(body.at("/resources/0")));
+    assertTrue(body.at("/paging/first").asText().contains("value-constraint"));
   }
 
   @Test void aFolderInsideAnOpenTreeListsOnlyThePublicProjection() throws Exception {
@@ -294,6 +308,7 @@ class OpenArtifactsResourceTest {
       case TEMPLATE -> new FolderServerTemplate();
       case ELEMENT -> new FolderServerElement();
       case FIELD -> new FolderServerField();
+      case VALUE_CONSTRAINT -> new FolderServerValueConstraint();
       case INSTANCE -> new FolderServerInstance();
       default -> throw new IllegalArgumentException();
     };

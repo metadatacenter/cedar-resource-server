@@ -7,7 +7,6 @@ import jakarta.ws.rs.core.Response;
 import org.jspecify.annotations.Nullable;
 import org.metadatacenter.artifacts.util.ControlledTermVersionFreezer;
 import org.metadatacenter.artifacts.util.StrictValueConstraintFreezer;
-import org.metadatacenter.cedar.resource.artifact.ArtifactServerUtil;
 import org.metadatacenter.error.CedarErrorKey;
 import org.metadatacenter.http.CedarResponseStatus;
 import org.metadatacenter.model.BiboStatus;
@@ -174,15 +173,7 @@ final class ValueConstraintLifecycle {
    * resource server sets the parameter, on its own request to the artifact server.
    */
   static @Nullable Response callerTransitionRefusal(@Nullable MultivaluedMap<String, String> query, String id) {
-    if (query == null || !query.containsKey(ArtifactServerUtil.VALUE_CONSTRAINT_TRANSITION)) {
-      return null;
-    }
-    return CedarResponse.badRequest()
-        .id(id)
-        .errorKey(CedarErrorKey.INVALID_INPUT)
-        .message(ArtifactServerUtil.VALUE_CONSTRAINT_TRANSITION + " is not a request parameter; nothing was changed")
-        .parameter("id", id)
-        .build();
+    return ValueConstraintCopy.callerParameterRefusal(query, id);
   }
 
   /**
@@ -212,6 +203,7 @@ final class ValueConstraintLifecycle {
     }
     return CedarResponse.status(CedarResponseStatus.FORBIDDEN)
         .errorKey(errorKey)
+        .errorReasonKey(org.metadatacenter.error.CedarErrorReasonKey.DEFINITION_WRITES_DISABLED)
         .message("Value-constraint definition writes are disabled on this deployment; nothing was written")
         .build();
   }

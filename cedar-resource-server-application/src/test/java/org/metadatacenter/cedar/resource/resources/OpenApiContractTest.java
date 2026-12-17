@@ -233,4 +233,16 @@ class OpenApiContractTest {
       return JsonMapper.STRICT_MAPPER.readTree(input);
     }
   }
+
+  @Test
+  void valueConstraintsAppearInEveryListingProjection() throws IOException {
+    var spec = readSpec();
+    for (String name : new String[]{"ResourceSummary", "OpenResourceSummary", "FilesystemResourceRecord"}) {
+      assertEnum(spec.at("/components/schemas/" + name + "/properties/resourceType"),
+          "folder", "field", "element", "template", "instance", "value-constraint");
+    }
+    for (String suffix : new String[]{"", "/download"}) {
+      assertTrue(spec.path("paths").path("/open/value-constraints/{id}" + suffix).has("get"));
+    }
+  }
 }

@@ -780,6 +780,7 @@ components:
         propertyName: resourceType
         mapping:
           folder: '#/components/schemas/Folder'
+          value-constraint: '#/components/schemas/ArtifactRecord'
           field: '#/components/schemas/ArtifactRecord'
           element: '#/components/schemas/ArtifactRecord'
           template: '#/components/schemas/ArtifactRecord'

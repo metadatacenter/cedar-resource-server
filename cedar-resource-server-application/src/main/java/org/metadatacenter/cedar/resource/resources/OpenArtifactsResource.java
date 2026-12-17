@@ -93,6 +93,26 @@ public class OpenArtifactsResource extends CedarMicroserviceResource {
     return readOpen(id, CedarResourceType.FIELD);
   }
 
+  @GET @Timed @Path("/value-constraints/{id}")
+  @Operation(summary = "Read an open value constraint anonymously", description = "User credentials never broaden access.")
+  @ApiResponse(responseCode = "200", description = "The open artifact as JSON",
+      content = @Content(schema = @Schema(implementation = org.metadatacenter.util.artifact.SchemaArtifactDocument.class)))
+  public Response valueConstraint(@PathParam(PP_ID) String id) throws CedarException {
+    return readOpen(id, CedarResourceType.VALUE_CONSTRAINT);
+  }
+
+  @GET @Timed @Path("/value-constraints/{id}/download")
+  @Operation(summary = "Download an open value constraint anonymously", description = "User credentials never broaden access.")
+  @ApiResponse(responseCode = "200", description = "The open artifact as JSON",
+      content = @Content(schema = @Schema(implementation = org.metadatacenter.util.artifact.SchemaArtifactDocument.class)))
+  public Response downloadValueConstraint(@PathParam(PP_ID) String id) throws CedarException {
+    Response result = valueConstraint(id);
+    if (result.getStatus() != 200) return result;
+    String resolved = linkedDataUtil.resolveResourceId(CedarResourceType.VALUE_CONSTRAINT, id);
+    return Response.fromResponse(result).header("Content-Disposition", "attachment; filename=\""
+        + linkedDataUtil.getUUID(resolved, CedarResourceType.VALUE_CONSTRAINT) + ".json\"").build();
+  }
+
   @GET @Timed @Path("/template-instances/{id}")
   @Operation(summary = "Read an open instance anonymously", description = "User credentials never broaden access.")
   @ApiResponse(responseCode = "200", description = "The open artifact as JSON",
@@ -120,13 +140,13 @@ public class OpenArtifactsResource extends CedarMicroserviceResource {
           required = true)
       @PathParam(PP_ID) String id,
       @Parameter(description = "Comma-separated resource types to include, in place of all of them: "
-          + "'folder', 'field', 'element', 'template', 'instance'.")
+          + "'folder', 'field', 'element', 'template', 'instance', 'value-constraint'.")
       @QueryParam(QP_RESOURCE_TYPES) Optional<String> resourceTypes,
-      @Parameter(description = "Which versions of fields, elements and templates to include: 'latest', "
+      @Parameter(description = "Which versions of fields, elements, templates and value constraints to include: 'latest', "
           + "'latest-by-status' or 'all'.",
           schema = @Schema(type = "string", allowableValues = {"latest", "latest-by-status", "all"}))
       @QueryParam(QP_VERSION) Optional<String> versionParam,
-      @Parameter(description = "Publication status of fields, elements and templates to include: "
+      @Parameter(description = "Publication status of fields, elements, templates and value constraints to include: "
           + "'bibo:draft', 'bibo:published' or 'all'.",
           schema = @Schema(type = "string", allowableValues = {"bibo:draft", "bibo:published", "all"}))
       @QueryParam(QP_PUBLICATION_STATUS) Optional<String> publicationStatusParam,
@@ -196,7 +216,7 @@ public class OpenArtifactsResource extends CedarMicroserviceResource {
     }
     FolderServiceSession folders = dataServices.getFolderServiceSession(anonymous);
     FolderServerArtifact artifact = folders.findArtifactById(artifactId);
-    if (artifact == null) return CedarResponse.notFound().id(artifactId).build();
+    if (artifact == null || artifact.getType() != type) return CedarResponse.notFound().id(artifactId).build();
     if (!artifact.isOpen() && !folders.isArtifactOpenImplicitly(artifactId)) {
       return CedarResponse.unauthorized().id(artifactId).build();
     }

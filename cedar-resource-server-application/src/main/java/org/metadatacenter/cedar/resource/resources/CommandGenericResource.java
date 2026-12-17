@@ -32,7 +32,6 @@ import org.metadatacenter.rest.context.CedarRequestContext;
 import org.metadatacenter.rest.context.CedarRequestContextFactory;
 import org.metadatacenter.server.FolderServiceSession;
 import org.metadatacenter.server.UserServiceSession;
-import org.metadatacenter.server.security.model.auth.CedarPermission;
 import org.metadatacenter.server.security.model.user.CedarSuperRole;
 import org.metadatacenter.server.security.model.user.CedarUser;
 import org.metadatacenter.server.security.model.user.CedarUserExtract;
@@ -187,7 +186,7 @@ public class CommandGenericResource extends AbstractResourceServerResource {
       + "A standalone value constraint can be sent as JSON, or as YAML in the full or minimal form; the compact form "
       + "is refused. It is read with the same rules as a create and can be converted to JSON-LD, JSON, or full or "
       + "compact YAML, chosen by format and compact, or by the Accept header when format is absent. It has no RDF "
-      + "form. Converting it requires the value-constraint read permission. "
+      + "form. Conversion of a supplied definition requires authentication. "
       + "A field, element or template that holds a value-constraint binding is converted only when every binding "
       + "identifies a published revision the caller can read, at exactly the stated version, and its effective "
       + "rules match that revision. A missing and an unreadable revision are refused alike. A verified JSON "
@@ -214,7 +213,7 @@ public class CommandGenericResource extends AbstractResourceServerResource {
           }),
       @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)),
           description = "Bad request, an invalid value constraint or binding, or compact requested without YAML. "
-              + "A value-constraint refusal names its reason and, where known, the path of the offending key"),
+              + "A value-constraint refusal names its errorReasonKey and, where known, the path of the offending key"),
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
       @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)),
           description = "Forbidden, a referenced value constraint is missing or not readable, or binding resolution "
@@ -248,7 +247,6 @@ public class CommandGenericResource extends AbstractResourceServerResource {
         if (!ValueConstraintCommandBody.isValueConstraintYaml(requestBody)) {
           throw ValueConstraintCommandBody.unsupportedYamlConversion();
         }
-        c.must(c.user()).have(CedarPermission.VALUE_CONSTRAINT_READ);
         JsonNode converted = ValueConstraintCommandBody.json(ValueConstraintCommandBody.yamlAsJson(requestBody));
         if (!(converted instanceof ObjectNode definition)) {
           throw ValueConstraintCommandBody.refusal(org.metadatacenter.http.CedarResponseStatus.BAD_REQUEST, null, null,
@@ -259,7 +257,6 @@ public class CommandGenericResource extends AbstractResourceServerResource {
 
       JsonNode resourceNode = ValueConstraintCommandBody.json(requestBody);
       if (ValueConstraintCommandBody.isValueConstraint(resourceNode) && resourceNode instanceof ObjectNode definition) {
-        c.must(c.user()).have(CedarPermission.VALUE_CONSTRAINT_READ);
         return convertValueConstraint(definition, format, compactParam);
       }
 
@@ -345,8 +342,8 @@ public class CommandGenericResource extends AbstractResourceServerResource {
           + "The validation service returns a JSON report with canSave, isValid, findings, warnings and errors. "
           + "A completed validation returns 200 "
           + "whether or not the artifact is valid; inspect the report to decide whether to save. "
-          + "A value constraint can be sent as JSON, or as YAML in the full or minimal form, and requires the "
-          + "value-constraint read permission; the compact YAML form is refused. A field, element or template that "
+          + "A value constraint can be sent as JSON, or as YAML in the full or minimal form. "
+          + "The compact YAML form is refused. A field, element or template that "
           + "holds a value-constraint binding is checked as a new use would be: every binding must identify a "
           + "published revision the caller can read, at exactly the stated version. A missing and an unreadable "
           + "revision are refused alike, before anything is validated.", tags = {"Validation", "Command"})
@@ -356,7 +353,7 @@ public class CommandGenericResource extends AbstractResourceServerResource {
               schema = @Schema(implementation = CedarValidationReport.class))),
       @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)),
           description = "Bad request, or a body or binding that can not be read. A value-constraint refusal names its "
-              + "reason and, where known, the path of the offending key"),
+              + "errorReasonKey and, where known, the path of the offending key"),
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
       @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)),
           description = "Forbidden, a referenced value constraint is missing or not readable, or binding resolution "
@@ -399,7 +396,7 @@ public class CommandGenericResource extends AbstractResourceServerResource {
     // A YAML instance is completed against its template, as a write of it is. Without that, its JSON
     // names none of the fields' property IRIs, and the command refused every YAML instance it was sent.
     //
-    // A standalone value constraint needs the value-constraint read permission. Its YAML is converted with the
+    // Standalone value constraint YAML is converted with the
     // reader a create uses, and a refusal keeps the library's reason and path.
     //
     // A field, element or template is prepared as a create would prepare it. YAML is materialized through the
@@ -410,7 +407,6 @@ public class CommandGenericResource extends AbstractResourceServerResource {
     String bodyForArtifactServer;
     try {
       if (kind == CedarResourceType.VALUE_CONSTRAINT) {
-        c.must(c.user()).have(CedarPermission.VALUE_CONSTRAINT_READ);
         bodyForArtifactServer = ArtifactYamlTranscoder.isYaml(httpHeaders.getMediaType())
             ? ValueConstraintCommandBody.yamlAsJson(requestBody)
             : artifactRequestBodyAsJson(requestBody, kind);

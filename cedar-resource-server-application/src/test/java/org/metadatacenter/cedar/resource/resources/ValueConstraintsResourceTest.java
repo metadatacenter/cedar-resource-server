@@ -458,7 +458,12 @@ public class ValueConstraintsResourceTest {
     Assertions.assertEquals(428, send("PATCH", path(id), "{\"schema:name\": \"No precondition\"}", ownerAuth, null,
         MERGE_PATCH, JSON).statusCode());
     HttpResponse<String> open = send("PATCH", path(id), "{\"isOpen\": true}", ownerAuth, "*", MERGE_PATCH, JSON);
-    Assertions.assertEquals(400, open.statusCode(), open.body());
+    Assertions.assertEquals(200, open.statusCode(), open.body());
+    Assertions.assertEquals(200, send("GET", "/open" + path(id) + "/download", null, null, null, null, JSON).statusCode());
+    var closed = send("PATCH", path(id), "{\"isOpen\": false}", ownerAuth,
+        open.headers().firstValue("ETag").orElseThrow(), MERGE_PATCH, JSON);
+    Assertions.assertEquals(200, closed.statusCode(), closed.body());
+    Assertions.assertEquals(401, send("GET", "/open" + path(id) + "/download", null, ownerAuth, null, null, JSON).statusCode());
     HttpResponse<String> other = send("PATCH", path(id), "{\"_valueConstraints\": {}}", ownerAuth, "*", MERGE_PATCH, JSON);
     Assertions.assertEquals(400, other.statusCode(), other.body());
 
@@ -550,14 +555,19 @@ public class ValueConstraintsResourceTest {
         var read = send("GET", path(id) + suffix, null, ownerAuth, null, null, JSON);
         Assertions.assertEquals(403, read.statusCode(), suffix + " " + read.body());
       }
-      String transferBody = JsonMapper.STRICT_MAPPER.writeValueAsString(Map.of(
-          "newOwnerId", TestAuthUtil.getTestUser2(cedarConfig).getId()));
-      var transfer = send("PATCH", path(id) + "/permissions", transferBody, ownerAuth, "*", JSON, JSON);
-      Assertions.assertEquals(403, transfer.statusCode(), transfer.body());
       var create = send("POST", "/value-constraints", json(minimalJson("Forbidden")), ownerAuth, null, JSON, JSON);
       Assertions.assertEquals(403, create.statusCode(), create.body());
       var put = send("PUT", path(id), json(storedDocument(id)), ownerAuth, etagOf(id), JSON, JSON);
       Assertions.assertEquals(403, put.statusCode(), put.body());
+      Assertions.assertEquals(writes, WRITES.size());
+      // Transfer uses the owner's sharing capability and the permissions ETag, independently of
+      // the type-specific permissions required to read and edit the document.
+      String transferBody = JsonMapper.STRICT_MAPPER.writeValueAsString(Map.of(
+          "newOwnerId", TestAuthUtil.getTestUser2(cedarConfig).getId()));
+      var transfer = send("PATCH", path(id) + "/permissions", transferBody, ownerAuth, "*", JSON, JSON);
+      Assertions.assertEquals(200, transfer.statusCode(), transfer.body());
+      Assertions.assertEquals(TestAuthUtil.getTestUser2(cedarConfig).getId(),
+          JsonMapper.STRICT_MAPPER.readTree(transfer.body()).at("/owner/@id").asText());
       Assertions.assertEquals(writes, WRITES.size());
     } finally {
       users.replaceRolesAndPermissions(owner.getResourceId(), owner.getRoles(), original);
@@ -702,7 +712,7 @@ public class ValueConstraintsResourceTest {
     Assertions.assertEquals(201, drafted.statusCode(), drafted.body());
 
     Assertions.assertEquals("POST " + COLLECTION, WRITES.get(WRITES.size() - 1));
-    Assertions.assertEquals("valueConstraintTransition=successor", lastWriteQuery,
+    Assertions.assertEquals("value_constraint_transition=successor", lastWriteQuery,
         "only the resource server's successor transition may accompany the create");
     JsonNode successor = Objects.requireNonNull(lastWrittenBody, "no successor was written");
     Assertions.assertEquals(id, successor.path("pav:previousVersion").asText());
@@ -769,7 +779,7 @@ public class ValueConstraintsResourceTest {
     assertRefused(send("POST", "/command/create-draft-artifact", withIdentity.toString(), ownerAuth, null, JSON, JSON),
         400, "invalidInput");
 
-    assertRefused(send("POST", "/command/create-draft-artifact?valueConstraintTransition=successor",
+    assertRefused(send("POST", "/command/create-draft-artifact?value_constraint_transition=successor",
         draftCommand(id, "0.0.2"), ownerAuth, null, JSON, JSON), 400, "invalidInput");
 
     int stranger = send("POST", "/command/create-draft-artifact", draftCommand(id, "0.0.2"), strangerAuth, null, JSON,
@@ -932,7 +942,7 @@ public class ValueConstraintsResourceTest {
       lastWrittenBody = created.deepCopy();
       // As the artifact server does: a create naming a predecessor is a successor, accepted only with the
       // resource server's successor transition, and the transition is accepted only with a predecessor.
-      boolean successor = "valueConstraintTransition=successor".equals(query);
+      boolean successor = "value_constraint_transition=successor".equals(query);
       if (created.hasNonNull("pav:previousVersion") != successor || (query != null && !successor)) {
         respondRefusal(exchange, 400, "A successor needs exactly the successor transition");
         return;
