@@ -17,6 +17,7 @@ import org.metadatacenter.bridge.CedarDataServices;
 import org.metadatacenter.cedar.resource.ClassScopedSearchPermissionServices;
 import org.metadatacenter.cedar.resource.ResourceServerApplication;
 import org.metadatacenter.cedar.resource.ResourceServerConfiguration;
+import org.metadatacenter.cedar.resource.version.VersionProjectionService;
 import org.metadatacenter.config.CedarConfig;
 import org.metadatacenter.config.environment.CedarEnvironmentVariableProvider;
 import org.metadatacenter.constant.CedarHeaderParameters;
@@ -126,6 +127,12 @@ public class ValueConstraintsResourceTest {
     strangerAuth = TestAuthUtil.getTestUser2AuthHeader(cedarConfig);
     EmbeddedCedarNeo4j.seed(cedarConfig);
 
+    // These tests make publication jobs due and advance recovery themselves. A scheduled pass
+    // could claim the job before resume(), or consume the projection before we count it.
+    Objects.requireNonNull(AbstractResourceServerResource.versionProjectionService).close();
+    AbstractResourceServerResource.injectVersionProjectionService(new VersionProjectionService(
+        cedarConfig, CedarDataServices.getInstance().getNeoUserService(), new NoOpNodeIndexingService(cedarConfig)));
+
     AbstractResourceServerResource.injectArtifactDeletionCompletionService(
         new org.metadatacenter.cedar.resource.deletion.ArtifactDeletionCompletionService(cedarConfig,
             org.metadatacenter.bridge.CedarDataServices.getInstance().getNeoUserService(),
@@ -143,6 +150,7 @@ public class ValueConstraintsResourceTest {
   @AfterAll
   public static void oneTimeTearDown() {
     definitionWrites(false);
+    Objects.requireNonNull(AbstractResourceServerResource.versionProjectionService).close();
     SERVER.after();
     artifactServer.stop(0);
   }
