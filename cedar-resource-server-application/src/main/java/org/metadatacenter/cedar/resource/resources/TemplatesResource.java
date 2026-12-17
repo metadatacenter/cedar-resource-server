@@ -14,7 +14,20 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import com.fasterxml.jackson.databind.JsonNode;
+import org.apache.hc.core5.http.io.entity.EntityUtils;
+import org.metadatacenter.cedar.resource.deletion.RecursiveFolderDeletion;
+import org.metadatacenter.cedar.resource.resources.swaggermodel.TemplateReferencesResponse;
+import org.metadatacenter.error.CedarErrorKey;
+import org.metadatacenter.http.CedarResponseStatus;
+import org.metadatacenter.server.FolderServiceSession;
+import org.metadatacenter.server.ResourcePermissionServiceSession;
+import org.metadatacenter.server.security.model.permission.resource.ResourceCapability;
+import org.metadatacenter.util.http.ArtifactServiceClient;
 import org.metadatacenter.util.http.CedarError;
+import org.metadatacenter.util.http.CedarResponse;
+import org.metadatacenter.util.http.HttpTimeouts;
+import org.metadatacenter.util.json.JsonMapper;
 import org.metadatacenter.util.artifact.SchemaArtifactDocument;
 import org.metadatacenter.config.CedarConfig;
 import org.metadatacenter.constant.HttpConstants;
@@ -29,7 +42,14 @@ import org.metadatacenter.util.artifact.ArtifactYamlTranscoder;
 import jakarta.ws.rs.*;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.metadatacenter.constant.CedarQueryParameters.QP_COMPACT;
 import static org.metadatacenter.constant.CedarPathParameters.PP_ID;
@@ -408,6 +428,93 @@ public class TemplatesResource extends AbstractResourceServerResource {
     CedarTemplateId tid = CedarTemplateId.build(id);
 
     return generateNodeVersionsResponse(c, tid);
+  }
+
+  @GET
+  @Timed
+  @Path("/{id}/references")
+  @Operation(summary = "List metadata instances based on a template",
+      description = "Return metadata instances based on this template. Only instances the caller can read are "
+          + "listed (up to 50); unreadable instances are counted in restrictedCount without disclosing their "
+          + "identifiers, names, or locations.",
+      tags = {"Templates", "Resource Report"})
+  @ApiResponses({
+      @ApiResponse(responseCode = "200", description = "Permission-scoped template instances",
+          content = @Content(schema = @Schema(implementation = TemplateReferencesResponse.class))),
+      @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
+      @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
+      @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
+      @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "503", content = @Content(schema = @Schema(implementation = CedarError.class)),
+          description = "Reference inventory unavailable"),
+      @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
+  })
+  public Response getTemplateReferences(
+      @Parameter(description = "Template identifier.", required = true) @PathParam(PP_ID) String id)
+      throws CedarException {
+    CedarRequestContext c = buildRequestContext();
+    c.must(c.user()).be(LoggedIn);
+    id = linkedDataUtil.resolveResourceId(CedarResourceType.TEMPLATE, id);
+    c.must(c.user()).have(CedarPermission.TEMPLATE_READ);
+    CedarTemplateId tid = CedarTemplateId.build(id);
+    userMustHaveCapabilityOnArtifact(c, tid, ResourceCapability.READ_RESOURCE);
+
+    String url = cedarConfig.getServers().getArtifact().getBase().replaceAll("/$", "")
+        + "/templates/deletion-references";
+    Set<String> uniqueIds = new LinkedHashSet<>();
+    try {
+      String request = JsonMapper.STRICT_MAPPER.writeValueAsString(
+          List.of(linkedDataUtil.resourceRequestId(tid.getId())));
+      try (var response = new ArtifactServiceClient(cedarConfig).post(url, c, request, HttpTimeouts.BATCH)) {
+        int status = response.getCode();
+        String body = response.getEntity() == null ? "" : EntityUtils.toString(response.getEntity(), StandardCharsets.UTF_8);
+        if (status != 200) {
+          return CedarResponse.status(CedarResponseStatus.SERVICE_UNAVAILABLE)
+              .errorKey(CedarErrorKey.TEMPLATE_NOT_FOUND)
+              .message("Unable to verify template references")
+              .build();
+        }
+        JsonNode root = JsonMapper.STRICT_MAPPER.readTree(body);
+        JsonNode list = root == null ? null : root.get(tid.getId());
+        if (list == null || !list.isArray()) {
+          return CedarResponse.status(CedarResponseStatus.SERVICE_UNAVAILABLE)
+              .errorKey(CedarErrorKey.TEMPLATE_NOT_FOUND)
+              .message("Invalid reference inventory from artifact service")
+              .build();
+        }
+        for (JsonNode entry : list) {
+          if (entry != null && entry.isTextual() && !entry.asText().isBlank()) {
+            uniqueIds.add(entry.asText());
+          }
+        }
+      }
+    } catch (Exception e) {
+      return CedarResponse.status(CedarResponseStatus.SERVICE_UNAVAILABLE)
+          .errorKey(CedarErrorKey.TEMPLATE_NOT_FOUND)
+          .message("Unable to verify template references")
+          .build();
+    }
+
+    FolderServiceSession folderSession = dataServices.getFolderServiceSession(c);
+    ResourcePermissionServiceSession permissionSession = dataServices.getResourcePermissionServiceSession(c);
+    Map<String, RecursiveFolderDeletion.OutsideInstance> readable =
+        RecursiveFolderResource.resolveReadableOutsideInstances(folderSession, permissionSession, uniqueIds);
+    Comparator<RecursiveFolderDeletion.OutsideInstance> order = Comparator
+        .comparing((RecursiveFolderDeletion.OutsideInstance o) -> o.name() == null ? "" : o.name(), String.CASE_INSENSITIVE_ORDER)
+        .thenComparing(RecursiveFolderDeletion.OutsideInstance::id);
+    List<RecursiveFolderDeletion.OutsideInstance> accessible = new ArrayList<>();
+    for (String refId : uniqueIds) {
+      RecursiveFolderDeletion.OutsideInstance found = readable.get(refId);
+      if (found != null) accessible.add(found);
+    }
+    accessible.sort(order);
+    long restrictedCount = uniqueIds.size() - accessible.size();
+    List<RecursiveFolderDeletion.OutsideInstance> capped = accessible.size() <= RecursiveFolderDeletion.MAX_OUTSIDE_INSTANCES
+        ? List.copyOf(accessible)
+        : List.copyOf(accessible.subList(0, RecursiveFolderDeletion.MAX_OUTSIDE_INSTANCES));
+    return Response.ok(new TemplateReferencesResponse(uniqueIds.size(), restrictedCount, capped))
+        .header("Cache-Control", "no-store")
+        .build();
   }
 
   @PATCH

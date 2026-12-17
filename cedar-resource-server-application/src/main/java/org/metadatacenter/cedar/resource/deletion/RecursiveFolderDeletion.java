@@ -14,16 +14,32 @@ import org.jspecify.annotations.Nullable;
  * blocks the entire plan, so nothing is deleted.
  */
 public final class RecursiveFolderDeletion {
+  /** Maximum caller-readable outside instances listed inline per template in a deletion plan. */
+  public static final int MAX_OUTSIDE_INSTANCES = 50;
+  /** A caller-readable instance outside the folder that blocks deleting a template. */
+  public record OutsideInstance(
+      String id,
+      String name,
+      @Nullable String parentId,
+      @Nullable String parentName) {}
   /** previousVersionId is the version this one was made from, or null when it has none. */
   public record Entry(String id, String name, String type, String parentId, int depth,
                       long graphRevision, String etag, boolean readable, boolean deletable,
                       boolean protectedFolder, @Nullable String previousVersionId) {}
   public record Inventory(List<Entry> entries, Map<String, List<String>> references) {}
   public record Item(@Nullable String id, @Nullable String name, String type, @Nullable String parentId, int depth,
-                     boolean deletable, boolean protectedFolder, long instancesInside, long instancesOutside) {}
+                     boolean deletable, boolean protectedFolder, long instancesInside, long instancesOutside,
+                     long instancesOutsideRestricted, List<OutsideInstance> accessibleOutsideInstances) {
+    public Item(@Nullable String id, @Nullable String name, String type, @Nullable String parentId, int depth,
+                boolean deletable, boolean protectedFolder, long instancesInside, long instancesOutside) {
+      this(id, name, type, parentId, depth, deletable, protectedFolder, instancesInside, instancesOutside,
+          instancesOutside, List.of());
+    }
+  }
   public record Plan(String token, boolean allowed, Map<String, Long> counts, List<Item> items,
                      long restrictedItems, long protectedFolders, long templatesWithInstances,
-                     long templatesWithOutsideInstances, long instancesOutside) {}
+                     long templatesWithOutsideInstances, long instancesOutside,
+                     long instancesOutsideRestricted) {}
   /**
    * Stable protocol codes let hosts localise every outcome. A refusal carries the reason's message in
    * the shared error body, which names the refusal by its error key rather than by this code.
@@ -62,6 +78,13 @@ public final class RecursiveFolderDeletion {
       throw new IllegalStateException("This store cannot reserve value constraints");
     }
     Inventory inventory() throws Exception;
+    /**
+     * Resolve caller-readable outside instances from the given identifiers.
+     * Any identifier absent from the returned map is treated as restricted and never disclosed.
+     */
+    default Map<String, OutsideInstance> readableOutsideInstances(Set<String> ids) throws Exception {
+      return Map.of();
+    }
     /** Must recheck permission, location and revision, then use revision-qualified deletion. */
     Step delete(Entry entry) throws Exception;
   }
@@ -83,8 +106,8 @@ public final class RecursiveFolderDeletion {
     this.rootId = rootId;
   }
   private record Checked(Plan plan, Map<String, Integer> constraintOrder) {}
-  public Plan plan() throws Exception { return inspect(store.inventory()).plan(); }
-  private Checked inspect(Inventory inventory) throws Exception {
+  public Plan plan() throws Exception { return inspect(store.inventory(), true).plan(); }
+  private Checked inspect(Inventory inventory, boolean resolveOutside) throws Exception {
     TreeMap<String, Entry> entries = new TreeMap<>();
     for (Entry entry : inventory.entries()) {
       if (entries.putIfAbsent(entry.id(), entry) != null || !TYPES.contains(entry.type()))
@@ -96,8 +119,43 @@ public final class RecursiveFolderDeletion {
     Map<String, Long> counts = counts(entries.values().stream().anyMatch(e -> e.type().equals(VALUE_CONSTRAINT)));
     List<Item> items = new ArrayList<>();
     long restricted = 0, protectedFolders = 0, referenced = 0, blockedTemplates = 0, outsideCount = 0;
+    long outsideRestrictedCount = 0;
     TreeMap<String, List<String>> references = new TreeMap<>();
     Map<String, Integer> order = constraintOrder(entries, inventory.references(), references);
+    Map<String, List<String>> templateOutsideIds = new HashMap<>();
+    Set<String> readableTemplateOutsideIds = new LinkedHashSet<>();
+    for (Entry entry : entries.values()) {
+      if (!entry.type().equals("template")) continue;
+      List<String> found = inventory.references().get(entry.id());
+      if (found == null || found.stream().anyMatch(Objects::isNull))
+        throw new IllegalStateException("Template references could not be fully checked");
+      List<String> ids = found.stream().distinct().sorted().toList();
+      references.put(entry.id(), ids);
+      List<String> out = ids.stream().filter(id -> !instances.contains(id)).toList();
+      templateOutsideIds.put(entry.id(), out);
+      if (resolveOutside && entry.readable() && !out.isEmpty()) {
+        readableTemplateOutsideIds.addAll(out);
+      }
+    }
+    Map<String, OutsideInstance> resolvedOutside = Map.of();
+    if (resolveOutside && !readableTemplateOutsideIds.isEmpty()) {
+      Map<String, OutsideInstance> raw = store.readableOutsideInstances(Collections.unmodifiableSet(readableTemplateOutsideIds));
+      if (raw != null && !raw.isEmpty()) {
+        Map<String, OutsideInstance> sanitized = new HashMap<>();
+        for (String id : readableTemplateOutsideIds) {
+          OutsideInstance candidate = raw.get(id);
+          if (candidate != null && id.equals(candidate.id())) {
+            String parentId = candidate.parentId() != null && !candidate.parentId().isBlank() ? candidate.parentId() : null;
+            String parentName = parentId != null ? (candidate.parentName() != null ? candidate.parentName() : "") : null;
+            sanitized.put(id, new OutsideInstance(id, candidate.name() != null ? candidate.name() : "", parentId, parentName));
+          }
+        }
+        resolvedOutside = sanitized;
+      }
+    }
+    Comparator<OutsideInstance> outsideOrder = Comparator
+        .comparing((OutsideInstance o) -> o.name() == null ? "" : o.name(), String.CASE_INSENSITIVE_ORDER)
+        .thenComparing(OutsideInstance::id);
     for (Entry entry : entries.values()) {
       counts.compute(entry.type(), (k, v) -> v + 1);
       // An item the caller may delete but whose references cannot be proved absent is reported as an
@@ -105,30 +163,45 @@ public final class RecursiveFolderDeletion {
       boolean deletable = entry.deletable() && (!VALUE_CONSTRAINT.equals(entry.type()) || order.containsKey(entry.id()));
       if (!deletable) restricted++;
       if (entry.protectedFolder()) protectedFolders++;
-      long inside = 0, outside = 0;
+      long inside = 0, outside = 0, outsideRestricted = 0;
+      List<OutsideInstance> outsideDetails = List.of();
       if (entry.type().equals("template")) {
-        List<String> found = inventory.references().get(entry.id());
-        if (found == null || found.stream().anyMatch(Objects::isNull))
-          throw new IllegalStateException("Template references could not be fully checked");
-        List<String> ids = found.stream().distinct().sorted().toList();
-        references.put(entry.id(), ids);
-        inside = ids.stream().filter(instances::contains).count();
-        outside = ids.size() - inside;
+        List<String> ids = references.get(entry.id());
+        List<String> out = templateOutsideIds.get(entry.id());
+        outside = out.size();
+        inside = ids.size() - outside;
         if (!ids.isEmpty()) referenced++;
-        if (outside > 0) blockedTemplates++;
+        if (outside > 0) {
+          blockedTemplates++;
+          if (resolveOutside && entry.readable()) {
+            List<OutsideInstance> accessible = out.stream()
+                .map(resolvedOutside::get)
+                .filter(Objects::nonNull)
+                .sorted(outsideOrder)
+                .toList();
+            outsideRestricted = outside - accessible.size();
+            outsideDetails = accessible.size() <= MAX_OUTSIDE_INSTANCES
+                ? List.copyOf(accessible)
+                : List.copyOf(accessible.subList(0, MAX_OUTSIDE_INSTANCES));
+          } else {
+            outsideRestricted = outside;
+          }
+        }
         outsideCount += outside;
+        outsideRestrictedCount += outsideRestricted;
       }
       items.add(new Item(entry.readable() ? entry.id() : null, entry.readable() ? entry.name() : null,
           entry.type(), entry.readable() && entries.containsKey(entry.parentId()) && entries.get(entry.parentId()).readable()
               ? entry.parentId() : null,
-          entry.depth(), deletable, entry.protectedFolder(), inside, outside));
+          entry.depth(), deletable, entry.protectedFolder(), inside, outside, outsideRestricted, outsideDetails));
     }
     // Include topology, both revisions, authorization and the actual reference identifiers; counts
     // alone would not detect a same-size replacement or an instance moved outside the tree.
     byte[] snapshot = JsonMapper.STRICT_MAPPER.writeValueAsBytes(List.of(userId, rootId, entries, references));
     String token = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(snapshot));
     return new Checked(new Plan(token, restricted == 0 && protectedFolders == 0 && blockedTemplates == 0,
-        counts, items, restricted, protectedFolders, referenced, blockedTemplates, outsideCount), order);
+        counts, items, restricted, protectedFolders, referenced, blockedTemplates, outsideCount,
+        outsideRestrictedCount), order);
   }
 
   /**
@@ -187,7 +260,7 @@ public final class RecursiveFolderDeletion {
    */
   public Outcome execute(String token) throws Exception {
     Inventory inventory = store.inventory();
-    Checked checked = inspect(inventory);
+    Checked checked = inspect(inventory, false);
     Plan current = checked.plan();
     Map<String, Long> deleted = counts(current.counts().containsKey(VALUE_CONSTRAINT));
     if (token == null || !MessageDigest.isEqual(current.token().getBytes(StandardCharsets.UTF_8), token.getBytes(StandardCharsets.UTF_8)))
@@ -200,7 +273,7 @@ public final class RecursiveFolderDeletion {
     long deadline = System.nanoTime() + java.time.Duration.ofMinutes(25).toNanos();
     try (Reservation ignored = store.reserveConstraints(checked.constraintOrder().keySet().stream().sorted().toList())) {
       Inventory held = store.inventory();
-      Checked confirmed = inspect(held);
+      Checked confirmed = inspect(held, false);
       if (!current.token().equals(confirmed.plan().token()) || !confirmed.plan().allowed())
         return new Outcome("changed", deleted, held.entries().size(), Reason.CHANGED);
       return deleteMembers(held, confirmed, deleted, deadline);

@@ -12773,6 +12773,98 @@
         "tags" : [ "Validation", "Command", "Versioning", "Templates" ]
       }
     },
+    "/templates/{id}/references" : {
+      "get" : {
+        "description" : "Return metadata instances based on this template. Only instances the caller can read are listed (up to 50); unreadable instances are counted in restrictedCount without disclosing their identifiers, names, or locations.",
+        "operationId" : "getTemplateReferences",
+        "parameters" : [ {
+          "description" : "Template identifier.",
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/TemplateReferencesResponse"
+                }
+              }
+            },
+            "description" : "Permission-scoped template instances"
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Bad request"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unauthorized"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Forbidden"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Not found"
+          },
+          "500" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Internal server error"
+          },
+          "503" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Reference inventory unavailable"
+          }
+        },
+        "security" : [ {
+          "api_key" : [ ]
+        } ],
+        "summary" : "List metadata instances based on a template",
+        "tags" : [ "Templates", "Resource Report" ]
+      }
+    },
     "/templates/{id}/report" : {
       "get" : {
         "description" : "Get report of a template.",
@@ -16441,6 +16533,12 @@
       "Item" : {
         "type" : "object",
         "properties" : {
+          "accessibleOutsideInstances" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/OutsideInstance"
+            }
+          },
           "deletable" : {
             "type" : "boolean"
           },
@@ -16456,6 +16554,10 @@
             "format" : "int64"
           },
           "instancesOutside" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "instancesOutsideRestricted" : {
             "type" : "integer",
             "format" : "int64"
           },
@@ -16794,6 +16896,24 @@
           }
         }
       },
+      "OutsideInstance" : {
+        "type" : "object",
+        "description" : "Metadata instances the caller is permitted to read (up to 50).",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "parentId" : {
+            "type" : "string"
+          },
+          "parentName" : {
+            "type" : "string"
+          }
+        }
+      },
       "PageRequest" : {
         "type" : "object",
         "description" : "The page that was asked for, after defaults were applied",
@@ -16822,6 +16942,10 @@
             }
           },
           "instancesOutside" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "instancesOutsideRestricted" : {
             "type" : "integer",
             "format" : "int64"
           },
@@ -17259,6 +17383,29 @@
           }
         },
         "required" : [ "doi" ]
+      },
+      "TemplateReferencesResponse" : {
+        "type" : "object",
+        "description" : "Permission-scoped list of metadata instances based on a template.",
+        "properties" : {
+          "instances" : {
+            "type" : "array",
+            "description" : "Metadata instances the caller is permitted to read (up to 50).",
+            "items" : {
+              "$ref" : "#/components/schemas/OutsideInstance"
+            }
+          },
+          "restrictedCount" : {
+            "type" : "integer",
+            "format" : "int64",
+            "description" : "Number of metadata instances the caller does not have permission to read."
+          },
+          "totalCount" : {
+            "type" : "integer",
+            "format" : "int64",
+            "description" : "Total number of metadata instances based on this template."
+          }
+        }
       },
       "TemplateUpdateCheck" : {
         "type" : "object",

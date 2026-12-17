@@ -23,6 +23,7 @@ class RecursiveFolderDeletionTest {
     List<String> removed = new ArrayList<>();
     String fail;
     final Set<String> reserved = new HashSet<>();
+    Map<String, OutsideInstance> readableOutside = Map.of();
     Runnable afterReserve = () -> {};
     public Reservation reserveConstraints(List<String> ids) {
       reserved.addAll(ids);
@@ -30,6 +31,13 @@ class RecursiveFolderDeletionTest {
       return reserved::clear;
     }
     public Inventory inventory() { return current; }
+    @Override public Map<String, OutsideInstance> readableOutsideInstances(Set<String> ids) {
+      Map<String, OutsideInstance> out = new HashMap<>();
+      for (String id : ids) {
+        if (readableOutside.containsKey(id)) out.put(id, readableOutside.get(id));
+      }
+      return out;
+    }
     public Step delete(Entry e) {
       if (e.id().equals(fail)) return new Step(false, Reason.ITEM_CHANGED);
       removed.add(e.id()); return new Step(true, Reason.COMPLETED);
@@ -351,5 +359,66 @@ class RecursiveFolderDeletionTest {
     var service = new RecursiveFolderDeletion(store, "user", "root");
     assertEquals("completed", service.execute(service.plan().token()).status());
     assertEquals(Set.of("one", "two", "root"), Set.copyOf(store.removed));
+  }
+  @Test void outsideInstancesSeparateReadableAndRestrictedWithoutDisclosingUnreadable() throws Exception {
+    Fake store = new Fake();
+    store.current = new Inventory(store.current.entries(),
+        Map.of("template", List.of("instance", "ext-b", "ext-a", "secret-inst")));
+    store.readableOutside = Map.of(
+        "ext-b", new OutsideInstance("ext-b", "Zeta metadata", "folder-1", "Shared folder"),
+        "ext-a", new OutsideInstance("ext-a", "Alpha metadata", null, "Must be cleared"));
+    Plan plan = new RecursiveFolderDeletion(store, "user", "root").plan();
+    assertFalse(plan.allowed());
+    assertEquals(3, plan.instancesOutside());
+    assertEquals(1, plan.instancesOutsideRestricted());
+    Item tpl = plan.items().stream().filter(i -> "template".equals(i.id())).findFirst().orElseThrow();
+    assertEquals(1, tpl.instancesInside());
+    assertEquals(3, tpl.instancesOutside());
+    assertEquals(1, tpl.instancesOutsideRestricted());
+    assertEquals(List.of(
+        new OutsideInstance("ext-a", "Alpha metadata", null, null),
+        new OutsideInstance("ext-b", "Zeta metadata", "folder-1", "Shared folder")),
+        tpl.accessibleOutsideInstances());
+    assertFalse(plan.toString().contains("secret-inst"));
+    assertFalse(plan.toString().contains("Must be cleared"));
+  }
+  @Test void unreadableTemplateNeverDisclosesOutsideInstances() throws Exception {
+    Fake store = new Fake();
+    var hiddenTemplate = new Entry("hidden-tpl", "Secret template", "template", "root", 1, 1, "\"1\"",
+        false, false, false, null);
+    store.current = new Inventory(List.of(ROOT, hiddenTemplate), Map.of("hidden-tpl", List.of("ext-1")));
+    store.readableOutside = Map.of("ext-1", new OutsideInstance("ext-1", "Visible elsewhere", "f1", "Folder"));
+    Plan plan = new RecursiveFolderDeletion(store, "user", "root").plan();
+    assertFalse(plan.allowed());
+    assertEquals(1, plan.instancesOutside());
+    assertEquals(1, plan.instancesOutsideRestricted());
+    Item tpl = plan.items().stream().filter(i -> "template".equals(i.type())).findFirst().orElseThrow();
+    assertNull(tpl.id());
+    assertEquals(1, tpl.instancesOutside());
+    assertEquals(1, tpl.instancesOutsideRestricted());
+    assertTrue(tpl.accessibleOutsideInstances().isEmpty());
+    assertFalse(plan.toString().contains("ext-1"));
+  }
+  @Test void readableOutsideInstancesAreCappedWhileTotalAndRestrictedCountsStayExact() throws Exception {
+    Fake store = new Fake();
+    List<String> refs = new ArrayList<>();
+    Map<String, OutsideInstance> readable = new HashMap<>();
+    int total = MAX_OUTSIDE_INSTANCES + 5;
+    for (int i = 0; i < total; i++) {
+      String id = String.format("ext-%03d", i);
+      refs.add(id);
+      readable.put(id, new OutsideInstance(id, "Record " + id, "other", "Other"));
+    }
+    refs.add("private-one");
+    store.current = new Inventory(List.of(ROOT, TEMPLATE), Map.of("template", refs));
+    store.readableOutside = readable;
+    Plan plan = new RecursiveFolderDeletion(store, "user", "root").plan();
+    assertFalse(plan.allowed());
+    assertEquals(total + 1, plan.instancesOutside());
+    assertEquals(1, plan.instancesOutsideRestricted());
+    Item tpl = plan.items().stream().filter(i -> "template".equals(i.id())).findFirst().orElseThrow();
+    assertEquals(MAX_OUTSIDE_INSTANCES, tpl.accessibleOutsideInstances().size());
+    assertEquals("ext-000", tpl.accessibleOutsideInstances().get(0).id());
+    assertFalse(plan.toString().contains("private-one"));
   }
 }

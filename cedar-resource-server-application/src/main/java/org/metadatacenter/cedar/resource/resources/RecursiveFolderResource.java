@@ -244,6 +244,9 @@ public final class RecursiveFolderResource extends AbstractResourceServerResourc
         requireOwner(permissions, root);
         return new Inventory(entries, references);
       }
+      @Override public Map<String, OutsideInstance> readableOutsideInstances(Set<String> ids) {
+        return resolveReadableOutsideInstances(folders, permissions, ids);
+      }
       // An omitted target must never be mistaken for an empty list of referrers. Only add the
       // exact keys requested in this batch, so one service cannot certify a different type.
       private void collectReferences(List<String> targets, String collection, Map<String, List<String>> references) {
@@ -342,6 +345,55 @@ public final class RecursiveFolderResource extends AbstractResourceServerResourc
         }
       }
     }, c.requireCedarUser().getId(), root);
+  }
+  static Map<String, OutsideInstance> resolveReadableOutsideInstances(
+      FolderServiceSession folders,
+      ResourcePermissionServiceSession permissions,
+      Collection<String> ids) {
+    Map<String, OutsideInstance> readable = new HashMap<>();
+    for (String refId : ids) {
+      if (refId == null || refId.isBlank()) continue;
+      CedarTemplateInstanceId instanceId;
+      try {
+        instanceId = CedarTemplateInstanceId.build(refId);
+      } catch (IllegalArgumentException e) {
+        continue;
+      }
+      if (instanceId == null || !permissions.userHasCapability(instanceId, ResourceCapability.READ_RESOURCE)) {
+        continue;
+      }
+      FolderServerArtifact node = folders.findArtifactById(instanceId);
+      if (node == null) continue;
+      String parentId = null;
+      String parentName = null;
+      var path = folders.findNodePathExtract(node);
+      if (path != null) {
+        int index = -1;
+        for (int i = 0; i < path.size(); i++) {
+          if (node.getId().equals(path.get(i).getId())) {
+            index = i;
+            break;
+          }
+        }
+        if (index > 0) {
+          var parent = path.get(index - 1);
+          if (parent.getId() != null && !parent.getId().isBlank()) {
+            CedarFolderId parentFolderId = CedarFolderId.build(parent.getId());
+            if (parentFolderId != null
+                && permissions.userHasCapability(parentFolderId, ResourceCapability.READ_RESOURCE)) {
+              parentId = parent.getId();
+              parentName = parent.getName() == null ? "" : parent.getName();
+            }
+          }
+        }
+      }
+      readable.put(refId, new OutsideInstance(
+          node.getId(),
+          node.getName() == null ? "" : node.getName(),
+          parentId,
+          parentName));
+    }
+    return readable;
   }
   private static boolean sameGraph(Entry a, @Nullable Entry b) {
     return b != null && a.id().equals(b.id()) && a.type().equals(b.type()) && a.parentId().equals(b.parentId())
