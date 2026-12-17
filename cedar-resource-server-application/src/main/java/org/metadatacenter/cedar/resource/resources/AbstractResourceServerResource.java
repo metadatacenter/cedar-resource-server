@@ -869,7 +869,9 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
                                       Optional<Boolean> compact) throws CedarException {
     Response rendered = executeArtifactGetNegotiated(context, resourceType, id, compact);
     if (rendered.getStatus() != 200) return rendered;
-    return attachment(conditionalRead(rendered, downloadRequest), linkedDataUtil.getUUID(id.getId(), resourceType));
+    // getUUID returns null only for a null resource ID. A successful read has a concrete artifact ID.
+    String fileStem = Objects.requireNonNull(linkedDataUtil.getUUID(id.getId(), resourceType));
+    return attachment(conditionalRead(rendered, downloadRequest), fileStem);
   }
 
   static Response attachment(Response selected, String fileStem) {
