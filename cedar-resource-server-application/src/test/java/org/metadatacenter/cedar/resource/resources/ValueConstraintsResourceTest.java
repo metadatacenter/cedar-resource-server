@@ -19,6 +19,7 @@ import org.metadatacenter.cedar.resource.ResourceServerApplication;
 import org.metadatacenter.cedar.resource.ResourceServerConfiguration;
 import org.metadatacenter.config.CedarConfig;
 import org.metadatacenter.config.environment.CedarEnvironmentVariableProvider;
+import org.metadatacenter.constant.CedarHeaderParameters;
 import org.metadatacenter.id.CedarFolderId;
 import org.metadatacenter.id.CedarValueConstraintId;
 import org.metadatacenter.model.CedarResourceType;
@@ -52,6 +53,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -77,7 +79,8 @@ public class ValueConstraintsResourceTest {
   private static final Map<String, ObjectNode> STORED = new ConcurrentHashMap<>();
   private static final Map<String, Integer> REVISION_OF = new ConcurrentHashMap<>();
   private static final AtomicInteger REVISIONS = new AtomicInteger();
-  /** Every write the stub received, as "METHOD identifier" or "METHOD collection". */
+  private static final Set<String> REQUEST_IDS = ConcurrentHashMap.newKeySet();
+  /** Every definition write and every other write caused by this suite, as "METHOD identifier" or "METHOD collection". */
   private static final List<String> WRITES = new CopyOnWriteArrayList<>();
   /** The last body the stub received on a write. */
   private static volatile @Nullable JsonNode lastWrittenBody;
@@ -895,7 +898,10 @@ public class ValueConstraintsResourceTest {
 
   private static HttpResponse<String> send(String method, String path, @Nullable String body, @Nullable String auth,
       @Nullable String ifMatch, @Nullable String contentType, @Nullable String accept) throws Exception {
+    String requestId = UUID.randomUUID().toString();
+    REQUEST_IDS.add(requestId);
     HttpRequest.Builder request = HttpRequest.newBuilder()
+        .header(CedarHeaderParameters.GLOBAL_REQUEST_ID_KEY, requestId)
         .uri(URI.create("http://localhost:" + SERVER.getLocalPort() + path));
     if (auth != null) {
       request.header("Authorization", auth);
@@ -913,6 +919,20 @@ public class ValueConstraintsResourceTest {
     return TestHttpClient.send(request.build());
   }
 
+  @Test
+  public void anUnrelatedRelayCannotMaskOrImpersonateACommandWrite() throws Exception {
+    int before = WRITES.size();
+    var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + artifactServer.getAddress().getPort()
+        + "/templates")).POST(HttpRequest.BodyPublishers.noBody());
+    Assertions.assertEquals(404, TestHttpClient.send(request.build()).statusCode());
+    Assertions.assertEquals(before, WRITES.size());
+    String requestId = UUID.randomUUID().toString();
+    REQUEST_IDS.add(requestId);
+    request.header(CedarHeaderParameters.GLOBAL_REQUEST_ID_KEY, requestId);
+    Assertions.assertEquals(404, TestHttpClient.send(request.build()).statusCode());
+    Assertions.assertEquals(List.of("POST /templates"), WRITES.subList(before, WRITES.size()));
+  }
+
   // The stub artifact server
 
   private static void handleArtifactRequest(HttpExchange exchange) throws IOException {
@@ -920,8 +940,11 @@ public class ValueConstraintsResourceTest {
     String method = exchange.getRequestMethod();
     String path = exchange.getRequestURI().getPath();
     if (!path.startsWith(COLLECTION.substring(0, COLLECTION.length() - 1))) {
-      // Only value constraints live here; any other collection is a request this test did not expect.
-      if (!"GET".equals(method)) {
+      // A reused fork can relay pending writes to other collections from earlier suites.
+      // Keep cross-collection writes from our requests, and count every constraint write below
+      // even if a bug dropped its request ID.
+      String requestId = exchange.getRequestHeaders().getFirst(CedarHeaderParameters.GLOBAL_REQUEST_ID_KEY);
+      if (!"GET".equals(method) && requestId != null && REQUEST_IDS.contains(requestId)) {
         WRITES.add(method + " " + path);
       }
       exchange.sendResponseHeaders(404, -1);
