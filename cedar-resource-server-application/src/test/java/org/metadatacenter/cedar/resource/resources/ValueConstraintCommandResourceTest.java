@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.metadatacenter.artifacts.model.reader.ArtifactSourceParser;
 import org.metadatacenter.bridge.CedarDataServices;
 import org.metadatacenter.cedar.resource.ClassScopedSearchPermissionServices;
 import org.metadatacenter.cedar.resource.ResourceServerApplication;
@@ -475,6 +476,44 @@ public class ValueConstraintCommandResourceTest {
     try (OutputStream out = exchange.getResponseBody()) {
       out.write(payload);
     }
+  }
+
+  @Test
+  void booleanCommandsPreserveFalseAndHidePrivateSources() throws Exception {
+    String id = createdValueConstraint();
+    ownerFolderSession.updateArtifactById(CedarValueConstraintId.build(id), CedarResourceType.VALUE_CONSTRAINT,
+        Map.of(NodeProperty.PUBLICATION_STATUS, "bibo:published", NodeProperty.VERSION, "1.2.2"));
+    String definition = """
+        type: value-constraint
+        name: Binary observation
+        description: Private definition.
+        id: %s
+        status: published
+        version: 1.2.2
+        modelVersion: 1.7.0
+        datatype: xsd:boolean
+        """.formatted(id);
+    STORED.put(id, (ObjectNode) JsonMapper.STRICT_MAPPER.readTree(
+        ArtifactYamlTranscoder.yamlToJsonString(definition, CedarResourceType.VALUE_CONSTRAINT)));
+    switches(false, true);
+    int writes = WRITES.size();
+    String yaml = BOUND_FIELD.formatted(id, "1.2.2").replace("text-field", "boolean-field") + "default: false\n";
+    READS.clear();
+    assertRefused(send("/artifact-validations/field", yaml, strangerAuth, YAML, JSON), 403, "dependency-unavailable");
+    Assertions.assertFalse(READS.contains(id));
+    var result = send("/artifact-validations/field", yaml, ownerAuth, YAML, JSON);
+    Assertions.assertEquals(200, result.statusCode(), result.body());
+    JsonNode field = VALIDATED.get();
+    Assertions.assertEquals(JsonMapper.STRICT_MAPPER.readTree("false"), field.at("/_valueConstraints/defaultValue"));
+    Assertions.assertEquals("xsd:boolean", field.at("/_valueConstraints/booleanType").textValue());
+    for (String target : List.of("/artifact-conversions?format=yaml", "/artifact-conversions?compact=true")) {
+      var output = send(target, field.toString(), ownerAuth, JSON, YAML);
+      Assertions.assertEquals(200, output.statusCode(), output.body());
+      Assertions.assertEquals(Boolean.FALSE, ArtifactSourceParser.yaml(output.body()).get("default"));
+      Assertions.assertTrue(output.body().contains(id), output::body);
+      Assertions.assertFalse(output.body().contains("datatype:") || output.body().contains("Private definition."));
+    }
+    Assertions.assertEquals(writes, WRITES.size());
   }
 
   @Test

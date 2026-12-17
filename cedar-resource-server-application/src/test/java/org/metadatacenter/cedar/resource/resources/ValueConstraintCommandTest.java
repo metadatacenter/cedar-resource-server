@@ -1,6 +1,7 @@
 package org.metadatacenter.cedar.resource.resources;
 
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.BooleanNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
@@ -351,6 +352,108 @@ public class ValueConstraintCommandTest {
   private static SchemaBindingWrite publishedRules(String rules) {
     ObjectNode definition = publishedDefinition(rules);
     return new SchemaBindingWrite(id -> definition.deepCopy());
+  }
+
+  @Test
+  void booleanFieldsShareOnlyTheDatatypeAndPinTheirOwnRevision() {
+    String yaml = """
+        type: template
+        name: Storage
+        children:
+          - key: Sample
+            type: element
+            name: Sample
+            children:
+              - key: Frozen
+                type: boolean-field
+                name: Frozen
+                language: en
+                constraint:
+                  id: %s
+                  version: 1.2.2
+                default: false
+                configuration:
+                  required: true
+              - key: Thawed
+                type: boolean-field
+                name: Décongelé
+                language: fr
+                constraint:
+                  id: %s
+                  version: 1.2.2
+                default: true
+        """.formatted(TEXT_ID, TEXT_ID);
+    String rules = "datatype: xsd:boolean";
+    var write = publishedRules(rules);
+    var kind = CedarResourceType.TEMPLATE;
+    ObjectNode original = json(write.prepare(kind, yaml, true, true, null));
+    JsonNode element = original.at("/properties/Sample");
+    JsonNode frozen = element.at("/properties/Frozen");
+    JsonNode thawed = element.at("/properties/Thawed");
+    for (JsonNode schema : List.of(original, element, frozen, thawed)) {
+      Assertions.assertEquals("1.7.0", schema.path("schema:schemaVersion").textValue());
+    }
+    for (JsonNode field : List.of(frozen, thawed)) {
+      Assertions.assertEquals("boolean", field.at("/_ui/inputType").textValue());
+      Assertions.assertEquals("xsd:boolean", field.at("/_valueConstraints/booleanType").textValue());
+      Assertions.assertEquals(TEXT_ID, field.at("/_valueConstraintRef/id").textValue());
+      Assertions.assertEquals("1.2.2", field.at("/_valueConstraintRef/version").textValue());
+      Assertions.assertEquals(JsonMapper.STRICT_MAPPER.createArrayNode().add("boolean").add("null"),
+          field.at("/properties/@value/type"));
+      Assertions.assertEquals(JsonMapper.STRICT_MAPPER.createArrayNode().add("@value").add("@type"),
+          field.path("required"));
+    }
+    Assertions.assertEquals("Frozen", frozen.path("schema:name").textValue());
+    Assertions.assertEquals("Décongelé", thawed.path("schema:name").textValue());
+    Assertions.assertEquals("en", frozen.at("/@context/@language").textValue());
+    Assertions.assertEquals("fr", thawed.at("/@context/@language").textValue());
+    Assertions.assertEquals(BooleanNode.FALSE, frozen.at("/_valueConstraints/defaultValue"));
+    Assertions.assertEquals(BooleanNode.TRUE, thawed.at("/_valueConstraints/defaultValue"));
+    Assertions.assertEquals(BooleanNode.TRUE, frozen.at("/_valueConstraints/requiredValue"));
+    Assertions.assertEquals(BooleanNode.FALSE, thawed.at("/_valueConstraints/requiredValue"));
+
+    String nextId = COLLECTION + "10000000-0000-4000-8000-000000000097";
+    ObjectNode next = publishedDefinition(rules).put("@id", nextId).put("pav:version", "1.2.3");
+    var successor = new SchemaBindingWrite(id -> next.deepCopy());
+    String changed = yaml.replace(TEXT_ID, nextId).replace("1.2.2", "1.2.3");
+    ObjectNode rebound = json(successor.prepare(kind, changed, true, true, original));
+    Assertions.assertEquals(nextId, rebound.at("/properties/Sample/properties/Frozen/_valueConstraintRef/id").textValue());
+    Assertions.assertEquals(TEXT_ID, frozen.at("/_valueConstraintRef/id").textValue());
+    refused(400, null, () -> successor.prepare(kind, changed.replace("default: false", "default: 'false'"), true, true, original));
+    refused(400, null, () -> publishedRules("datatype: xsd:string").prepare(kind, yaml, true, true, null));
+    refused(403, "dependency-unavailable", () -> bindingWrite(false).prepare(kind, original.toString(), false, true, null));
+  }
+
+  @Test
+  void booleanWritesRejectCoercionAndForgedRules() {
+    String inline = "type: boolean-field\nname: Frozen\ndatatype: xsd:boolean\n";
+    String bound = boundField(TEXT_ID, "1.2.2").replace("text-field", "boolean-field");
+    var write = publishedRules("datatype: xsd:boolean");
+    var kind = CedarResourceType.FIELD;
+    ObjectNode field = json(write.prepare(kind, inline, true, true, null));
+    Assertions.assertEquals("1.6.0", field.path("schema:schemaVersion").textValue());
+    Assertions.assertFalse(field.has("_valueConstraintRef"));
+    Assertions.assertFalse(field.path("_valueConstraints").has("defaultValue"));
+    for (String base : List.of(inline, bound)) {
+      for (String bad : List.of("0", "1", "null", "'true'", "'false'", "yes", "no", "on", "off")) {
+        refused(400, null, () -> write.prepare(kind, base + "default: " + bad + "\n", true, true, null));
+      }
+    }
+    refused(400, "version-mismatch", () -> write.prepare(kind, bound.replace("1.2.2", "1.2.3"), true, true, null));
+    ObjectNode draft = publishedDefinition("datatype: xsd:boolean").put("bibo:status", "bibo:draft");
+    refused(400, "not-published", () -> new SchemaBindingWrite(id -> draft).prepare(kind, bound, true, true, null));
+    refused(403, "dependency-unavailable", () -> new SchemaBindingWrite(id -> null).prepare(kind, bound, true, true, null));
+    refused(403, "bindingWritesDisabled", () -> write.prepare(kind, bound, true, false, null));
+    ObjectNode stored = json(write.prepare(kind, bound + "default: false\n", true, true, null));
+    stored.put("@id", "https://repo.metadatacenter.org/template-fields/40000000-0000-4000-8000-000000000143");
+    var revoked = bindingWrite(false);
+    Assertions.assertEquals(stored.toString(), revoked.prepare(kind, stored.toString(), false, true, stored.deepCopy()));
+    ObjectNode forged = stored.deepCopy();
+    forged.withObject("/_valueConstraints").put("booleanType", "xsd:string");
+    refused(400, null, () -> revoked.prepare(kind, forged.toString(), false, true, stored));
+    ObjectNode invalid = stored.deepCopy();
+    invalid.withObject("/_valueConstraints").put("defaultValue", "false");
+    refused(400, null, () -> write.prepare(kind, invalid.toString(), false, true, stored));
   }
 
   @Test

@@ -58,21 +58,30 @@ public class SearchResource extends AbstractSearchResource {
       @Parameter(description = "Artifact id. If passed, only the artifact or folder with the given id will be returned.")
       @QueryParam(QP_ID) Optional<String> id,
       @Parameter(description = "Resource types as comma separated values. The allowed values are: 'folder', 'field', "
-          + "'element', 'template', 'instance'")
+          + "'element', 'template', 'instance', 'value-constraint'")
       @QueryParam(QP_RESOURCE_TYPES) Optional<String> resourceTypes,
-      @Parameter(description = "Version selector. It is only handled for template-fields, template-elements and "
+      @Parameter(description = "Version selector. It is only handled for template-fields, template-elements, value constraints and "
           + "templates. The allowed values are: 'latest', 'latest-by-status', 'all'",
           schema = @Schema(type = "string", allowableValues = {"latest", "latest-by-status", "all"}))
       @QueryParam(QP_VERSION) Optional<String> versionParam,
-      @Parameter(description = "Publication status selector. It is only handled for template-fields, template-elements "
+      @Parameter(description = "Publication status selector. It is only handled for template-fields, template-elements, value constraints "
           + "and templates. The allowed values are: 'bibo:draft', 'bibo:published', 'all'",
           schema = @Schema(type = "string", allowableValues = {"bibo:draft", "bibo:published", "all"}))
       @QueryParam(QP_PUBLICATION_STATUS) Optional<String> publicationStatusParam,
-      @Parameter(description = "Template identifier. The search returns the instances of this template. It applies "
+      @Parameter(description = "Template identifier. Returns instances of this template revision. Optionally specify both "
+          + "boolean_path and boolean_answer to search indexed answers. This accepts "
           + "no other selector or filter, so a request that also passes a text query in 'q', 'resource_types', an "
           + "'id', a 'sharing' view, a 'mode' or a 'category_id' is refused with a 400. So is one that passes a "
           + "'version' or 'publication_status' other than 'all'.")
       @QueryParam(QP_IS_BASED_ON) Optional<String> isBasedOnParam,
+      @Parameter(description = "Declared Boolean field as a JSON Pointer, for example /Samples/Frozen. "
+          + "Omit array positions. Requires is_based_on and boolean_answer.")
+      @QueryParam(QP_BOOLEAN_PATH) List<String> booleanPaths,
+      @Parameter(description = "Match an instance once if any occurrence has this Boolean value. Answered requires "
+          + "at least one native Boolean. Unanswered requires a declared field and no native answer. "
+          + "Requires is_based_on and boolean_path. Older records need typed indexing before they can match.",
+          schema = @Schema(type = "string", allowableValues = {"true", "false", "answered", "unanswered"}))
+      @QueryParam(QP_BOOLEAN_ANSWER) List<String> booleanAnswers,
       @Parameter(description = "Sort field names as comma separated values. Prepending a field with '-' means descending "
           + "order on that field. The allowed values are: 'name', 'lastUpdatedOnTS', 'createdOnTS', 'foldersFirst'. "
           + "Prepend 'foldersFirst,' to group folders before artifacts, followed by the desired field and direction.")
@@ -99,7 +108,8 @@ public class SearchResource extends AbstractSearchResource {
       @QueryParam(QP_MODIFIED_BEFORE) List<String> modifiedBeforeParam) throws CedarException {
 
     Optional<String> continuationParam = Optional.ofNullable(uriInfo.getQueryParameters().getFirst(QP_CONTINUATION));
-    return super.search(q, id, resourceTypes, versionParam, publicationStatusParam, isBasedOnParam, sortParam,
+    return super.search(q, id, resourceTypes, versionParam, publicationStatusParam, isBasedOnParam, booleanPaths,
+        booleanAnswers, sortParam,
         limitParam, offsetParam, sharing, mode, categoryIdParam, continuationParam, modifiedAfterParam,
         modifiedBeforeParam, false);
   }

@@ -320,6 +320,29 @@ public class ValueConstraintCopyCommandTest {
   }
 
   @Test
+  void copyingABooleanFieldPreservesItsPinnedSourceAndFalseDefault() throws Exception {
+    switches(false, true);
+    String id = publishedValueConstraint(ownerFolderSession, homeFolderId, "Binary observation");
+    STORED.get(id).putObject("_valueConstraints").put("datatype", "xsd:boolean");
+    String yaml = """
+        type: boolean-field
+        name: Frozen
+        constraint:
+          id: %s
+          version: 0.0.1
+        default: false
+        """.formatted(id);
+    SchemaBindingWrite write = new SchemaBindingWrite(key -> STORED.get(key));
+    String original = field((ObjectNode) JsonMapper.STRICT_MAPPER.readTree(
+        write.prepare(CedarResourceType.FIELD, yaml, true, true, null)));
+    HttpResponse<String> copied = copy(original, null, ownerAuth, "");
+    Assertions.assertEquals(201, copied.statusCode(), copied.body());
+    Assertions.assertEquals("POST /" + FIELDS + "?resolveBindings=true", WRITES.get(WRITES.size() - 1));
+    Assertions.assertEquals(STORED.get(original).path("_valueConstraintRef"), lastCreatedBody.path("_valueConstraintRef"));
+    Assertions.assertEquals(JsonMapper.STRICT_MAPPER.readTree("false"), lastCreatedBody.at("/_valueConstraints/defaultValue"));
+  }
+
+  @Test
   public void anAuthorizedBoundFieldIsCopiedWithTheResourceServersBindingParameter() throws Exception {
     switches(false, true);
     String constraint = publishedValueConstraint(ownerFolderSession, homeFolderId, "Readable binding source");

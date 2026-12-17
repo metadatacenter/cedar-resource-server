@@ -27,6 +27,7 @@ import org.metadatacenter.server.FolderServiceSession;
 import org.metadatacenter.server.ResourcePermissionServiceSession;
 import org.metadatacenter.server.cache.user.ProvenanceNameUtil;
 import org.metadatacenter.server.search.elasticsearch.service.DeepSearchPageResponse;
+import org.metadatacenter.server.search.elasticsearch.worker.BooleanAnswerFilter;
 import org.metadatacenter.server.search.util.SearchPhaseEvent;
 import org.metadatacenter.server.security.model.auth.CedarPermission;
 import org.metadatacenter.server.security.model.permission.resource.ResourceAuthority;
@@ -51,6 +52,9 @@ import static org.metadatacenter.rest.assertion.GenericAssertions.LoggedIn;
 
 public abstract class AbstractSearchResource extends AbstractResourceServerResource {
 
+  protected static final String QP_BOOLEAN_PATH = "boolean_path";
+  protected static final String QP_BOOLEAN_ANSWER = "boolean_answer";
+
   public AbstractSearchResource(CedarConfig cedarConfig) {
     super(cedarConfig);
   }
@@ -61,6 +65,8 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
                          @QueryParam(QP_VERSION) Optional<String> versionParam,
                          @QueryParam(QP_PUBLICATION_STATUS) Optional<String> publicationStatusParam,
                          @QueryParam(QP_IS_BASED_ON) Optional<String> isBasedOnParam,
+                         @QueryParam(QP_BOOLEAN_PATH) List<String> booleanPaths,
+                         @QueryParam(QP_BOOLEAN_ANSWER) List<String> booleanAnswers,
                          @QueryParam(QP_SORT) Optional<String> sortParam,
                          @QueryParam(QP_LIMIT) Optional<Integer> limitParam,
                          @QueryParam(QP_OFFSET) Optional<Integer> offsetParam,
@@ -77,6 +83,19 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
 
     id = id.map(linkedDataUtil::resolveResourceId);
     isBasedOnParam = isBasedOnParam.map(value -> linkedDataUtil.resolveResourceId(CedarResourceType.TEMPLATE, value));
+    Optional<BooleanAnswerFilter> answer = Optional.empty();
+    if (!booleanPaths.isEmpty() || !booleanAnswers.isEmpty()) {
+      List<String> templates = uriInfo.getQueryParameters().get(QP_IS_BASED_ON);
+      if (isBasedOnParam.isEmpty() || templates == null || templates.size() != 1
+          || booleanPaths.size() != 1 || booleanAnswers.size() != 1) {
+        throw new CedarAssertionException("Specify is_based_on, boolean_path and boolean_answer exactly once.").badRequest();
+      }
+      try {
+        answer = Optional.of(new BooleanAnswerFilter(isBasedOnParam.get(), booleanPaths.get(0), booleanAnswers.get(0)));
+      } catch (IllegalArgumentException e) {
+        throw new CedarAssertionException(e.getMessage()).badRequest();
+      }
+    }
     NodeListQueryType nlqt = NodeListQueryTypeDetector.detect(q, id, isBasedOnParam, sharingParam, modeParam, categoryIdParam);
     SearchSharingFilter sharing;
     try {
@@ -92,6 +111,8 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
         .queryParam(QP_VERSION, versionParam)
         .queryParam(QP_PUBLICATION_STATUS, publicationStatusParam)
         .queryParam(QP_IS_BASED_ON, isBasedOnParam.map(linkedDataUtil::resourceRequestId))
+        .queryParam(QP_BOOLEAN_PATH, answer.map(BooleanAnswerFilter::path))
+        .queryParam(QP_BOOLEAN_ANSWER, answer.map(BooleanAnswerFilter::state))
         .queryParam(QP_SORT, sortParam)
         .queryParam(QP_LIMIT, limitParam)
         .queryParam(QP_OFFSET, offsetParam)
@@ -150,9 +171,10 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
     FolderServerNodeListResponse r;
     String absoluteUrl = builder.build().toString();
 
-    if (nlqt == NodeListQueryType.VIEW_SHARED_WITH_ME || nlqt == NodeListQueryType.VIEW_SHARED_WITH_EVERYBODY ||
+    // Only typed template searches use the index. Plain is_based_on keeps graph pagination.
+    if (answer.isEmpty() && (nlqt == NodeListQueryType.VIEW_SHARED_WITH_ME || nlqt == NodeListQueryType.VIEW_SHARED_WITH_EVERYBODY ||
         nlqt == NodeListQueryType.VIEW_ALL || nlqt == NodeListQueryType.SEARCH_ID ||
-        nlqt == NodeListQueryType.SEARCH_IS_BASED_ON || nlqt == NodeListQueryType.VIEW_SPECIAL_FOLDERS) {
+        nlqt == NodeListQueryType.SEARCH_IS_BASED_ON || nlqt == NodeListQueryType.VIEW_SPECIAL_FOLDERS)) {
 
       if (continuationParam.isPresent() && !SearchContinuation.isStart(continuationParam.get())) {
         throw new CedarAssertionException("This graph-backed search uses offset pagination and cannot resume a continuation.")
@@ -170,7 +192,7 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
       // The graph-backed branch above pages with SKIP and is bounded by none of them.
       if (continuationParam.isPresent()) {
         return continuationPage(c, pagedSearchQuery, continuationParam.get(), queryString, idString, resourceTypeList,
-            version, publicationStatus, categoryId, sortList, limit, absoluteUrl, nlqt, sharing);
+            version, publicationStatus, categoryId, sortList, limit, absoluteUrl, nlqt, sharing, answer);
       }
       if (searchDeep) pagedSearchQuery.validateDeepOffset();
       else pagedSearchQuery.validateShallowWindow(cedarConfig.getElasticsearchConfig().getMaxResultWindow());
@@ -180,9 +202,9 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
       for (int pass = 0; ; pass++) {
         r = searchDeep
             ? nodeSearchingService().searchDeep(c, queryString, idString, resourceTypeList, version, publicationStatus,
-                categoryId, sortList, limit, offset, absoluteUrl, modified, sharing)
+                categoryId, sortList, limit, offset, absoluteUrl, modified, sharing, answer)
             : nodeSearchingService().search(c, queryString, idString, resourceTypeList, version, publicationStatus,
-                categoryId, sortList, limit, offset, absoluteUrl, modified, sharing);
+                categoryId, sortList, limit, offset, absoluteUrl, modified, sharing, answer);
         if (!authorizeIndexedHits(c, r) || pass == ORPHAN_REPAIR_PASSES) break;
         nodeIndexingService().refreshIndex();
       }
@@ -203,12 +225,20 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
                                     List<String> resourceTypeList, ResourceVersionFilter version,
                                     ResourcePublicationStatusFilter publicationStatus, @Nullable String categoryId,
                                     List<String> sortList, int limit, String absoluteUrl,
-                                    NodeListQueryType nlqt, SearchSharingFilter sharing) throws CedarException {
+                                    NodeListQueryType nlqt, SearchSharingFilter sharing,
+                                    Optional<BooleanAnswerFilter> answer) throws CedarException {
     ModifiedDateRange modified = pagedSearchQuery.getModified();
     String userId = c.requireCedarUser().getId();
     String fingerprint = SearchContinuation.fingerprint(queryString, idString, resourceTypeList,
         pagedSearchQuery.getVersionAsString(), pagedSearchQuery.getPublicationStatusAsString(), categoryId, sortList, modified);
     if (sharing != SearchSharingFilter.ALL) fingerprint += "|sharing=" + sharing.value();
+
+    if (answer.isPresent()) {
+      BooleanAnswerFilter filter = answer.get();
+      fingerprint += "|boolean=" + SearchContinuation.fingerprint(filter.path(), filter.template(),
+          List.of(filter.state()), pagedSearchQuery.getVersionAsString(),
+          pagedSearchQuery.getPublicationStatusAsString(), null, List.of());
+    }
 
     SearchContinuation current = SearchContinuation.isStart(continuationValue)
         ? null
@@ -220,7 +250,7 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
         current == null ? 0 : current.getTotalCount(),
         current == null ? null : current.getPointInTimeId(),
         current == null ? null : current.getSearchAfterValues(),
-        absoluteUrl, modified, sharing);
+        absoluteUrl, modified, sharing, answer);
 
     FolderServerNodeListResponse r = page.response();
     String nextContinuation = null;

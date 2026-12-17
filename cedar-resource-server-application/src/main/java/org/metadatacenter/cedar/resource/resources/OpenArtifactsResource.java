@@ -107,7 +107,7 @@ public class OpenArtifactsResource extends CedarMicroserviceResource {
       description = "Return a caller-independent public projection of what an open folder holds. A folder is "
           + "listed when it is open itself or when a folder above it is, and opening a folder makes its whole "
           + "subtree readable here. The breadcrumb carries ancestor names only. A child summary carries its "
-          + "identifier, type and name, and for a field, element or template also its version and publication "
+          + "identifier, type and name, and for a field, element, template or value constraint also its version and publication "
           + "status. No ACL, provenance, timestamp, DOI or caller-specific permission is returned. User "
           + "credentials never broaden access. Openness is checked before any parameter, so a private folder "
           + "answers 401 whatever the request asks for.")

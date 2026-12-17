@@ -70,6 +70,10 @@ import static org.metadatacenter.rest.assertion.GenericAssertions.LoggedIn;
 @SecurityRequirement(name = "api_key")
 public class ValueConstraintsResource extends AbstractResourceServerResource {
 
+  private static final String BOOLEAN_EXAMPLE =
+      "Datatype-only YAML example. Defaults and requiredness belong to the field."
+      + "\n\n```yaml\ntype: value-constraint\nname: Binary observation\nmodelVersion: 1.7.0\ndatatype: xsd:boolean\n```";
+
   private static final CedarResourceType VALUE_CONSTRAINT = CedarResourceType.VALUE_CONSTRAINT;
   private static final Pattern UUID = Pattern.compile(
       "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
@@ -86,7 +90,8 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
       + "The body can be JSON, or YAML in the full or minimal form, selected via the Content-Type header. The compact "
       + "form is refused. The response is JSON. Refused with 403 unless the deployment enables value-constraint "
       + "definition writes.")
-  @RequestBody(description = "The value constraint to be created", required = true,
+  @RequestBody(description = "The value constraint to be created. "
+      + BOOLEAN_EXAMPLE, required = true,
       content = @Content(schema = @Schema(implementation = SchemaArtifactDocument.class)))
   @ApiResponses({
       @ApiResponse(responseCode = "201", description = "The created value constraint",

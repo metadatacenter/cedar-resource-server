@@ -62,7 +62,7 @@ components:
           format: uri
         resourceType:
           type: string
-          enum: [folder, field, element, template, instance]
+          enum: [folder, field, element, template, instance, value-constraint]
         'schema:name':
           type: string
           nullable: true
@@ -125,7 +125,7 @@ components:
     OpenResourceSummary:
       type: object
       description: |
-        The complete public summary of one direct child of an open folder. A field, element or
+        The complete public summary of one direct child of an open folder. A field, element, value constraint or
         template also states its version and publication status, as its own document does. ACLs,
         caller-specific permissions, provenance, timestamps, DOI data and every other stored graph
         property are deliberately left out.
@@ -139,17 +139,17 @@ components:
           format: uri
         resourceType:
           type: string
-          enum: [folder, field, element, template, instance]
+          enum: [folder, field, element, template, instance, value-constraint]
         'schema:name':
           type: string
           nullable: true
         'pav:version':
           type: string
-          description: The version of a field, element or template; absent for folders and instances.
+          description: The version of a field, element, template or value constraint; absent for folders and instances.
         'bibo:status':
           type: string
           enum: ['bibo:draft', 'bibo:published']
-          description: The publication status of a field, element or template; absent for folders and instances.
+          description: The publication status of a field, element, template or value constraint; absent for folders and instances.
       additionalProperties: false
     OpenPathSegment:
       type: object
@@ -507,7 +507,7 @@ components:
           format: uri
         resourceType:
           type: string
-          enum: [folder, field, element, template, instance]
+          enum: [folder, field, element, template, instance, value-constraint]
         'schema:name':
           type: string
           nullable: true

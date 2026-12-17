@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.metadatacenter.artifacts.model.core.BooleanField;
 import org.metadatacenter.artifacts.model.core.ChildSchemaArtifact;
 import org.metadatacenter.artifacts.model.core.ControlledTermField;
 import org.metadatacenter.artifacts.model.core.DurationField;
@@ -89,6 +90,8 @@ public class FieldConstraintChangeTest {
 
   static Stream<Arguments> changesAStoredValueMayFail() {
     return Stream.of(
+        Arguments.of("a Boolean made required", BooleanField.builder().withName("Frozen").build(),
+            BooleanField.builder().withName("Frozen").withRequiredValue(true).build()),
         Arguments.of("duration excludes negative answers", elapsed().build(), elapsed().withMinValue("PT0S").build()),
         Arguments.of("duration maximum falls", elapsed().withMaxValue("PT90M").build(),
             elapsed().withMaxValue("PT1H").build()),
@@ -245,6 +248,10 @@ public class FieldConstraintChangeTest {
 
   static Stream<Arguments> changesNoStoredValueCanFail() {
     return Stream.of(
+        Arguments.of("false replaces no default", BooleanField.builder().withName("Frozen").build(),
+            BooleanField.builder().withName("Frozen").withDefaultValue(false).build()),
+        Arguments.of("false replaces true", BooleanField.builder().withName("Frozen").withDefaultValue(true).build(),
+            BooleanField.builder().withName("Frozen").withDefaultValue(false).build()),
         Arguments.of("equivalent duration maximum", elapsed().withMaxValue("PT90M").build(),
             elapsed().withMaxValue("PT1H30M").build()),
         Arguments.of("duration minimum falls", elapsed().withMinValue("PT0S").build(),

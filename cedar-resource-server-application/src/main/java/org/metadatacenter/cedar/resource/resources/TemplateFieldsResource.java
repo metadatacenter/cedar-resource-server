@@ -43,6 +43,10 @@ import static org.metadatacenter.rest.assertion.GenericAssertions.LoggedIn;
 @SecurityRequirement(name = "api_key")
 public class TemplateFieldsResource extends AbstractResourceServerResource {
 
+  private static final String BOOLEAN_EXAMPLE =
+      "Inline YAML example with a native default."
+      + "\n\n```yaml\ntype: boolean-field\nname: Frozen\ndatatype: xsd:boolean\nmodelVersion: 1.6.0\ndefault: false\n```";
+
   public TemplateFieldsResource(CedarConfig cedarConfig) {
     super(cedarConfig);
   }
@@ -54,7 +58,8 @@ public class TemplateFieldsResource extends AbstractResourceServerResource {
   @Operation(summary = "Create a template field", description = "Create a template field. The body can be JSON or YAML, "
       + "selected via the Content-Type header. A YAML body must be the full or minimal form: the "
       + "compact form is a lossy read-time convenience and is rejected.")
-  @RequestBody(description = "The template field to be created", required = true, content = @Content(schema = @Schema(implementation = SchemaArtifactDocument.class)))
+  @RequestBody(description = "The template field to be created. "
+      + BOOLEAN_EXAMPLE, required = true, content = @Content(schema = @Schema(implementation = SchemaArtifactDocument.class)))
   @ApiResponses({
       @ApiResponse(responseCode = "201", description = "A template field", content = @Content(schema = @Schema(implementation = SchemaArtifactDocument.class)),
           headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
@@ -194,7 +199,8 @@ public class TemplateFieldsResource extends AbstractResourceServerResource {
       + "selected via the Content-Type header. A YAML body must be the full or minimal form: the "
       + "compact form is a lossy read-time convenience and is rejected.",
       parameters = @Parameter(ref = "#/components/parameters/IfMatchForCreateOrReplace"))
-  @RequestBody(description = "The template field to be updated", required = true, content = @Content(schema = @Schema(implementation = SchemaArtifactDocument.class)))
+  @RequestBody(description = "The template field to be updated. "
+      + BOOLEAN_EXAMPLE, required = true, content = @Content(schema = @Schema(implementation = SchemaArtifactDocument.class)))
   @ApiResponses({
       @ApiResponse(responseCode = "200", description = "A template field",
           content = @Content(mediaType = MediaType.APPLICATION_JSON, schema = @Schema(ref = "#/components/schemas/ArtifactRecord")),

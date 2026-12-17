@@ -2160,13 +2160,14 @@ paths:
         schema:
           type: string
       - description: "Resource types as comma separated values. The allowed values\
-          \ are: 'folder', 'field', 'element', 'template', 'instance'"
+          \ are: 'folder', 'field', 'element', 'template', 'instance', 'value-constraint'"
         in: query
         name: resource_types
         schema:
           type: string
-      - description: "Version selector. It is only handled for template-fields, template-elements\
-          \ and templates. The allowed values are: 'latest', 'latest-by-status', 'all'"
+      - description: "Version selector. It is only handled for template-fields, template-elements,\
+          \ value constraints and templates. The allowed values are: 'latest', 'latest-by-status',\
+          \ 'all'"
         in: query
         name: version
         schema:
@@ -2176,8 +2177,8 @@ paths:
           - latest-by-status
           - all
       - description: "Publication status selector. It is only handled for template-fields,\
-          \ template-elements and templates. The allowed values are: 'bibo:draft',\
-          \ 'bibo:published', 'all'"
+          \ template-elements, value constraints and templates. The allowed values\
+          \ are: 'bibo:draft', 'bibo:published', 'all'"
         in: query
         name: publication_status
         schema:
@@ -2285,13 +2286,14 @@ paths:
         schema:
           type: string
       - description: "Resource types as comma separated values. The allowed values\
-          \ are: 'folder', 'field', 'element', 'template', 'instance'"
+          \ are: 'folder', 'field', 'element', 'template', 'instance', 'value-constraint'"
         in: query
         name: resource_types
         schema:
           type: string
-      - description: "Version selector. It is only handled for template-fields, template-elements\
-          \ and templates. The allowed values are: 'latest', 'latest-by-status', 'all'"
+      - description: "Version selector. It is only handled for template-fields, template-elements,\
+          \ value constraints and templates. The allowed values are: 'latest', 'latest-by-status',\
+          \ 'all'"
         in: query
         name: version
         schema:
@@ -2301,8 +2303,8 @@ paths:
           - latest-by-status
           - all
       - description: "Publication status selector. It is only handled for template-fields,\
-          \ template-elements and templates. The allowed values are: 'bibo:draft',\
-          \ 'bibo:published', 'all'"
+          \ template-elements, value constraints and templates. The allowed values\
+          \ are: 'bibo:draft', 'bibo:published', 'all'"
         in: query
         name: publication_status
         schema:
@@ -3317,11 +3319,11 @@ paths:
         \ folder holds. A folder is listed when it is open itself or when a folder\
         \ above it is, and opening a folder makes its whole subtree readable here.\
         \ The breadcrumb carries ancestor names only. A child summary carries its\
-        \ identifier, type and name, and for a field, element or template also its\
-        \ version and publication status. No ACL, provenance, timestamp, DOI or caller-specific\
-        \ permission is returned. User credentials never broaden access. Openness\
-        \ is checked before any parameter, so a private folder answers 401 whatever\
-        \ the request asks for."
+        \ identifier, type and name, and for a field, element, template or value constraint\
+        \ also its version and publication status. No ACL, provenance, timestamp,\
+        \ DOI or caller-specific permission is returned. User credentials never broaden\
+        \ access. Openness is checked before any parameter, so a private folder answers\
+        \ 401 whatever the request asks for."
       operationId: folder
       parameters:
       - description: "Folder identifier: the bare identifier or the percent-encoded\
@@ -3590,13 +3592,14 @@ paths:
         schema:
           type: string
       - description: "Resource types as comma separated values. The allowed values\
-          \ are: 'folder', 'field', 'element', 'template', 'instance'"
+          \ are: 'folder', 'field', 'element', 'template', 'instance', 'value-constraint'"
         in: query
         name: resource_types
         schema:
           type: string
-      - description: "Version selector. It is only handled for template-fields, template-elements\
-          \ and templates. The allowed values are: 'latest', 'latest-by-status', 'all'"
+      - description: "Version selector. It is only handled for template-fields, template-elements,\
+          \ value constraints and templates. The allowed values are: 'latest', 'latest-by-status',\
+          \ 'all'"
         in: query
         name: version
         schema:
@@ -3606,8 +3609,8 @@ paths:
           - latest-by-status
           - all
       - description: "Publication status selector. It is only handled for template-fields,\
-          \ template-elements and templates. The allowed values are: 'bibo:draft',\
-          \ 'bibo:published', 'all'"
+          \ template-elements, value constraints and templates. The allowed values\
+          \ are: 'bibo:draft', 'bibo:published', 'all'"
         in: query
         name: publication_status
         schema:
@@ -3616,8 +3619,9 @@ paths:
           - bibo:draft
           - bibo:published
           - all
-      - description: "Template identifier. The search returns the instances of this\
-          \ template. It applies no other selector or filter, so a request that also\
+      - description: "Template identifier. Returns instances of this template revision.\
+          \ Optionally specify both boolean_path and boolean_answer to search indexed\
+          \ answers. This accepts no other selector or filter, so a request that also\
           \ passes a text query in 'q', 'resource_types', an 'id', a 'sharing' view,\
           \ a 'mode' or a 'category_id' is refused with a 400. So is one that passes\
           \ a 'version' or 'publication_status' other than 'all'."
@@ -3625,6 +3629,27 @@ paths:
         name: is_based_on
         schema:
           type: string
+      - description: "Declared Boolean field as a JSON Pointer, for example /Samples/Frozen.\
+          \ Omit array positions. Requires is_based_on and boolean_answer."
+        in: query
+        name: boolean_path
+        schema:
+          type: array
+          items:
+            type: string
+      - description: Match an instance once if any occurrence has this Boolean value.
+          Answered requires at least one native Boolean. Unanswered requires a declared
+          field and no native answer. Requires is_based_on and boolean_path. Older
+          records need typed indexing before they can match.
+        in: query
+        name: boolean_answer
+        schema:
+          type: string
+          enum:
+          - "true"
+          - "false"
+          - answered
+          - unanswered
       - description: "Sort field names as comma separated values. Prepending a field\
           \ with '-' means descending order on that field. The allowed values are:\
           \ 'name', 'lastUpdatedOnTS', 'createdOnTS', 'foldersFirst'. Prepend 'foldersFirst,'\
@@ -3759,13 +3784,14 @@ paths:
         schema:
           type: string
       - description: "Resource types as comma separated values. The allowed values\
-          \ are: 'folder', 'field', 'element', 'template', 'instance'"
+          \ are: 'folder', 'field', 'element', 'template', 'instance', 'value-constraint'"
         in: query
         name: resource_types
         schema:
           type: string
-      - description: "Version selector. It is only handled for template-fields, template-elements\
-          \ and templates. The allowed values are: 'latest', 'latest-by-status', 'all'"
+      - description: "Version selector. It is only handled for template-fields, template-elements,\
+          \ value constraints and templates. The allowed values are: 'latest', 'latest-by-status',\
+          \ 'all'"
         in: query
         name: version
         schema:
@@ -3775,8 +3801,8 @@ paths:
           - latest-by-status
           - all
       - description: "Publication status selector. It is only handled for template-fields,\
-          \ template-elements and templates. The allowed values are: 'bibo:draft',\
-          \ 'bibo:published', 'all'"
+          \ template-elements, value constraints and templates. The allowed values\
+          \ are: 'bibo:draft', 'bibo:published', 'all'"
         in: query
         name: publication_status
         schema:
@@ -3785,8 +3811,9 @@ paths:
           - bibo:draft
           - bibo:published
           - all
-      - description: "Template identifier. The search returns the instances of this\
-          \ template. It applies no other selector or filter, so a request that also\
+      - description: "Template identifier. Returns instances of this template revision.\
+          \ Optionally specify both boolean_path and boolean_answer to search indexed\
+          \ answers. This accepts no other selector or filter, so a request that also\
           \ passes a text query in 'q', 'resource_types', an 'id', a 'sharing' view,\
           \ a 'mode' or a 'category_id' is refused with a 400. So is one that passes\
           \ a 'version' or 'publication_status' other than 'all'."
@@ -3794,6 +3821,27 @@ paths:
         name: is_based_on
         schema:
           type: string
+      - description: "Declared Boolean field as a JSON Pointer, for example /Samples/Frozen.\
+          \ Omit array positions. Requires is_based_on and boolean_answer."
+        in: query
+        name: boolean_path
+        schema:
+          type: array
+          items:
+            type: string
+      - description: Match an instance once if any occurrence has this Boolean value.
+          Answered requires at least one native Boolean. Unanswered requires a declared
+          field and no native answer. Requires is_based_on and boolean_path. Older
+          records need typed indexing before they can match.
+        in: query
+        name: boolean_answer
+        schema:
+          type: string
+          enum:
+          - "true"
+          - "false"
+          - answered
+          - unanswered
       - description: "Sort field names as comma separated values. Prepending a field\
           \ with '-' means descending order on that field. The allowed values are:\
           \ 'name', 'lastUpdatedOnTS', 'createdOnTS', 'foldersFirst'. Prepend 'foldersFirst,'\
@@ -5271,7 +5319,16 @@ paths:
           application/yaml:
             schema:
               $ref: "#/components/schemas/SchemaArtifactDocument"
-        description: The template field to be created
+        description: |-
+          The template field to be created. Inline YAML example with a native default.
+
+          ```yaml
+          type: boolean-field
+          name: Frozen
+          datatype: xsd:boolean
+          modelVersion: 1.6.0
+          default: false
+          ```
         required: true
       responses:
         "201":
@@ -5675,7 +5732,16 @@ paths:
           application/yaml:
             schema:
               $ref: "#/components/schemas/SchemaArtifactDocument"
-        description: The template field to be updated
+        description: |-
+          The template field to be updated. Inline YAML example with a native default.
+
+          ```yaml
+          type: boolean-field
+          name: Frozen
+          datatype: xsd:boolean
+          modelVersion: 1.6.0
+          default: false
+          ```
         required: true
       responses:
         "200":
@@ -6473,7 +6539,10 @@ paths:
           application/yaml:
             schema:
               $ref: "#/components/schemas/InstanceArtifactDocument"
-        description: The template instance to be created
+        description: "The template instance to be created. For a Boolean field, use\
+          \ `{\"@type\":\"xsd:boolean\",\"@value\":false}` for No and `{\"@type\"\
+          :\"xsd:boolean\",\"@value\":null}` for a blank. Use native Boolean scalars\
+          \ in JSON and YAML."
         required: true
       responses:
         "201":
@@ -6897,7 +6966,10 @@ paths:
           application/yaml:
             schema:
               $ref: "#/components/schemas/InstanceArtifactDocument"
-        description: The template instance to be updated
+        description: "The template instance to be updated. For a Boolean field, use\
+          \ `{\"@type\":\"xsd:boolean\",\"@value\":false}` for No and `{\"@type\"\
+          :\"xsd:boolean\",\"@value\":null}` for a blank. Use native Boolean scalars\
+          \ in JSON and YAML."
         required: true
       responses:
         "200":
@@ -8915,7 +8987,15 @@ paths:
           application/yaml:
             schema:
               $ref: "#/components/schemas/SchemaArtifactDocument"
-        description: The value constraint to be created
+        description: |-
+          The value constraint to be created. Datatype-only YAML example. Defaults and requiredness belong to the field.
+
+          ```yaml
+          type: value-constraint
+          name: Binary observation
+          modelVersion: 1.7.0
+          datatype: xsd:boolean
+          ```
         required: true
       responses:
         "201":
@@ -11098,6 +11178,7 @@ components:
           - element
           - template
           - instance
+          - value-constraint
         schema:description:
           type: string
           nullable: true
@@ -11820,7 +11901,7 @@ components:
       type: object
       additionalProperties: false
       description: |
-        The complete public summary of one direct child of an open folder. A field, element or
+        The complete public summary of one direct child of an open folder. A field, element, value constraint or
         template also states its version and publication status, as its own document does. ACLs,
         caller-specific permissions, provenance, timestamps, DOI data and every other stored graph
         property are deliberately left out.
@@ -11830,15 +11911,15 @@ components:
           format: uri
         bibo:status:
           type: string
-          description: "The publication status of a field, element or template; absent\
-            \ for folders and instances."
+          description: "The publication status of a field, element, template or value\
+            \ constraint; absent for folders and instances."
           enum:
           - bibo:draft
           - bibo:published
         pav:version:
           type: string
-          description: "The version of a field, element or template; absent for folders\
-            \ and instances."
+          description: "The version of a field, element, template or value constraint;\
+            \ absent for folders and instances."
         resourceType:
           type: string
           enum:
@@ -11847,6 +11928,7 @@ components:
           - element
           - template
           - instance
+          - value-constraint
         schema:name:
           type: string
           nullable: true
@@ -12155,6 +12237,7 @@ components:
           - element
           - template
           - instance
+          - value-constraint
         schema:description:
           type: string
           nullable: true

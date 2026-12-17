@@ -47,6 +47,10 @@ import static org.metadatacenter.rest.assertion.GenericAssertions.LoggedIn;
 @SecurityRequirement(name = "api_key")
 public class TemplateInstancesResource extends AbstractResourceServerResource {
 
+  private static final String BOOLEAN_EXAMPLE =
+      "For a Boolean field, use `{\"@type\":\"xsd:boolean\",\"@value\":false}` for No"
+      + " and `{\"@type\":\"xsd:boolean\",\"@value\":null}` for a blank. Use native Boolean scalars in JSON and YAML.";
+
   public TemplateInstancesResource(CedarConfig cedarConfig) {
     super(cedarConfig);
   }
@@ -58,7 +62,8 @@ public class TemplateInstancesResource extends AbstractResourceServerResource {
   @Operation(summary = "Create a template instance", description = "Create a template instance. The body can be JSON or "
       + "YAML, selected via the Content-Type header. A YAML body must be the full or minimal form: "
       + "the compact form is a lossy read-time convenience and is rejected.")
-  @RequestBody(description = "The template instance to be created", required = true, content = @Content(schema = @Schema(implementation = InstanceArtifactDocument.class)))
+  @RequestBody(description = "The template instance to be created. "
+      + BOOLEAN_EXAMPLE, required = true, content = @Content(schema = @Schema(implementation = InstanceArtifactDocument.class)))
   @ApiResponses({
       @ApiResponse(responseCode = "201", description = "A template instance", content = @Content(schema = @Schema(implementation = InstanceArtifactDocument.class)),
           headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
@@ -220,7 +225,8 @@ public class TemplateInstancesResource extends AbstractResourceServerResource {
       + "YAML, selected via the Content-Type header. A YAML body must be the full or minimal form: "
       + "the compact form is a lossy read-time convenience and is rejected.",
       parameters = @Parameter(ref = "#/components/parameters/IfMatchForCreateOrReplace"))
-  @RequestBody(description = "The template instance to be updated", required = true, content = @Content(schema = @Schema(implementation = InstanceArtifactDocument.class)))
+  @RequestBody(description = "The template instance to be updated. "
+      + BOOLEAN_EXAMPLE, required = true, content = @Content(schema = @Schema(implementation = InstanceArtifactDocument.class)))
   @ApiResponses({
       @ApiResponse(responseCode = "200", description = "A template instance",
           content = @Content(mediaType = MediaType.APPLICATION_JSON, schema = @Schema(ref = "#/components/schemas/ArtifactRecord")),

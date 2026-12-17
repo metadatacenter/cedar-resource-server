@@ -19,6 +19,21 @@ class OpenApiContractTest {
   private static final String RESOURCE_LIST = "#/components/schemas/ResourceListResponse";
 
   @Test
+  void discoveryIncludesValueConstraintsAndCreationExamplesUseBooleanScalars() throws IOException {
+    JsonNode spec = readSpec();
+    for (String name : new String[]{"ResourceSummary", "FilesystemResourceRecord", "OpenResourceSummary"}) {
+      assertEnum(spec.at("/components/schemas/" + name + "/properties/resourceType"),
+          "folder", "field", "element", "template", "instance", "value-constraint");
+    }
+    for (String path : new String[]{"template-fields", "value-constraints", "template-instances"}) {
+      String example = spec.at("/paths/~1" + path + "/post/requestBody/description").asText();
+      assertTrue(example.contains("xsd:boolean"), example);
+      if (path.equals("template-fields")) assertTrue(example.contains("default: false"), example);
+      if (path.equals("template-instances")) assertTrue(example.contains("\"@value\":false"), example);
+    }
+  }
+
+  @Test
   void searchAndFolderListingsPublishTheirEnvelope() throws IOException {
     JsonNode spec = readSpec();
     assertResponseSchema(spec, "/search", RESOURCE_LIST);

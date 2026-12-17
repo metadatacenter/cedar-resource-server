@@ -19,6 +19,7 @@ import org.metadatacenter.id.CedarValueConstraintId;
 import org.metadatacenter.model.BiboStatus;
 import org.metadatacenter.model.CedarResourceType;
 import org.metadatacenter.model.folderserver.basic.FolderServerArtifact;
+import org.metadatacenter.model.folderserver.basic.FolderServerInstance;
 import org.metadatacenter.model.folderserver.basic.FolderServerTemplate;
 import org.metadatacenter.rest.context.CedarRequestContextFactory;
 import org.metadatacenter.server.security.model.permission.resource.ResourcePermissionUser;
@@ -1013,6 +1014,68 @@ public class IndexedSearchOpenSearchIT {
     return URLEncoder.encode(value, StandardCharsets.UTF_8);
   }
 
+  private static String indexAnswer(String template, String name, List<Boolean> values, boolean typed) throws Exception {
+    var owner = TestAuthUtil.getTestUser1(cedarConfig);
+    var folders = CedarDataServices.getInstance().getFolderServiceSession(CedarRequestContextFactory.fromUser(owner));
+    String id = cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.INSTANCE);
+    var instance = new FolderServerInstance();
+    instance.setId(id);
+    instance.setName(name);
+    instance.setIsBasedOn(CedarTemplateId.build(template));
+    org.junit.jupiter.api.Assertions.assertNotNull(
+        folders.createResourceAsChildOfId(instance, folders.findHomeFolderOf().getResourceId()));
+    Map<String, Object> document = new LinkedHashMap<>();
+    document.put("cid", id);
+    document.put("users", List.of(readKey(owner.getId())));
+    document.put("info", Map.of("@id", id, "resourceType", "instance", "schema:name", name,
+        "schema:isBasedOn", template, "ownedBy", owner.getId()));
+    if (typed) {
+      document.put("booleanTemplate", template);
+      document.put("booleanAnswers", List.of(
+          Map.of("path", "/Samples/Frozen", "values", values),
+          Map.of("path", "/Samples/Other", "values", List.of(false))));
+    }
+    openSearch.index(new IndexRequest(INDEX_NAME).id(id).source(document), RequestOptions.DEFAULT);
+    return id;
+  }
+
+  @Test
+  void booleanFilterCountsRecordsUnderOneTemplateAndPathAndPreservesAuthorization() throws Exception {
+    String template = templateIri(PRIVATE_ID);
+    String yes = indexAnswer(template, "Yes", List.of(true), true);
+    String no = indexAnswer(template, "No", List.of(false), true);
+    String both = indexAnswer(template, "Mixed", List.of(false, true), true);
+    String blank = indexAnswer(template, "Empty", List.of(), true);
+    indexAnswer(template, "Not indexed yet", List.of(), false);
+    indexAnswer(templateIri(SHARED_ID), "Another template", List.of(false), true);
+    refresh();
+    String query = "is_based_on=" + enc(template) + "&boolean_path=" + enc("/Samples/Frozen") + "&boolean_answer=";
+    for (String endpoint : List.of("/search?", "/search-deep?")) {
+      String url = endpoint + query;
+      assertEquals(Set.of(no, both), resourceIds(get(url + "false", user1Auth)));
+      assertEquals(Set.of(yes, both), resourceIds(get(url + "true", user1Auth)));
+      assertEquals(Set.of(yes, no, both), resourceIds(get(url + "answered", user1Auth)));
+      assertEquals(Set.of(blank), resourceIds(get(url + "unanswered", user1Auth)));
+      assertEquals(0, get(url + "false", user2Auth).path("totalCount").asInt(-1));
+      assertEquals(2, get(url + "false&limit=1&offset=1", user1Auth).path("totalCount").asInt(-1));
+      for (String invalid : List.of("boolean_answer=false", "boolean_path=/missing", query + "0",
+          query + "true&boolean_path=/other", query + "false&boolean_answer=true", query + "false&q=frozen",
+          query + "false&is_based_on=" + enc(template), query.replace("Frozen", "Bad~3") + "true")) {
+        get(endpoint + invalid, user1Auth, 400);
+      }
+    }
+    String prefix = "/search-deep?" + query + "false&limit=1&continuation=";
+    JsonNode first = get(prefix + "start", user1Auth);
+    assertEquals(2, first.path("totalCount").asInt(-1));
+    String token = enc(first.path("continuation").asText());
+    get(prefix.replace("false", "true") + token, user1Auth, 400);
+    get(prefix.replace("Frozen", "Other") + token, user1Auth, 400);
+    get(prefix.replace(enc(template), enc(templateIri(SHARED_ID))) + token, user1Auth, 400);
+    var ids = resourceIds(first);
+    ids.addAll(resourceIds(get(prefix + token, user1Auth)));
+    assertEquals(Set.of(no, both), ids);
+  }
+
   private static String testMapping() {
     return """
         {"properties":{
@@ -1021,7 +1084,10 @@ public class IndexedSearchOpenSearchIT {
           "users":{"type":"keyword"},
           "categories":{"type":"keyword"},
           "computedEverybodyPermission":{"type":"keyword"},
+          "booleanTemplate":{"type":"keyword"},
+          "booleanAnswers":{"type":"nested","properties":{"path":{"type":"keyword"},"values":{"type":"boolean"}}},
           "info":{"properties":{
+            "schema:isBasedOn":{"type":"keyword"},
             "@id":{"type":"keyword"},
             "resourceType":{"type":"keyword"},
             "ownedBy":{"type":"keyword"},
