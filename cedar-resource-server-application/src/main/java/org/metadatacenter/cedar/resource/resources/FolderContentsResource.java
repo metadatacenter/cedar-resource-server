@@ -333,7 +333,7 @@ public class FolderContentsResource extends AbstractResourceServerResource {
   }
 
 
-  private FolderServerNodeMapListResponse findFolderContentsAsMaps(FolderServiceSession folderSession, CedarFolderId folderId, String absoluteUrl,
+  static FolderServerNodeMapListResponse findFolderContentsAsMaps(FolderServiceSession folderSession, CedarFolderId folderId, String absoluteUrl,
                                                                    List<FolderServerResourceExtract> pathInfo,
                                                                    PagedSortedTypedQuery pagedSortedTypedQuery, @Nullable List<String> fieldNameList) {
     FolderServerNodeMapListResponse r = new FolderServerNodeMapListResponse();
@@ -344,11 +344,6 @@ public class FolderContentsResource extends AbstractResourceServerResource {
     r.setRequest(req);
 
     List<Map<String, Object>> resources = folderSession.findFolderContentsExtractMap(folderId, req, fieldNameList);
-
-    boolean isOpenImplicitly = Boolean.TRUE.equals(pathInfo.get(pathInfo.size() - 1).getIsOpenImplicitly());
-    for(Object resource : resources) {
-      // TODO: resource.setIsOpenImplicitly(isOpenImplicitly);
-    }
 
     long total = folderSession.findFolderContentsCount(folderId, req);
 
