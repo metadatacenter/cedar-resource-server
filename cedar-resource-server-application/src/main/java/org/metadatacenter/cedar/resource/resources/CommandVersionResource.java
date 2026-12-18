@@ -460,7 +460,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
                                           AtomicReference<Undo> undo) throws Exception {
     String terminologyBase = cedarConfig.getServers().getTerminology().getBase();
     TerminologyVersionResolver resolver = new TerminologyVersionResolver(terminologyBase, c.getAuthorizationHeader());
-    ValueConstraintLifecycle.PinVerification pins = ValueConstraintLifecycle.PinVerification.backedBy(
+    ValueConstraintLifecycle.PinVerification pins = ValueConstraintLifecycle.PinVerification.backedBySourceAware(
         resolver::hasRelease);
     ObjectNode candidate;
     try {

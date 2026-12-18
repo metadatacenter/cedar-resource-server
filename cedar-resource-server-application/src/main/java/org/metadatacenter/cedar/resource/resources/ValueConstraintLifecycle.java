@@ -43,13 +43,13 @@ final class ValueConstraintLifecycle {
    * check confirms it. Without a trusted check, every pin is refused and counted as unverified, so
    * publication fails closed and can be retried once verification is available.
    */
-  static final class PinVerification implements BiPredicate<String, String> {
+  static final class PinVerification implements BiPredicate<String, String>, StrictValueConstraintFreezer.PinVerifier {
 
-    private final @Nullable BiPredicate<String, String> trusted;
+    private final StrictValueConstraintFreezer.@Nullable PinVerifier trusted;
     private int unverified;
     private int refused;
 
-    private PinVerification(@Nullable BiPredicate<String, String> trusted) {
+    private PinVerification(StrictValueConstraintFreezer.@Nullable PinVerifier trusted) {
       this.trusted = trusted;
     }
 
@@ -62,10 +62,19 @@ final class ValueConstraintLifecycle {
     }
 
     /**
-     * A verification backed by a trusted check of a source acronym and release identifier. The check
-     * answers true only for a release that exists. An exception it throws counts as unavailability.
+     * A verification backed by a trusted check of a source acronym and release identifier (BioPortal default).
      */
     static PinVerification backedBy(BiPredicate<String, String> trusted) {
+      if (trusted == null) {
+        throw new IllegalArgumentException("A backed pin verification needs a trusted check");
+      }
+      return new PinVerification((system, acronym, versionId) -> trusted.test(acronym, versionId));
+    }
+
+    /**
+     * A verification backed by a trusted source-explicit check of {@code (sourceSystem, acronym, versionId)}.
+     */
+    static PinVerification backedBySourceAware(StrictValueConstraintFreezer.PinVerifier trusted) {
       if (trusted == null) {
         throw new IllegalArgumentException("A backed pin verification needs a trusted check");
       }
@@ -74,7 +83,14 @@ final class ValueConstraintLifecycle {
 
     @Override
     public boolean test(@Nullable String sourceAcronym, @Nullable String versionId) {
-      if (sourceAcronym == null || sourceAcronym.isBlank() || versionId == null || versionId.isBlank()) {
+      return exists("bioportal", sourceAcronym, versionId);
+    }
+
+    @Override
+    public boolean exists(@Nullable String sourceSystem, @Nullable String sourceAcronym, @Nullable String versionId) {
+      if (sourceSystem == null || sourceSystem.isBlank()
+          || sourceAcronym == null || sourceAcronym.isBlank()
+          || versionId == null || versionId.isBlank()) {
         refused++;
         return false;
       }
@@ -83,7 +99,7 @@ final class ValueConstraintLifecycle {
         return false;
       }
       try {
-        boolean exists = trusted.test(sourceAcronym, versionId);
+        boolean exists = trusted.exists(sourceSystem, sourceAcronym, versionId);
         if (!exists) {
           refused++;
         }
@@ -127,7 +143,11 @@ final class ValueConstraintLifecycle {
     ObjectNode candidate = storedDraft.deepCopy();
     candidate.put(ModelNodeNames.PAV_VERSION, newVersion.getValue());
     candidate.put(ModelNodeNames.BIBO_STATUS, BiboStatus.PUBLISHED.getValue());
-    StrictValueConstraintFreezer.freeze(candidate, resolver, pinExists);
+    if (pinExists instanceof StrictValueConstraintFreezer.PinVerifier sourceAware) {
+      StrictValueConstraintFreezer.freeze(candidate, resolver, sourceAware);
+    } else {
+      StrictValueConstraintFreezer.freeze(candidate, resolver, pinExists);
+    }
     if (!StrictValueConstraintFreezer.isFrozenPublication(storedDraft, candidate)) {
       throw new UnfrozenPublicationException("The frozen value constraint differs from its draft in more than its "
           + "lifecycle, new release pins and provenance");

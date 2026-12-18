@@ -61,6 +61,28 @@ class TerminologyVersionResolverTest {
   }
 
   @Test
+  void sourceExplicitLookupsPropagateNonDefaultSourceSystem() {
+    AtomicReference<HttpRequest> seen = new AtomicReference<>();
+    TerminologyVersionResolver resolver = resolver("https://terms.example/api/", null, seen,
+        200, "{\"id\":\"hash-agro\"}");
+
+    Optional<VersionSpec> result = resolver.currentVersionByAcronym("agroportal", "AGROVOC");
+    assertEquals("https://terms.example/api/versions/current?source_acronym=AGROVOC&source_system=agroportal",
+        seen.get().uri().toString());
+    assertEquals(Optional.of(new VersionSpec("hash-agro", Optional.empty(), Optional.empty())), result);
+
+    resolver.currentVersionByAcronym("bioportal", "DOID");
+    assertEquals("https://terms.example/api/versions/current?source_acronym=DOID",
+        seen.get().uri().toString());
+
+    TerminologyVersionResolver pinResolver = resolver("https://terms.example/api", null, seen, 200,
+        "[{\"versionId\":\"v-agro\",\"latest\":true}]");
+    assertTrue(pinResolver.hasRelease("agroportal", "AGROVOC", "v-agro"));
+    assertEquals("https://terms.example/api/bioportal/ontologies/AGROVOC/versions?source_system=agroportal",
+        seen.get().uri().toString());
+  }
+
+  @Test
   void classLookupEncodesTheClassUriAsAQueryParameter() {
     AtomicReference<HttpRequest> seen = new AtomicReference<>();
     TerminologyVersionResolver resolver = resolver("https://terms.example", null, seen, 200, "{\"id\":\"h\"}");

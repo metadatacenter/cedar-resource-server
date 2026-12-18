@@ -64,6 +64,11 @@ public class TerminologyVersionResolver implements ControlledTermVersionFreezer.
   }
 
   @Override
+  public Optional<VersionSpec> currentVersionByAcronym(String sourceSystem, String acronym) {
+    return get("versions/current?source_acronym=" + enc(acronym) + sourceSystemParam(sourceSystem));
+  }
+
+  @Override
   public Optional<VersionSpec> currentVersionByClassUri(URI classUri) {
     return get("versions/current?term_iri=" + enc(classUri.toString()));
   }
@@ -73,21 +78,38 @@ public class TerminologyVersionResolver implements ControlledTermVersionFreezer.
     return get("versions/current?collection=" + enc(vsCollection));
   }
 
+  @Override
+  public Optional<VersionSpec> currentVersionByValueSetCollection(String sourceSystem, String vsCollection) {
+    return get("versions/current?collection=" + enc(vsCollection) + sourceSystemParam(sourceSystem));
+  }
+
   /**
    * Check a pre-existing pin by content identity, including historical releases. The resolver
    * lives for one publication. A missing catalogue or a malformed response proves nothing.
    */
   public boolean hasRelease(String acronym, String versionId) {
-    if (acronym.isBlank() || acronym.equals(".") || acronym.equals("..") || versionId.isBlank()) return false;
-    return releaseIds.computeIfAbsent(acronym, this::loadReleaseIds).contains(versionId);
+    return hasRelease("bioportal", acronym, versionId);
   }
 
-  private Set<String> loadReleaseIds(String acronym) {
+  /** Source-explicit release check for {@code (sourceSystem, acronym, versionId)}. */
+  public boolean hasRelease(String sourceSystem, String acronym, String versionId) {
+    if (acronym == null || acronym.isBlank() || acronym.equals(".") || acronym.equals("..")
+        || versionId == null || versionId.isBlank()) {
+      return false;
+    }
+    String normalizedSystem = normalizeSystem(sourceSystem);
+    String cacheKey = normalizedSystem + "\0" + acronym;
+    return releaseIds.computeIfAbsent(cacheKey, ignored -> loadReleaseIds(normalizedSystem, acronym))
+        .contains(versionId);
+  }
+
+  private Set<String> loadReleaseIds(String sourceSystem, String acronym) {
     if (releaseIds.size() >= 128) throw new IllegalStateException("Too many release catalogues");
     try {
       String segment = enc(acronym).replace("+", "%20");
+      String query = isDefaultSystem(sourceSystem) ? "" : "?source_system=" + enc(sourceSystem);
       HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(base + "bioportal/ontologies/" + segment
-          + "/versions")).timeout(Duration.ofSeconds(3)).GET();
+          + "/versions" + query)).timeout(Duration.ofSeconds(3)).GET();
       if (authorization != null) request.header("Authorization", authorization);
       HttpResponse<String> response = sender.send(request.build());
       if (response.statusCode() != 200) throw new IllegalStateException("Release catalogue unavailable");
@@ -143,6 +165,22 @@ public class TerminologyVersionResolver implements ControlledTermVersionFreezer.
   private static Optional<String> text(JsonNode node, String field) {
     JsonNode value = node.get(field);
     return value != null && value.isTextual() ? Optional.of(value.asText()) : Optional.empty();
+  }
+
+  private static String sourceSystemParam(@Nullable String sourceSystem) {
+    String normalized = normalizeSystem(sourceSystem);
+    return isDefaultSystem(normalized) ? "" : "&source_system=" + enc(normalized);
+  }
+
+  private static String normalizeSystem(@Nullable String sourceSystem) {
+    if (sourceSystem == null || sourceSystem.isBlank()) {
+      return "bioportal";
+    }
+    return sourceSystem.trim().toLowerCase(java.util.Locale.ROOT);
+  }
+
+  private static boolean isDefaultSystem(String normalized) {
+    return "bioportal".equals(normalized);
   }
 
   private static String enc(String value) {
