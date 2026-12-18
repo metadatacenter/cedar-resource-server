@@ -168,6 +168,8 @@ public final class RecursiveFolderDeletion {
       if (entry.type().equals("template")) {
         List<String> ids = references.get(entry.id());
         List<String> out = templateOutsideIds.get(entry.id());
+        if (ids == null || out == null)
+          throw new IllegalStateException("Template references could not be fully checked");
         outside = out.size();
         inside = ids.size() - outside;
         if (!ids.isEmpty()) referenced++;
