@@ -62,6 +62,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * with a new identity, no predecessor and the caller's ownership, whether its source is a draft or
  * published. It is a definition write, so the deployment's switch gates it.
  *
+ * <p>A value constraint that references others is copied only if the caller may read each revision it names,
+ * since the copy makes a new use of each. A revision those reference in turn is read as its exact publication.
+ *
  * <p>A copy of a bound field is a new use of the revision it references. It is refused unless the
  * deployment enables binding writes and the caller may newly bind that exact revision. Only an
  * authorized copy reaches the artifact server with the resource server's binding parameter.
@@ -79,6 +82,8 @@ public class ValueConstraintCopyCommandTest {
   private static final Map<String, ObjectNode> STORED = new ConcurrentHashMap<>();
   /** Every write the stub received, as "METHOD path" with the raw query appended after "?" when present. */
   private static final List<String> WRITES = new CopyOnWriteArrayList<>();
+  /** Every revision the stub was asked for as an exact publication, by identifier. */
+  private static final List<String> EXACT_READS = new CopyOnWriteArrayList<>();
   private static final AtomicInteger REVISIONS = new AtomicInteger();
   private static final Map<String, Integer> REVISION_OF = new ConcurrentHashMap<>();
   private static volatile JsonNode lastCreatedBody;
@@ -259,19 +264,69 @@ public class ValueConstraintCopyCommandTest {
   }
 
   @Test
-  public void aValueConstraintWithAReferenceOperandIsNotCopied() throws Exception {
+  public void aComposedValueConstraintIsCopiedWhenTheCallerMayReadEveryReferenceItNames() throws Exception {
     switches(true, false);
-    String source = valueConstraint(ownerFolderSession, homeFolderId, "Composite copy source", "0.0.1",
-        BiboStatus.DRAFT, null);
-    ObjectNode composite = STORED.get(source);
-    composite.putObject("_valueConstraints").put("datatype", "iri").putArray("values").addObject()
-        .put("type", "reference").put("id", source).put("version", "0.0.1");
+    String hidden = publishedCoded(strangerFolderSession, strangerHomeFolderId, "Stranger's private leaf",
+        classOperand("9000001"));
+    String parent = publishedCoded(ownerFolderSession, homeFolderId, "Readable parent", reference(hidden));
+    String source = publishedCoded(ownerFolderSession, homeFolderId, "Composite copy source", reference(parent));
+    EXACT_READS.clear();
+
+    HttpResponse<String> copied = copy(source, null, ownerAuth, "");
+
+    Assertions.assertEquals(201, copied.statusCode(), copied.body());
+    String copyId = JsonMapper.STRICT_MAPPER.readTree(copied.body()).path("@id").asText();
+    assertFreshSeries(source, copyId, "Copy of Composite copy source");
+    Assertions.assertEquals(STORED.get(source).get("_valueConstraints"), STORED.get(copyId).get("_valueConstraints"),
+        "the copy keeps its references");
+    Assertions.assertEquals(List.of(hidden), EXACT_READS,
+        "only the dependency the copy does not name is read as its exact publication");
+  }
+
+  @Test
+  public void aCopyThatWouldNameAPrivateRevisionIsRefusedAndNothingIsWritten() throws Exception {
+    switches(true, false);
+    String hidden = publishedCoded(strangerFolderSession, strangerHomeFolderId, "Stranger's private target",
+        classOperand("9000002"));
+    String source = publishedCoded(ownerFolderSession, homeFolderId, "Refers to a private target", reference(hidden));
     int writes = WRITES.size();
+    EXACT_READS.clear();
 
     HttpResponse<String> refused = copy(source, null, ownerAuth, "");
 
     assertRefused(refused, 403, "valueConstraintNotCreated");
+    Assertions.assertEquals("dependency-unavailable",
+        JsonMapper.STRICT_MAPPER.readTree(refused.body()).path("errorReasonKey").asText());
+    Assertions.assertFalse(refused.body().contains(hidden), "the refusal names the hidden revision");
+    Assertions.assertEquals(List.of(), EXACT_READS, "a copied reference is a new use, read under the caller");
     Assertions.assertEquals(writes, WRITES.size(), "a refused copy reached the artifact server: " + WRITES);
+  }
+
+  @Test
+  public void aFieldBoundToAReadableComposedDefinitionCarriesItsPrivateDependencies() throws Exception {
+    switches(false, true);
+    String hidden = publishedCoded(strangerFolderSession, strangerHomeFolderId, "Stranger's private dependency",
+        classOperand("9000003"));
+    String parent = publishedCoded(ownerFolderSession, homeFolderId, "Readable composed parent", reference(hidden));
+    EXACT_READS.clear();
+
+    HttpResponse<String> created = createField(boundControlledTermField(parent), ownerAuth);
+
+    Assertions.assertEquals(201, created.statusCode(), created.body());
+    String fieldId = JsonMapper.STRICT_MAPPER.readTree(created.body()).path("@id").asText();
+    JsonNode rules = STORED.get(fieldId).get("_valueConstraints");
+    Assertions.assertEquals("http://purl.obolibrary.org/obo/CL_9000003",
+        rules.at("/values/0/resolved/values/0/termIri").asText(), "the snapshot is self-contained: " + rules);
+    Assertions.assertEquals(List.of(hidden), EXACT_READS, "the private dependency is read as its exact publication");
+    Assertions.assertTrue(WRITES.get(WRITES.size() - 1).endsWith("?resolve_bindings=true"), WRITES.toString());
+
+    // Bound directly, the same private revision is not available to the caller.
+    int writes = WRITES.size();
+    HttpResponse<String> refused = createField(boundControlledTermField(hidden), ownerAuth);
+    Assertions.assertEquals(403, refused.statusCode(), refused.body());
+    Assertions.assertEquals("dependency-unavailable",
+        JsonMapper.STRICT_MAPPER.readTree(refused.body()).path("errorReasonKey").asText());
+    Assertions.assertEquals(writes, WRITES.size(), "a refused field reached the artifact server: " + WRITES);
   }
 
   @Test
@@ -457,6 +512,25 @@ public class ValueConstraintCopyCommandTest {
     return valueConstraint(session, folder, name, "0.0.1", BiboStatus.PUBLISHED, null);
   }
 
+  /** A published coded value constraint at 0.0.1 in both stores, with this one operand. */
+  private static String publishedCoded(FolderServiceSession session, CedarFolderId folder, String name,
+                                       ObjectNode operand) throws IOException {
+    String id = publishedValueConstraint(session, folder, name);
+    STORED.get(id).putObject("_valueConstraints").put("datatype", "iri").putArray("values").add(operand);
+    return id;
+  }
+
+  private static ObjectNode classOperand(String code) {
+    return JsonMapper.STRICT_MAPPER.createObjectNode().put("type", "class").put("sourceAcronym", "CL")
+        .put("termIri", "http://purl.obolibrary.org/obo/CL_" + code).put("termType", "class")
+        .put("termLabel", "cell " + code);
+  }
+
+  private static ObjectNode reference(String id) {
+    return JsonMapper.STRICT_MAPPER.createObjectNode().put("type", "reference").put("id", id)
+        .put("version", STORED.get(id).path("pav:version").asText());
+  }
+
   private static ObjectNode plainFieldDocument(String name) throws IOException {
     return (ObjectNode) JsonMapper.STRICT_MAPPER.readTree(ArtifactYamlTranscoder.yamlToJsonString(
         "type: text-field\nname: " + name + "\n", CedarResourceType.FIELD));
@@ -498,6 +572,22 @@ public class ValueConstraintCopyCommandTest {
       schemaArtifact.setLatestPublishedVersion(published);
     }
     Assertions.assertNotNull(session.createResourceAsChildOfId(node, folder), "the fixture was not registered");
+  }
+
+  private static String boundControlledTermField(String constraint) {
+    return "type: controlled-term-field\nname: Cell type\ndescription: The cell type observed.\nconstraint:\n  id: "
+        + constraint + "\n  version: " + STORED.get(constraint).path("pav:version").asText() + "\n";
+  }
+
+  private static HttpResponse<String> createField(String yaml, String auth) throws Exception {
+    HttpRequest request = HttpRequest.newBuilder()
+        .uri(URI.create("http://localhost:" + SERVER.getLocalPort() + "/" + FIELDS + "?folder_id="
+            + java.net.URLEncoder.encode(homeFolderId.getId(), StandardCharsets.UTF_8)))
+        .header("Content-Type", "application/yaml")
+        .header("Accept", "application/json")
+        .header("Authorization", auth)
+        .POST(HttpRequest.BodyPublishers.ofString(yaml)).build();
+    return TestHttpClient.send(request);
   }
 
   private static HttpResponse<String> copy(String source, String copyId, String auth, String query) throws Exception {
@@ -558,6 +648,20 @@ public class ValueConstraintCopyCommandTest {
         return;
       }
       create(exchange, id, (ObjectNode) JsonMapper.STRICT_MAPPER.readTree(requestBody));
+      return;
+    }
+    if ("GET".equals(method) && id != null && query != null && query.startsWith("exact_version=")) {
+      // As the artifact server does: only the published revision at exactly that version.
+      EXACT_READS.add(id);
+      String version = URLDecoder.decode(query.substring("exact_version=".length()), StandardCharsets.UTF_8);
+      ObjectNode stored = STORED.get(id);
+      if (stored != null && "bibo:published".equals(stored.path("bibo:status").asText())
+          && version.equals(stored.path("pav:version").asText())) {
+        respond(exchange, 200, stored, null);
+      } else {
+        exchange.sendResponseHeaders(404, -1);
+        exchange.close();
+      }
       return;
     }
     if ("GET".equals(method) && id != null && STORED.containsKey(id)) {

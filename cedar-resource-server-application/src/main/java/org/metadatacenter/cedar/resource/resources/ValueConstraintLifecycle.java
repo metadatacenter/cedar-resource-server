@@ -129,8 +129,19 @@ final class ValueConstraintLifecycle {
   }
 
   /**
+   * Refuses a definition about to be published whose references no longer resolve to published coded revisions,
+   * or resolve into a cycle or beyond the resolution limits.
+   */
+  @FunctionalInterface
+  interface DependencyCheck {
+    void verify(ObjectNode candidate);
+  }
+
+  /**
    * The document to publish: a copy of the stored draft at the new version, published, with every
-   * floating release pinned. The stored draft is never modified.
+   * floating release pinned, in the values, the exclusions and every intersection. The stored draft is
+   * never modified. A draft that references other value constraints is published only if each reference,
+   * followed to any depth, still identifies a published coded revision, without a cycle.
    *
    * @throws IllegalStateException         when a release could not be resolved or an explicit pin
    *                                       could not be verified
@@ -139,7 +150,8 @@ final class ValueConstraintLifecycle {
    */
   static ObjectNode publicationCandidate(ObjectNode storedDraft, ResourceVersion newVersion,
                                          ControlledTermVersionFreezer.VersionResolver resolver,
-                                         BiPredicate<String, String> pinExists) throws UnfrozenPublicationException {
+                                         BiPredicate<String, String> pinExists, DependencyCheck dependencies)
+      throws UnfrozenPublicationException {
     ObjectNode candidate = storedDraft.deepCopy();
     candidate.put(ModelNodeNames.PAV_VERSION, newVersion.getValue());
     candidate.put(ModelNodeNames.BIBO_STATUS, BiboStatus.PUBLISHED.getValue());
@@ -152,6 +164,7 @@ final class ValueConstraintLifecycle {
       throw new UnfrozenPublicationException("The frozen value constraint differs from its draft in more than its "
           + "lifecycle, new release pins and provenance");
     }
+    dependencies.verify(candidate);
     return candidate;
   }
 

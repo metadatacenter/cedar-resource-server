@@ -128,7 +128,7 @@ class ValueConstraintLifecycleTest {
     ObjectNode before = draft.deepCopy();
     AtomicInteger lookups = new AtomicInteger();
     ObjectNode published = ValueConstraintLifecycle.publicationCandidate(draft, ResourceVersion.forValue("1.2.2"),
-        countingResolver(lookups), ValueConstraintLifecycle.PinVerification.unavailable());
+        countingResolver(lookups), ValueConstraintLifecycle.PinVerification.unavailable(), candidate -> { });
 
     assertEquals(before, draft, "the stored draft must not be modified");
     assertEquals("1.2.2", published.path("pav:version").asText());

@@ -283,8 +283,11 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
         ((ObjectNode) jsonNode).remove(PAV_PREVIOUS_VERSION);
       }
       if (valueConstraint) {
-        if (ValueConstraintCopy.hasReferenceOperand(jsonNode)) {
-          return ValueConstraintCopy.referenceOperandRefusal(id);
+        // A copy makes a new use of every revision its rules reference, so the caller must be able to read each.
+        Response referenceRefusal = definitionReferenceRefusal(c, jsonNode, null,
+            CedarErrorKey.VALUE_CONSTRAINT_NOT_CREATED);
+        if (referenceRefusal != null) {
+          return referenceRefusal;
         }
         // Whether the source is a draft or published, the copy is the first draft of its own series.
         ValueConstraintCopy.freshSeries((ObjectNode) jsonNode);

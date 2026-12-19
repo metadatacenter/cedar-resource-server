@@ -74,9 +74,6 @@ class ValueConstraintCopyTest {
     Assertions.assertTrue(ValueConstraintCopy.hasReferenceOperand(intersection));
     Assertions.assertTrue(ValueConstraintCopy.hasReferenceOperand(exclusion));
     Assertions.assertFalse(ValueConstraintCopy.hasReferenceOperand(outsideTheRules));
-
-    Response refusal = ValueConstraintCopy.referenceOperandRefusal("id");
-    Assertions.assertEquals(403, refusal.getStatus());
   }
 
   @Test

@@ -463,8 +463,15 @@ public class CommandVersionResource extends AbstractResourceServerResource {
     ValueConstraintLifecycle.PinVerification pins = ValueConstraintLifecycle.PinVerification.backedBySourceAware(
         resolver::hasRelease);
     ObjectNode candidate;
+    SchemaBindingWrite dependencies = bindingWrite(c);
     try {
-      candidate = ValueConstraintLifecycle.publicationCandidate(storedDraft, newVersion, resolver, pins);
+      // Every reference the draft states was authorized when it was written, so each is read as the exact
+      // published revision it identifies.
+      candidate = ValueConstraintLifecycle.publicationCandidate(storedDraft, newVersion, resolver, pins,
+          published -> dependencies.verifyDefinition(published, CedarErrorKey.VALUE_CONSTRAINT_NOT_UPDATED,
+              java.util.Set.of()));
+    } catch (SchemaBindingWrite.Refusal refusal) {
+      return refusal.response;
     } catch (IllegalStateException unresolved) {
       log.warn("Strict freeze refused the publication of value constraint {}: {} ({} unresolved lookups, {} "
               + "unverified and {} refused pins)", aid.getId(), unresolved.getMessage(),
@@ -743,6 +750,14 @@ public class CommandVersionResource extends AbstractResourceServerResource {
           Response bindingRefusal = derivedBindingRefusal(c, artifactType, artifactServerPostRequestBodyAsString);
           if (bindingRefusal != null) {
             return bindingRefusal;
+          }
+          if (valueConstraint) {
+            // Like a copy, a successor makes a new use of every revision its rules reference.
+            Response referenceRefusal = definitionReferenceRefusal(c, newDocument, null,
+                CedarErrorKey.VALUE_CONSTRAINT_NOT_CREATED);
+            if (referenceRefusal != null) {
+              return referenceRefusal;
+            }
           }
           String cleanupJob = artifactCreateCleanupService().prepare(artifactType, "draft", draftId);
           boolean stored = false;

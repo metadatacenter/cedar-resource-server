@@ -84,6 +84,10 @@ public class ValueConstraintsResourceTest {
   private static final Set<String> REQUEST_IDS = ConcurrentHashMap.newKeySet();
   /** Every definition write and every other write caused by this suite, as "METHOD identifier" or "METHOD collection". */
   private static final List<String> WRITES = new CopyOnWriteArrayList<>();
+  /** Every revision the stub was asked for as an exact publication, by identifier. */
+  private static final List<String> EXACT_READS = new CopyOnWriteArrayList<>();
+  /** Revisions another value constraint references, whose deletion the stub refuses as the artifact server does. */
+  private static final Set<String> IN_USE = ConcurrentHashMap.newKeySet();
   /** The last body the stub received on a write. */
   private static volatile @Nullable JsonNode lastWrittenBody;
   /** The raw query of the last write the stub received, or null when it had none. */
@@ -160,6 +164,7 @@ public class ValueConstraintsResourceTest {
   public void restoreTheDeploymentSwitch() {
     definitionWrites(true);
     REFERENCES.clear();
+    IN_USE.clear();
   }
 
   // The embedded server shares one configuration for the life of the fork. Keep all switch
@@ -862,6 +867,244 @@ public class ValueConstraintsResourceTest {
     Assertions.assertNull(ownerFolderSession.findArtifactById(CedarValueConstraintId.build(id)));
   }
 
+  // Composed coded definitions
+
+  @Test
+  public void aComposedDefinitionIsCreatedWhenTheCallerMayReadEveryReferenceItNames() throws Exception {
+    String hidden = strangersPublished("Stranger's private leaf", classes("9000001"));
+    String parent = ownersPublished("Readable parent", list(reference(hidden, "1.0.0")));
+    String withdrawn = ownersPublished("Readable exclusion", classes("9000002"));
+    ObjectNode body = composed("Composed through the API", list(intersection(classOperand("0000066"),
+        reference(parent, "1.0.0"))));
+    ((ObjectNode) body.get("_valueConstraints")).set("exclude", list(reference(withdrawn, "1.0.0")));
+    EXACT_READS.clear();
+
+    HttpResponse<String> created = send("POST", "/value-constraints", json(body), ownerAuth, null, JSON, JSON);
+
+    Assertions.assertEquals(201, created.statusCode(), created.body());
+    String id = JsonMapper.STRICT_MAPPER.readTree(created.body()).path("@id").asText();
+    Assertions.assertEquals(body.get("_valueConstraints"), storedDocument(id).get("_valueConstraints"));
+    Assertions.assertEquals(List.of(hidden), EXACT_READS,
+        "only the dependency the caller did not name is read as its exact publication");
+    Assertions.assertFalse(created.body().contains("9000001"), "the private dependency's rules are not returned");
+  }
+
+  @Test
+  public void aNewReferenceToAPrivateOrMissingRevisionIsRefusedAlikeAndNothingIsWritten() throws Exception {
+    String hidden = strangersPublished("Stranger's private target", classes("9000003"));
+    String missing = cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.VALUE_CONSTRAINT);
+    int writes = WRITES.size();
+    EXACT_READS.clear();
+
+    HttpResponse<String> privateTarget = send("POST", "/value-constraints",
+        json(composed("Refers to a private target", list(reference(hidden, "1.0.0")))), ownerAuth, null, JSON, JSON);
+    HttpResponse<String> missingTarget = send("POST", "/value-constraints",
+        json(composed("Refers to a private target", list(reference(missing, "1.0.0")))), ownerAuth, null, JSON, JSON);
+
+    for (HttpResponse<String> refused : List.of(privateTarget, missingTarget)) {
+      assertRefused(refused, 403, "valueConstraintNotCreated");
+      Assertions.assertEquals("dependency-unavailable", reason(refused), refused.body());
+      Assertions.assertFalse(refused.body().contains(hidden), "the refusal names the hidden revision");
+    }
+    Assertions.assertEquals(JsonMapper.STRICT_MAPPER.readTree(missingTarget.body()),
+        JsonMapper.STRICT_MAPPER.readTree(privateTarget.body()), "a private revision is refused as a missing one is");
+    Assertions.assertEquals(List.of(), EXACT_READS, "a new reference is never read without the caller's permission");
+    Assertions.assertEquals(writes, WRITES.size(), "a refused create reached the artifact server: " + WRITES);
+  }
+
+  @Test
+  public void aReferenceToADraftAMismatchedVersionOrACycleIsRefused() throws Exception {
+    String draft = createdValueConstraint("Draft target");
+    String published = ownersPublished("Published target", classes("9000004"));
+    String cycleA = cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.VALUE_CONSTRAINT);
+    String cycleB = ownersPublished("Cycle B", list(reference(cycleA, "1.0.0")));
+    ownersPublished(cycleA, "Cycle A", list(reference(cycleB, "1.0.0")));
+    int writes = WRITES.size();
+
+    HttpResponse<String> toDraft = send("POST", "/value-constraints",
+        json(composed("Refers to a draft", list(reference(draft, "0.0.1")))), ownerAuth, null, JSON, JSON);
+    assertRefused(toDraft, 400, "valueConstraintNotCreated");
+    Assertions.assertEquals("not-published", reason(toDraft));
+    HttpResponse<String> mismatch = send("POST", "/value-constraints",
+        json(composed("Refers to another version", list(reference(published, "2.0.0")))), ownerAuth, null, JSON, JSON);
+    assertRefused(mismatch, 400, "valueConstraintNotCreated");
+    Assertions.assertEquals("version-mismatch", reason(mismatch));
+    HttpResponse<String> cycle = send("POST", "/value-constraints",
+        json(composed("Enters a cycle", list(reference(cycleA, "1.0.0")))), ownerAuth, null, JSON, JSON);
+    assertRefused(cycle, 400, "valueConstraintNotCreated");
+    Assertions.assertEquals("invalid-rule", reason(cycle));
+    Assertions.assertEquals("dependency-cycle",
+        JsonMapper.STRICT_MAPPER.readTree(cycle.body()).at("/parameters/failure").asText());
+    Assertions.assertEquals(writes, WRITES.size(), "a refused create reached the artifact server: " + WRITES);
+  }
+
+  @Test
+  public void anUpdateRetainsAPrivateReferenceItAlreadyStatesButCanNotAddOne() throws Exception {
+    String retained = strangersPublished("Retained private target", classes("9000005"));
+    String added = strangersPublished("Added private target", classes("9000006"));
+    String id = createdValueConstraint("Update with a retained reference");
+    // As if the reference had been authorized when it was written, before the target became private.
+    ((ObjectNode) storedDocument(id).putObject("_valueConstraints").put("datatype", "iri"))
+        .set("values", list(reference(retained, "1.0.0")));
+    REVISION_OF.compute(id, (key, old) -> old + 1);
+
+    ObjectNode renamed = storedDocument(id).deepCopy();
+    renamed.put("schema:description", "The retained reference is unchanged.");
+    EXACT_READS.clear();
+    HttpResponse<String> kept = send("PUT", path(id), json(renamed), ownerAuth, etagOf(id), JSON, JSON);
+    Assertions.assertEquals(200, kept.statusCode(), kept.body());
+    Assertions.assertEquals(List.of(retained), EXACT_READS, "a retained reference is read as its exact publication");
+
+    ObjectNode adding = storedDocument(id).deepCopy();
+    ((com.fasterxml.jackson.databind.node.ArrayNode) adding.at("/_valueConstraints/values"))
+        .add(reference(added, "1.0.0"));
+    String before = storedState(id);
+    int writes = WRITES.size();
+    HttpResponse<String> refused = send("PUT", path(id), json(adding), ownerAuth, etagOf(id), JSON, JSON);
+    assertRefused(refused, 403, "valueConstraintNotUpdated");
+    Assertions.assertEquals("dependency-unavailable", reason(refused));
+    Assertions.assertEquals(writes, WRITES.size(), "a refused update reached the artifact server: " + WRITES);
+    Assertions.assertEquals(before, storedState(id));
+  }
+
+  @Test
+  public void publicationChecksEveryReferenceAgain() throws Exception {
+    String hidden = strangersPublished("Private dependency of a publication", classes("9000007"));
+    String parent = ownersPublished("Readable parent of a publication", list(reference(hidden, "1.0.0")));
+    String id = createdValueConstraint("Composed publication");
+    ((ObjectNode) storedDocument(id).putObject("_valueConstraints").put("datatype", "iri"))
+        .set("values", list(reference(parent, "1.0.0")));
+    REVISION_OF.compute(id, (key, old) -> old + 1);
+    EXACT_READS.clear();
+
+    HttpResponse<String> published = send("PATCH", path(id) + "/publication", "{\"newVersion\": \"1.0.0\"}",
+        ownerAuth, etagOf(id), JSON, JSON);
+    Assertions.assertEquals(200, published.statusCode(), published.body());
+    Assertions.assertEquals(List.of(parent, hidden), EXACT_READS, "publication reads every reference exactly");
+    Assertions.assertEquals("bibo:published", storedDocument(id).path("bibo:status").asText());
+
+    // A draft whose reference no longer resolves is not published, and nothing is written.
+    String gone = cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.VALUE_CONSTRAINT);
+    String stale = createdValueConstraint("Stale publication");
+    ((ObjectNode) storedDocument(stale).putObject("_valueConstraints").put("datatype", "iri"))
+        .set("values", list(reference(gone, "1.0.0")));
+    REVISION_OF.compute(stale, (key, old) -> old + 1);
+    String before = storedState(stale);
+    int writes = WRITES.size();
+    HttpResponse<String> refused = send("PATCH", path(stale) + "/publication", "{\"newVersion\": \"1.0.0\"}",
+        ownerAuth, etagOf(stale), JSON, JSON);
+    assertRefused(refused, 403, "valueConstraintNotUpdated");
+    Assertions.assertEquals(writes, WRITES.size(), "a refused publication reached the artifact server: " + WRITES);
+    Assertions.assertEquals(before, storedState(stale));
+  }
+
+  @Test
+  public void aReferencingValueConstraintIsListedAndBlocksDeletion() throws Exception {
+    String referenced = ownersPublished("Referenced by others", classes("9000008"));
+    String readable = ownersPublished("Readable referrer", list(reference(referenced, "1.0.0")));
+    String hidden = strangersPublished("Private referrer", list(reference(referenced, "1.0.0")));
+    REFERENCES.put(referenced, List.of(readable, hidden));
+    IN_USE.add(referenced);
+
+    HttpResponse<String> references = send("GET", path(referenced) + "/references", null, ownerAuth, null, null, JSON);
+    Assertions.assertEquals(200, references.statusCode(), references.body());
+    JsonNode answer = JsonMapper.STRICT_MAPPER.readTree(references.body());
+    Assertions.assertEquals(2, answer.path("totalCount").asInt(), references.body());
+    Assertions.assertEquals(1, answer.path("restrictedCount").asInt(), references.body());
+    Assertions.assertEquals(1, answer.path("references").size(), references.body());
+    Assertions.assertEquals(readable, answer.at("/references/0/@id").asText());
+    Assertions.assertEquals("value-constraint", answer.at("/references/0/resourceType").asText());
+    Assertions.assertFalse(references.body().contains(hidden), "the private referrer's identifier leaked");
+    Assertions.assertFalse(references.body().contains("Private referrer"), "the private referrer's name leaked");
+
+    HttpResponse<String> blocked = send("DELETE", path(referenced), null, ownerAuth, etagOf(referenced), null, JSON);
+    Assertions.assertEquals(409, blocked.statusCode(), blocked.body());
+    Assertions.assertNotNull(ownerFolderSession.findArtifactById(CedarValueConstraintId.build(referenced)),
+        "a refused deletion removed the graph node");
+
+    IN_USE.remove(referenced);
+    Assertions.assertEquals(204, send("DELETE", path(referenced), null, ownerAuth, etagOf(referenced), null, JSON)
+        .statusCode());
+  }
+
+  // Composition fixtures
+
+  private static String reason(HttpResponse<String> answer) throws IOException {
+    return JsonMapper.STRICT_MAPPER.readTree(answer.body()).path("errorReasonKey").asText();
+  }
+
+  private static ObjectNode classOperand(String code) {
+    return JsonMapper.STRICT_MAPPER.createObjectNode().put("type", "class").put("sourceAcronym", "CL")
+        .put("termIri", "http://purl.obolibrary.org/obo/CL_" + code).put("termType", "class")
+        .put("termLabel", "cell " + code);
+  }
+
+  private static com.fasterxml.jackson.databind.node.ArrayNode classes(String... codes) {
+    var values = JsonMapper.STRICT_MAPPER.createArrayNode();
+    for (String code : codes) values.add(classOperand(code));
+    return values;
+  }
+
+  private static ObjectNode reference(String id, String version) {
+    return JsonMapper.STRICT_MAPPER.createObjectNode().put("type", "reference").put("id", id).put("version", version);
+  }
+
+  private static ObjectNode intersection(ObjectNode... operands) {
+    ObjectNode intersection = JsonMapper.STRICT_MAPPER.createObjectNode().put("type", "intersection");
+    var of = intersection.putArray("of");
+    for (ObjectNode operand : operands) of.add(operand);
+    return intersection;
+  }
+
+  private static com.fasterxml.jackson.databind.node.ArrayNode list(ObjectNode... operands) {
+    var values = JsonMapper.STRICT_MAPPER.createArrayNode();
+    for (ObjectNode operand : operands) values.add(operand);
+    return values;
+  }
+
+  /** A create body with coded rules. */
+  private static ObjectNode composed(String name, com.fasterxml.jackson.databind.node.ArrayNode values) {
+    ObjectNode document = minimalJson(name);
+    document.putObject("_valueConstraints").put("datatype", "iri").set("values", values);
+    return document;
+  }
+
+  private static String ownersPublished(String name, com.fasterxml.jackson.databind.node.ArrayNode values) {
+    return ownersPublished(cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.VALUE_CONSTRAINT),
+        name, values);
+  }
+
+  private static String ownersPublished(String id, String name, com.fasterxml.jackson.databind.node.ArrayNode values) {
+    return published(ownerFolderSession, homeFolderId, id, name, values);
+  }
+
+  /** A published definition only its owner, the other test user, may read. */
+  private static String strangersPublished(String name, com.fasterxml.jackson.databind.node.ArrayNode values)
+      throws Exception {
+    FolderServiceSession stranger = CedarDataServices.getInstance().getFolderServiceSession(
+        CedarRequestContextFactory.fromUser(TestAuthUtil.getTestUser2(cedarConfig)));
+    return published(stranger, stranger.findHomeFolderOf().getResourceId(),
+        cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.VALUE_CONSTRAINT), name, values);
+  }
+
+  /** A published coded definition at 1.0.0 in both stores. */
+  private static String published(FolderServiceSession session, CedarFolderId folder, String id, String name,
+                                  com.fasterxml.jackson.databind.node.ArrayNode values) {
+    ObjectNode document = composed(name, values);
+    document.put("@id", id).put("pav:version", "1.0.0").put("bibo:status", "bibo:published");
+    store(id, document);
+    var node = org.metadatacenter.model.GraphDbObjectBuilder.forResourceType(CedarResourceType.VALUE_CONSTRAINT,
+        CedarValueConstraintId.build(id), name, "Composition fixture", null,
+        org.metadatacenter.model.ResourceVersion.forValue("1.0.0"), org.metadatacenter.model.BiboStatus.PUBLISHED);
+    if (node instanceof org.metadatacenter.model.folderserver.basic.FolderServerSchemaArtifact schemaArtifact) {
+      schemaArtifact.setLatestVersion(true);
+      schemaArtifact.setLatestDraftVersion(false);
+      schemaArtifact.setLatestPublishedVersion(true);
+    }
+    Assertions.assertNotNull(session.createResourceAsChildOfId(node, folder), "the fixture was not registered");
+    return id;
+  }
+
   // Fixtures
 
   private static final String JSON = "application/json";
@@ -1055,8 +1298,27 @@ public class ValueConstraintsResourceTest {
       respond(exchange, 200, body, null);
       return;
     }
+    String exactVersion = query != null && query.startsWith("exact_version=")
+        ? URLDecoder.decode(query.substring("exact_version=".length()), StandardCharsets.UTF_8) : null;
+    if ("GET".equals(method) && id != null && exactVersion != null) {
+      // As the artifact server does: only the published revision at exactly that version.
+      EXACT_READS.add(id);
+      ObjectNode stored = STORED.get(id);
+      if (stored != null && "bibo:published".equals(stored.path("bibo:status").asText())
+          && exactVersion.equals(stored.path("pav:version").asText())) {
+        respond(exchange, 200, stored, null);
+      } else {
+        exchange.sendResponseHeaders(404, -1);
+        exchange.close();
+      }
+      return;
+    }
     if ("GET".equals(method) && id != null && STORED.containsKey(id)) {
       respond(exchange, 200, storedDocument(id), null);
+      return;
+    }
+    if ("DELETE".equals(method) && id != null && IN_USE.contains(id)) {
+      respondRefusal(exchange, 409, "The value constraint is referenced and can not be deleted");
       return;
     }
     if ("DELETE".equals(method)) {

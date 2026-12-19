@@ -25,6 +25,7 @@ import org.metadatacenter.server.ArtifactGraphUpdateResult;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.MissingNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.apache.hc.core5.http.HttpEntity;
 import org.apache.hc.core5.http.ClassicHttpResponse;
@@ -98,6 +99,7 @@ import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriBuilder;
 import java.io.IOException;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -498,7 +500,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
 
   protected final SchemaBindingWrite bindingWrite(CedarRequestContext c) {
     String collection = linkedDataUtil.getLinkedDataId(CedarResourceType.VALUE_CONSTRAINT, "");
-    return new SchemaBindingWrite(new ValueConstraintCommandSource(collection,
+    ValueConstraintCommandSource source = new ValueConstraintCommandSource(collection,
         vid -> {
           try {
             c.must(c.user()).have(CedarPermission.VALUE_CONSTRAINT_READ);
@@ -508,15 +510,23 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
           return dataServices.getResourcePermissionServiceSession(c)
               .userHasCapability(vid, ResourceCapability.READ_RESOURCE);
         },
-        vid -> {
-          String url = microserviceUrlUtil.getArtifact().getArtifactTypeWithId(CedarResourceType.VALUE_CONSTRAINT, vid);
-          try (ClassicHttpResponse result = new ArtifactServiceClient(cedarConfig).get(url, c,
-              org.metadatacenter.util.http.HttpTimeouts.INTERACTIVE.withoutRedirects())) {
-            HttpEntity entity = result.getEntity();
-            return new ValueConstraintCommandSource.Answer(result.getCode(), entity == null ? null
-                : entity.getContent().readNBytes(ValueConstraintCommandSource.MAX_BYTES + 1));
-          }
-        }));
+        vid -> valueConstraintAnswer(c,
+            microserviceUrlUtil.getArtifact().getArtifactTypeWithId(CedarResourceType.VALUE_CONSTRAINT, vid)),
+        (vid, version) -> valueConstraintAnswer(c,
+            microserviceUrlUtil.getArtifact().getArtifactTypeWithId(CedarResourceType.VALUE_CONSTRAINT, vid)
+                + "?" + org.metadatacenter.util.http.ValueConstraintQuery.EXACT_VERSION + "="
+                + URLEncoder.encode(version, StandardCharsets.UTF_8)));
+    return new SchemaBindingWrite(source, source);
+  }
+
+  private ValueConstraintCommandSource.Answer valueConstraintAnswer(CedarRequestContext c, String url)
+      throws IOException, CedarException {
+    try (ClassicHttpResponse result = new ArtifactServiceClient(cedarConfig).get(url, c,
+        org.metadatacenter.util.http.HttpTimeouts.INTERACTIVE.withoutRedirects())) {
+      HttpEntity entity = result.getEntity();
+      return new ValueConstraintCommandSource.Answer(result.getCode(), entity == null ? null
+          : entity.getContent().readNBytes(ValueConstraintCommandSource.MAX_BYTES + 1));
+    }
   }
 
   /** A copy or successor is a new use, even if the actor can read the original schema's snapshot. */
@@ -525,6 +535,23 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     if (!SchemaBindingWrite.schema(type) || !content.contains("\"_valueConstraintRef\"")) return null;
     try {
       bindingWrite(context).prepare(type, content, false, cedarConfig.getValueConstraintFeatures().isBindingWrites(), null);
+      return null;
+    } catch (SchemaBindingWrite.Refusal refusal) {
+      return refusal.response;
+    }
+  }
+
+  /**
+   * The refusal of a value-constraint definition whose reference operands do not resolve, or that names a revision
+   * the caller can not read, or null. An operand the stored revision already states at the same version is
+   * retained: it was authorized when it was written, and is read as the exact published revision it identifies.
+   */
+  protected final @Nullable Response definitionReferenceRefusal(CedarRequestContext context, JsonNode definition,
+                                                                @Nullable JsonNode stored, CedarErrorKey errorKey) {
+    if (!ValueConstraintCopy.hasReferenceOperand(definition)) return null;
+    try {
+      bindingWrite(context).verifyDefinition(definition, errorKey,
+          SchemaBindingWrite.newReferenceUses(definition, stored));
       return null;
     } catch (SchemaBindingWrite.Refusal refusal) {
       return refusal.response;
@@ -593,6 +620,12 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       } catch (SchemaBindingWrite.Refusal refusal) {
         return refusal.response;
       }
+    }
+    if (resourceType == CedarResourceType.VALUE_CONSTRAINT) {
+      // Every reference of a new definition is a new use of the revision it identifies.
+      Response refusal = definitionReferenceRefusal(context, readTreeOrMissing(content), null,
+          CedarErrorKey.VALUE_CONSTRAINT_NOT_CREATED);
+      if (refusal != null) return refusal;
     }
     if (resourceType.isVersioned()) {
       try {
@@ -1194,6 +1227,43 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     }
   }
 
+  /** The document an update replaces, with the ETag it was read at. */
+  private record StoredRevision(String etag, ObjectNode document) {
+  }
+
+  /**
+   * The stored document an update replaces, provided it is still the revision the caller named.
+   *
+   * @throws SchemaBindingWrite.Refusal 412 when the artifact has moved on, 503 when it can not be read
+   */
+  private StoredRevision storedRevision(CedarRequestContext context, CedarResourceType resourceType,
+                                        CedarArtifactId id, @Nullable String expectedEtag)
+      throws CedarException, IOException {
+    String url = microserviceUrlUtil.getArtifact().getArtifactTypeWithId(resourceType, id);
+    try (ClassicHttpResponse stored = new ArtifactServiceClient(cedarConfig).get(url, context)) {
+      if (stored.getCode() != 200 || stored.getEntity() == null) throw SchemaBindingWrite.unavailable();
+      String tag = headerValue(stored, HttpHeaders.ETAG);
+      if (tag == null || expectedEtag == null || RevisionPreconditionParser.parse(tag).revisions().stream()
+          .noneMatch(RevisionPreconditionParser.parse(expectedEtag)::matches)) {
+        throw new SchemaBindingWrite.Refusal(CedarResponse.status(CedarResponseStatus.PRECONDITION_FAILED).id(id)
+            .errorKey(CedarErrorKey.ARTIFACT_HAS_MOVED_ON).message("The artifact has changed").build());
+      }
+      var prior = JsonMapper.STRICT_MAPPER.readTree(stored.getEntity().getContent());
+      if (!(prior instanceof ObjectNode before)) throw SchemaBindingWrite.unavailable();
+      return new StoredRevision(tag, before);
+    }
+  }
+
+  /** The JSON tree of a request body, or a missing node when it is not JSON; the write refuses it later. */
+  private static JsonNode readTreeOrMissing(String content) {
+    try {
+      JsonNode tree = JsonMapper.STRICT_MAPPER.readTree(content);
+      return tree == null ? MissingNode.getInstance() : tree;
+    } catch (IOException e) {
+      return MissingNode.getInstance();
+    }
+  }
+
   protected Response executeResourceUpdateOnArtifactServerAndGraphDb(CedarRequestContext context, CedarResourceType resourceType, CedarArtifactId id, String content) throws CedarException {
     return executeResourceUpdateOnArtifactServerAndGraphDb(context, resourceType, id, content, false);
   }
@@ -1240,26 +1310,32 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       boolean yaml = ArtifactYamlTranscoder.isYaml(httpHeaders.getMediaType());
       try {
         if (yaml || detachBindings || SchemaBindingWrite.bound(JsonMapper.STRICT_MAPPER.readTree(content))) {
-          String url = microserviceUrlUtil.getArtifact().getArtifactTypeWithId(resourceType, id);
-          try (ClassicHttpResponse stored = new ArtifactServiceClient(cedarConfig).get(url, context)) {
-            if (stored.getCode() != 200 || stored.getEntity() == null) throw SchemaBindingWrite.unavailable();
-            String tag = headerValue(stored, HttpHeaders.ETAG);
-            if (tag == null || expectedEtag == null || RevisionPreconditionParser.parse(tag).revisions().stream()
-                .noneMatch(RevisionPreconditionParser.parse(expectedEtag)::matches)) {
-              return CedarResponse.status(CedarResponseStatus.PRECONDITION_FAILED).id(id)
-                  .errorKey(CedarErrorKey.ARTIFACT_HAS_MOVED_ON).message("The artifact has changed").build();
-            }
-            expectedEtag = tag;
-            var prior = JsonMapper.STRICT_MAPPER.readTree(stored.getEntity().getContent());
-            if (!(prior instanceof ObjectNode before)) throw SchemaBindingWrite.unavailable();
-            content = bindingWrite(context).prepare(resourceType, content, yaml,
-                cedarConfig.getValueConstraintFeatures().isBindingWrites(), before, detachBindings);
-          }
+          StoredRevision stored = storedRevision(context, resourceType, id, expectedEtag);
+          expectedEtag = stored.etag();
+          content = bindingWrite(context).prepare(resourceType, content, yaml,
+              cedarConfig.getValueConstraintFeatures().isBindingWrites(), stored.document(), detachBindings);
         }
       } catch (SchemaBindingWrite.Refusal refusal) {
         return refusal.response;
       } catch (IOException e) {
         throw new CedarProcessingException(e);
+      }
+    }
+    if (resourceType == CedarResourceType.VALUE_CONSTRAINT && !verbatim) {
+      JsonNode requested = readTreeOrMissing(content);
+      if (ValueConstraintCopy.hasReferenceOperand(requested)) {
+        try {
+          // A reference the stored revision already states is retained; any other is a new use.
+          StoredRevision stored = storedRevision(context, resourceType, id, expectedEtag);
+          expectedEtag = stored.etag();
+          Response refusal = definitionReferenceRefusal(context, requested, stored.document(),
+              CedarErrorKey.VALUE_CONSTRAINT_NOT_UPDATED);
+          if (refusal != null) return refusal;
+        } catch (SchemaBindingWrite.Refusal refusal) {
+          return refusal.response;
+        } catch (IOException e) {
+          throw new CedarProcessingException(e);
+        }
       }
     }
 

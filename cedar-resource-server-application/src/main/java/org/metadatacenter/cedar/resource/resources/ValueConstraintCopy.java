@@ -1,14 +1,12 @@
 package org.metadatacenter.cedar.resource.resources;
 
 import org.metadatacenter.util.http.ValueConstraintQuery;
-import org.metadatacenter.error.CedarErrorReasonKey;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import jakarta.ws.rs.core.MultivaluedMap;
 import jakarta.ws.rs.core.Response;
 import org.jspecify.annotations.Nullable;
 import org.metadatacenter.error.CedarErrorKey;
-import org.metadatacenter.http.CedarResponseStatus;
 import org.metadatacenter.model.BiboStatus;
 import org.metadatacenter.model.ModelNodeNames;
 import org.metadatacenter.model.ResourceVersion;
@@ -129,22 +127,6 @@ final class ValueConstraintCopy {
       }
     }
     return false;
-  }
-
-  /**
-   * The refusal of a copy of a value constraint whose rules reference other value constraints. Such a copy
-   * would make new uses of the referenced revisions, and the copy command has no authorization for
-   * reference operands yet.
-   */
-  static Response referenceOperandRefusal(String id) {
-    return CedarResponse.status(CedarResponseStatus.FORBIDDEN)
-        .id(id)
-        .errorKey(CedarErrorKey.VALUE_CONSTRAINT_NOT_CREATED)
-        .errorReasonKey(CedarErrorReasonKey.REFERENCE_OPERAND_COPY_UNAVAILABLE)
-        .parameter("id", id)
-        .message("A value constraint that references other value constraints can not be copied yet; nothing was "
-            + "written")
-        .build();
   }
 
   /**
