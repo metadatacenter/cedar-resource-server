@@ -76,6 +76,18 @@ public class FieldConstraintChangeTest {
   }
 
   @Test
+  void anOntologyEntryGainingOrLosingItsServiceAddressLeavesNoDelta() {
+    var addressed = ControlledTermField.builder().withName("Disease")
+        .withOntologyValueConstraint(DOID, "DOID", "Human Disease Ontology").build();
+    var unaddressed = ControlledTermField.builder().withName("Disease")
+        .withOntologyValueConstraint("DOID", "Human Disease Ontology").build();
+    for (Delta delta : List.of(findDelta(addressed, unaddressed), findDelta(unaddressed, addressed))) {
+      assertTrue(delta.getDestructiveChanges().isEmpty(), delta.toString());
+      assertTrue(delta.getNonDestructiveChanges().isEmpty(), delta.toString());
+    }
+  }
+
+  @Test
   void renamingTwoClocksDuringMigrationMatchesEachByEffectivePrecision() {
     var before = templateWith(appointment().withName("Start").withTimeZoneEnabled(false).build(),
         appointment().withName("End").withTemporalGranularity(TemporalGranularity.HOUR).withTimeZoneEnabled(false).build());

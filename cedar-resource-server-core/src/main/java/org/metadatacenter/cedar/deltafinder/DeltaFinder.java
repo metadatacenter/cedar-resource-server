@@ -8,6 +8,7 @@ import org.metadatacenter.artifacts.model.core.fields.TemporalGranularity;
 import org.metadatacenter.artifacts.model.core.fields.XsdTemporalDatatype;
 import org.metadatacenter.artifacts.model.core.fields.constraints.ControlledTermValueConstraints;
 import org.metadatacenter.artifacts.model.core.fields.constraints.LiteralValueConstraint;
+import org.metadatacenter.artifacts.model.core.fields.constraints.OntologyValueConstraint;
 import org.metadatacenter.artifacts.model.core.fields.constraints.ValueConstraints;
 import org.metadatacenter.artifacts.model.core.fields.constraints.ValueConstraintsActionType;
 import org.metadatacenter.cedar.deltafinder.change.*;
@@ -531,9 +532,11 @@ public class DeltaFinder {
       boolean oldOffersAnyTerm = offersAnyTerm(oldTermVC);
       boolean newOffersAnyTerm = offersAnyTerm(newTermVC);
 
-      if (!Objects.equals(oldTermVC.ontologies(), newTermVC.ontologies())) {
+      List<OntologyValueConstraint> oldOntologies = withoutServiceAddresses(oldTermVC.ontologies());
+      List<OntologyValueConstraint> newOntologies = withoutServiceAddresses(newTermVC.ontologies());
+      if (!Objects.equals(oldOntologies, newOntologies)) {
         changes.add("ontologies changed");
-        destructive |= !newOffersAnyTerm && (oldOffersAnyTerm || !newTermVC.ontologies().containsAll(oldTermVC.ontologies()));
+        destructive |= !newOffersAnyTerm && (oldOffersAnyTerm || !newOntologies.containsAll(oldOntologies));
       }
       if (!Objects.equals(oldTermVC.valueSets(), newTermVC.valueSets())) {
         changes.add("valueSets changed");
@@ -624,6 +627,15 @@ public class DeltaFinder {
 
   private static List<String> labels(List<LiteralValueConstraint> literals) {
     return literals.stream().map(LiteralValueConstraint::label).toList();
+  }
+
+  /**
+   * The entries with no service address. An ontology's terms are found by its source system and acronym, so an
+   * entry that gains or loses its address offers the same terms.
+   */
+  private static List<OntologyValueConstraint> withoutServiceAddresses(List<OntologyValueConstraint> ontologies) {
+    return ontologies.stream().map(o -> new OntologyValueConstraint(Optional.empty(), o.acronym(), o.name(),
+        o.numTerms(), o.iri(), o.sourceSystem(), o.version(), o.links(), o.exclusions())).toList();
   }
 
   private static boolean offersAnyTerm(ControlledTermValueConstraints constraints) {
