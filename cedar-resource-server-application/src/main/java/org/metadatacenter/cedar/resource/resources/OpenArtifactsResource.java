@@ -1,6 +1,7 @@
 package org.metadatacenter.cedar.resource.resources;
 
 import com.codahale.metrics.annotation.Timed;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -17,6 +18,7 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import org.apache.hc.core5.http.ClassicHttpResponse;
 import org.apache.hc.core5.http.io.entity.EntityUtils;
+import org.jspecify.annotations.Nullable;
 import org.metadatacenter.cedar.resource.open.OpenFolderResponse;
 import org.metadatacenter.cedar.util.dw.AnonymousAccess;
 import org.metadatacenter.cedar.util.dw.CedarMicroserviceResource;
@@ -26,6 +28,7 @@ import org.metadatacenter.exception.CedarDependencyUnavailableException;
 import org.metadatacenter.exception.CedarException;
 import org.metadatacenter.id.CedarArtifactId;
 import org.metadatacenter.id.CedarFolderId;
+import org.metadatacenter.id.CedarValueConstraintId;
 import org.metadatacenter.model.CedarResourceType;
 import org.metadatacenter.model.folderserver.basic.FolderServerArtifact;
 import org.metadatacenter.model.folderserver.basic.FolderServerFolder;
@@ -111,6 +114,84 @@ public class OpenArtifactsResource extends CedarMicroserviceResource {
     String resolved = linkedDataUtil.resolveResourceId(CedarResourceType.VALUE_CONSTRAINT, id);
     return Response.fromResponse(result).header("Content-Disposition", "attachment; filename=\""
         + linkedDataUtil.getUUID(resolved, CedarResourceType.VALUE_CONSTRAINT) + ".json\"").build();
+  }
+
+  @GET @Timed @Path("/value-constraints/{id}/expand")
+  @AnonymousAccess
+  @Operation(summary = "List the terms an open coded value constraint admits, anonymously",
+      description = "Expand an open coded value constraint, whose datatype is iri, into one page of the terms it "
+          + "admits. Openness is decided exactly as for reading the value constraint, before any parameter is read, "
+          + "and user credentials never broaden it. Every reference the value constraint states, at any depth, is "
+          + "resolved as the exact published revision it identifies, whether or not that revision is open. The "
+          + "answer holds only terms, never the identity or metadata of a dependency. The terminology server "
+          + "evaluates the rules from local terminology snapshots alone, and its answer is returned unchanged and "
+          + "never cached.")
+  @ApiResponse(responseCode = "200", description = "One page of the expansion, or why it is unavailable",
+      content = @Content(schema = @Schema(implementation =
+          org.metadatacenter.cedar.resource.resources.swaggermodel.ValueConstraintExpansionResponse.class)))
+  @ApiResponse(responseCode = "400", description = "The value constraint is not coded, a reference it states does "
+      + "not resolve, limit or count is outside 1 to 200, limit and count differ, offset is negative, or lang is "
+      + "malformed", content = @Content(schema = @Schema(implementation = CedarError.class)))
+  @ApiResponse(responseCode = "403", description = "A revision the value constraint references is not available",
+      content = @Content(schema = @Schema(implementation = CedarError.class)))
+  public Response expandOpenValueConstraint(
+      @Parameter(description = "Value constraint identifier: the bare identifier or the percent-encoded full IRI.",
+          required = true)
+      @PathParam(PP_ID) String id,
+      @Parameter(description = "Keeps only the terms whose displayed label, IRI or code contains this text, "
+          + "ignoring case.")
+      @QueryParam(ValueConstraintEvaluation.QP_FILTER) Optional<String> filter,
+      @Parameter(description = "The most members to return, from 1 to 200. Defaults to 50.",
+          schema = @Schema(type = "integer", minimum = "1", maximum = "200", defaultValue = "50"))
+      @QueryParam(QP_LIMIT) Optional<Integer> limit,
+      @Parameter(description = "Another name for limit, from 1 to 200. A request that sends both must give them "
+          + "the same value.", schema = @Schema(type = "integer", minimum = "1", maximum = "200"))
+      @QueryParam(ValueConstraintEvaluation.QP_COUNT) Optional<Integer> count,
+      @Parameter(description = "How many members of the ordered expansion to skip. Defaults to 0.",
+          schema = @Schema(type = "integer", minimum = "0", defaultValue = "0"))
+      @QueryParam(QP_OFFSET) Optional<Integer> offset,
+      @Parameter(description = "Leaves out every term its source marks obsolete. It only narrows what the value "
+          + "constraint admits. Defaults to false.")
+      @QueryParam(ValueConstraintEvaluation.QP_ACTIVE_ONLY) Optional<Boolean> activeOnly,
+      @Parameter(description = "A BCP-47 language tag, such as fr. Each member displays its label in that language "
+          + "when its release holds one.")
+      @QueryParam(QP_LANG) Optional<String> lang) throws CedarException {
+    CedarResourceType type = CedarResourceType.VALUE_CONSTRAINT;
+    CedarArtifactId artifactId = openArtifactId(id, type);
+    Response closed = notOpen(artifactId, type);
+    if (closed != null) return noStore(closed);
+    ValueConstraintEvaluation.ExpansionQuery query = new ValueConstraintEvaluation.ExpansionQuery(
+        filter.orElse(null), limit.orElse(null), count.orElse(null), offset.orElse(null), activeOnly.orElse(null),
+        lang.orElse(null));
+    Response refusal = query.refusal();
+    if (refusal != null) return noStore(refusal);
+
+    // Only after openness is proved, and with the internal identity readOpen uses: never the HTTP caller's credential.
+    CedarRequestContext service = CedarRequestContextFactory.fromAdminUser(cedarConfig, dataServices.getNeoUserService());
+    CedarValueConstraintId vid = CedarValueConstraintId.build(artifactId.getId());
+    try {
+      ValueConstraintCommandSource.Answer answer;
+      try {
+        answer = ValueConstraintEvaluation.read(cedarConfig, service,
+            microserviceUrlUtil.getArtifact().getArtifactTypeWithId(type, artifactId));
+      } catch (IOException e) {
+        throw ValueConstraintEvaluation.unreadable();
+      }
+      if (answer.status() == 404 || answer.status() == 403) return noStore(CedarResponse.notFound().id(artifactId).build());
+      ObjectNode stored = ValueConstraintEvaluation.storedDefinition(answer, vid.getId());
+      ObjectNode rules = ValueConstraintEvaluation.terminologyRules(stored, ValueConstraintEvaluation.dependencies(
+          linkedDataUtil.getLinkedDataId(type, ""),
+          (dependency, version) -> ValueConstraintEvaluation.read(cedarConfig, service,
+              ValueConstraintEvaluation.exactVersionUrl(microserviceUrlUtil, dependency, version))));
+      return ValueConstraintEvaluation.evaluate(cedarConfig, "value-constraints/expand", query.request(rules));
+    } catch (SchemaBindingWrite.Refusal e) {
+      return noStore(e.response);
+    }
+  }
+
+  /** The answer, marked so that no cache keeps it: openness can be revoked at any moment. */
+  private static Response noStore(Response answer) {
+    return Response.fromResponse(answer).header("Cache-Control", ValueConstraintEvaluation.NO_STORE).build();
   }
 
   @GET @Timed @Path("/template-instances/{id}")
@@ -207,19 +288,9 @@ public class OpenArtifactsResource extends CedarMicroserviceResource {
 
   @AnonymousAccess
   private Response readOpen(String id, CedarResourceType type) throws CedarException {
-    var anonymous = buildAnonymousRequestContext();
-    String resolved = linkedDataUtil.resolveResourceId(type, id.contains("/") ? id : linkedDataUtil.getLinkedDataId(type, id));
-    // Every caller passes an artifact type.
-    CedarArtifactId artifactId = CedarArtifactId.build(resolved, type);
-    if (artifactId == null) {
-      throw new IllegalStateException("The type " + type + " is not an artifact type");
-    }
-    FolderServiceSession folders = dataServices.getFolderServiceSession(anonymous);
-    FolderServerArtifact artifact = folders.findArtifactById(artifactId);
-    if (artifact == null || artifact.getType() != type) return CedarResponse.notFound().id(artifactId).build();
-    if (!artifact.isOpen() && !folders.isArtifactOpenImplicitly(artifactId)) {
-      return CedarResponse.unauthorized().id(artifactId).build();
-    }
+    CedarArtifactId artifactId = openArtifactId(id, type);
+    Response closed = notOpen(artifactId, type);
+    if (closed != null) return closed;
 
     // Only after openness is proved: artifact still requires both the internal service key and a
     // backend user identity. Never substitute the HTTP caller's credential on this anonymous path.
@@ -233,5 +304,31 @@ public class OpenArtifactsResource extends CedarMicroserviceResource {
     } catch (IOException e) {
       throw new CedarDependencyUnavailableException("Downstream service is unavailable", e);
     }
+  }
+
+  /** The identity of the artifact of this type that a request names by its bare identifier or full IRI. */
+  private CedarArtifactId openArtifactId(String id, CedarResourceType type) {
+    String resolved = linkedDataUtil.resolveResourceId(type, id.contains("/") ? id : linkedDataUtil.getLinkedDataId(type, id));
+    // Every caller passes an artifact type.
+    CedarArtifactId artifactId = CedarArtifactId.build(resolved, type);
+    if (artifactId == null) {
+      throw new IllegalStateException("The type " + type + " is not an artifact type");
+    }
+    return artifactId;
+  }
+
+  /**
+   * The refusal of an artifact that does not exist, 404, or that is neither open nor inside an open folder, 401, or
+   * null when anyone may read it. The decision is made anonymously, so user credentials never broaden it.
+   */
+  @AnonymousAccess
+  private @Nullable Response notOpen(CedarArtifactId artifactId, CedarResourceType type) {
+    FolderServiceSession folders = dataServices.getFolderServiceSession(buildAnonymousRequestContext());
+    FolderServerArtifact artifact = folders.findArtifactById(artifactId);
+    if (artifact == null || artifact.getType() != type) return CedarResponse.notFound().id(artifactId).build();
+    if (!artifact.isOpen() && !folders.isArtifactOpenImplicitly(artifactId)) {
+      return CedarResponse.unauthorized().id(artifactId).build();
+    }
+    return null;
   }
 }

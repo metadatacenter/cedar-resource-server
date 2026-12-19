@@ -3649,6 +3649,114 @@ paths:
       summary: Download an open value constraint anonymously
       tags:
       - Open artifacts
+  /open/value-constraints/{id}/expand:
+    get:
+      description: "Expand an open coded value constraint, whose datatype is iri,\
+        \ into one page of the terms it admits. Openness is decided exactly as for\
+        \ reading the value constraint, before any parameter is read, and user credentials\
+        \ never broaden it. Every reference the value constraint states, at any depth,\
+        \ is resolved as the exact published revision it identifies, whether or not\
+        \ that revision is open. The answer holds only terms, never the identity or\
+        \ metadata of a dependency. The terminology server evaluates the rules from\
+        \ local terminology snapshots alone, and its answer is returned unchanged\
+        \ and never cached."
+      operationId: expandOpenValueConstraint
+      parameters:
+      - description: "Value constraint identifier: the bare identifier or the percent-encoded\
+          \ full IRI."
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - description: "Keeps only the terms whose displayed label, IRI or code contains\
+          \ this text, ignoring case."
+        in: query
+        name: filter
+        schema:
+          type: string
+      - description: "The most members to return, from 1 to 200. Defaults to 50."
+        in: query
+        name: limit
+        schema:
+          type: integer
+          format: int64
+          default: 50
+          maximum: 200
+          minimum: 1
+      - description: "Another name for limit, from 1 to 200. A request that sends\
+          \ both must give them the same value."
+        in: query
+        name: count
+        schema:
+          type: integer
+          format: int64
+          maximum: 200
+          minimum: 1
+      - description: How many members of the ordered expansion to skip. Defaults to
+          0.
+        in: query
+        name: offset
+        schema:
+          type: integer
+          format: int64
+          default: 0
+          minimum: 0
+      - description: Leaves out every term its source marks obsolete. It only narrows
+          what the value constraint admits. Defaults to false.
+        in: query
+        name: activeOnly
+        schema:
+          type: boolean
+      - description: "A BCP-47 language tag, such as fr. Each member displays its\
+          \ label in that language when its release holds one."
+        in: query
+        name: lang
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ValueConstraintExpansion"
+          description: "One page of the expansion, or why it is unavailable"
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: "The value constraint is not coded, a reference it states does\
+            \ not resolve, limit or count is outside 1 to 200, limit and count differ,\
+            \ offset is negative, or lang is malformed"
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: "The artifact or folder is private, and so is every folder\
+            \ above it"
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: A revision the value constraint references is not available
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: The artifact or folder does not exist
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: A required backend is unavailable
+      summary: "List the terms an open coded value constraint admits, anonymously"
+      tags:
+      - Open artifacts
   /search:
     get:
       description: "Search resources using different criteria. All of the parameters\
@@ -9739,6 +9847,90 @@ paths:
       tags:
       - Value Constraints
       - Resource Details
+  /value-constraints/{id}/diff:
+    get:
+      description: "Report how the terms this value constraint admits differ from\
+        \ those the value constraint named by against admits. The comparison runs\
+        \ from against to this one: against is the before side and the value constraint\
+        \ in the path is the after side. GET /value-constraints/{v2}/diff?against={v1}\
+        \ therefore lists as added the terms v2 admits that v1 does not, and as removed\
+        \ the terms v1 admits that v2 does not. The caller must be able to read both,\
+        \ and both must be coded. References are resolved as for expansion, and the\
+        \ terminology server's diff is returned unchanged."
+      operationId: diffValueConstraint
+      parameters:
+      - description: "Identifier of the value constraint to compare: the after side."
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - description: "The value constraint to compare against, the before side: its\
+          \ bare identifier or its full IRI."
+        in: query
+        name: against
+        required: true
+        schema:
+          type: string
+      - description: "A BCP-47 language tag, such as fr. Labels are compared, and\
+          \ reported, in that language where the release holds one."
+        in: query
+        name: lang
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ValueConstraintDiff"
+          description: "The difference, from against (before) to this value constraint\
+            \ (after), or why it is unavailable"
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: "against is missing, either value constraint is not coded,\
+            \ a reference does not resolve, or lang is malformed"
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: "The caller may not read one of the value constraints, or a\
+            \ revision one references is not available"
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Either value constraint does not exist
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Internal server error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: "A value constraint, a revision one references or the terminology\
+            \ server can not be reached"
+      security:
+      - api_key: []
+      summary: Compare the terms two coded value constraints admit
+      tags:
+      - Value Constraints
+      - Versioning
   /value-constraints/{id}/download:
     get:
       description: Download a value constraint as a JSON or YAML attachment.
@@ -9869,6 +10061,121 @@ paths:
       security:
       - api_key: []
       summary: Download a value constraint
+      tags:
+      - Value Constraints
+  /value-constraints/{id}/expand:
+    get:
+      description: "Expand a saved coded value constraint, whose datatype is iri,\
+        \ into one page of the terms it admits. Every reference it states, at any\
+        \ depth, is resolved as the exact published revision it identifies, whether\
+        \ or not the caller may read that revision. The answer holds only terms, never\
+        \ the identity or metadata of a dependency. The terminology server evaluates\
+        \ the rules from local terminology snapshots alone, and its answer is returned\
+        \ unchanged. A source it does not hold makes the answer unavailable, with\
+        \ diagnostics that say why."
+      operationId: expandValueConstraint
+      parameters:
+      - description: Value constraint identifier.
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      - description: "Keeps only the terms whose displayed label, IRI or code contains\
+          \ this text, ignoring case."
+        in: query
+        name: filter
+        schema:
+          type: string
+      - description: "The most members to return, from 1 to 200. Defaults to 50."
+        in: query
+        name: limit
+        schema:
+          type: integer
+          format: int64
+          default: 50
+          maximum: 200
+          minimum: 1
+      - description: "Another name for limit, from 1 to 200. A request that sends\
+          \ both must give them the same value."
+        in: query
+        name: count
+        schema:
+          type: integer
+          format: int64
+          maximum: 200
+          minimum: 1
+      - description: How many members of the ordered expansion to skip. Defaults to
+          0.
+        in: query
+        name: offset
+        schema:
+          type: integer
+          format: int64
+          default: 0
+          minimum: 0
+      - description: Leaves out every term its source marks obsolete. It only narrows
+          what the value constraint admits. Defaults to false.
+        in: query
+        name: activeOnly
+        schema:
+          type: boolean
+      - description: "A BCP-47 language tag, such as fr. Each member displays its\
+          \ label in that language when its release holds one."
+        in: query
+        name: lang
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ValueConstraintExpansion"
+          description: "One page of the expansion, or why it is unavailable"
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: "The value constraint is not coded, a reference it states does\
+            \ not resolve, limit or count is outside 1 to 200, limit and count differ,\
+            \ offset is negative, or lang is malformed"
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: "The caller may not read the value constraint, or a revision\
+            \ it references is not available"
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Not found
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Internal server error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: "The value constraint, a revision it references or the terminology\
+            \ server can not be reached"
+      security:
+      - api_key: []
+      summary: List the terms a coded value constraint admits
       tags:
       - Value Constraints
   /value-constraints/{id}/permissions:
@@ -10275,6 +10582,85 @@ paths:
       - Value Constraints
       - Resource Report
       - Versioning
+  /value-constraints/{id}/validate-term:
+    post:
+      description: "Check one term against a saved coded value constraint, whose datatype\
+        \ is iri. Identify the term by termIri, or by system and code with an optional\
+        \ version. References are resolved as for expansion, and the terminology server's\
+        \ verification is returned unchanged. An unavailable release or outage answers\
+        \ unavailable, never failed."
+      operationId: validateTermAgainstValueConstraint
+      parameters:
+      - description: Value constraint identifier.
+        in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ValueConstraintTermSelector"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TermVerification"
+          description: The verification
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: "The body is not exactly one term selector, the term identifier\
+            \ is malformed, the value constraint is not coded, or a reference it states\
+            \ does not resolve"
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: "The caller may not read the value constraint, or a revision\
+            \ it references is not available"
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Not found
+        "415":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Unsupported media type
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Internal server error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: "The value constraint, a revision it references or the terminology\
+            \ server can not be reached"
+      security:
+      - api_key: []
+      summary: Check whether a coded value constraint admits a term
+      tags:
+      - Value Constraints
   /value-constraints/{id}/versions:
     get:
       description: Get a list of versions of a value constraint.
@@ -12741,6 +13127,38 @@ components:
           description: The stored template's name.
       required:
       - canBeUpdated
+    TermVerification:
+      type: object
+      description: "Whether a value constraint admits a term. A semantic check, separate\
+        \ from structural validity and from any save policy. An unavailable release,\
+        \ an incomplete lookup or an outage answers unavailable, never failed."
+      properties:
+        code:
+          type: string
+          description: "A code for the outcome, such as controlledTermVerified, controlledTermCodeNotFound,\
+            \ semanticNotChecked or semanticUnavailable."
+        iri:
+          type: string
+          description: "The term that was checked: the termIri as sent, or the term\
+            \ a system and code resolved to. Null when the code resolved to no term."
+          nullable: true
+        message:
+          type: string
+          description: A description of the outcome.
+        status:
+          type: string
+          description: "passed when the value constraint admits the term, failed when\
+            \ it does not, notChecked when it states no constraint, and unavailable\
+            \ when the answer could not be established."
+          enum:
+          - passed
+          - failed
+          - notChecked
+          - unavailable
+      required:
+      - code
+      - message
+      - status
     TransferOwnershipRequest:
       type: object
       additionalProperties: false
@@ -12914,6 +13332,295 @@ components:
       oneOf:
       - $ref: "#/components/schemas/ArtifactDocument"
       - $ref: "#/components/schemas/InstanceWithSchema"
+    ValueConstraintDiff:
+      type: object
+      description: "How the terms the after value constraint admits differ from those\
+        \ the before value constraint admits, each read from local terminology snapshots\
+        \ alone. The counts are exact. Each list holds at most 5,000 entries, and\
+        \ truncated says one was cut."
+      properties:
+        added:
+          type: array
+          description: The terms only the after side admits.
+          items:
+            $ref: "#/components/schemas/ValueConstraintDiffMember"
+        addedCount:
+          type: integer
+          format: int32
+          description: How many terms only the after side admits.
+        afterTotal:
+          type: integer
+          format: int32
+          description: How many terms the after side admits.
+        beforeTotal:
+          type: integer
+          format: int32
+          description: How many terms the before side admits.
+        diagnostics:
+          type: array
+          description: "Why the diff is unavailable, each reason prefixed with the\
+            \ side it concerns, and anything noticed while reading either side."
+          items:
+            type: string
+        labelsChanged:
+          type: array
+          description: The terms both sides admit whose label changed.
+          items:
+            $ref: "#/components/schemas/ValueConstraintLabelChange"
+        labelsChangedCount:
+          type: integer
+          format: int32
+          description: How many terms both sides admit whose label changed.
+        metadataChanged:
+          type: array
+          description: The terms both sides admit whose obsolete flag or replacement
+            changed.
+          items:
+            $ref: "#/components/schemas/ValueConstraintMetadataChange"
+        metadataChangedCount:
+          type: integer
+          format: int32
+          description: How many terms both sides admit whose obsolete flag or replacement
+            changed.
+        newlyObsolete:
+          type: array
+          description: The terms both sides admit that are active before and obsolete
+            after. Each also appears in metadataChanged.
+          items:
+            $ref: "#/components/schemas/ValueConstraintDiffMember"
+        newlyObsoleteCount:
+          type: integer
+          format: int32
+          description: How many terms both sides admit that are active before and
+            obsolete after.
+        pathsChanged:
+          type: array
+          description: The IRIs of the terms both sides admit through a different
+            hierarchy path or source.
+          items:
+            type: string
+        pathsChangedCount:
+          type: integer
+          format: int32
+          description: How many terms both sides admit through a different hierarchy
+            path or source.
+        removed:
+          type: array
+          description: The terms only the before side admits.
+          items:
+            $ref: "#/components/schemas/ValueConstraintDiffMember"
+        removedCount:
+          type: integer
+          format: int32
+          description: How many terms only the before side admits.
+        sharedCount:
+          type: integer
+          format: int32
+          description: How many terms both sides admit.
+        status:
+          type: string
+          description: complete when both sides were expanded completely. unavailable
+            when either side cannot be read locally or exceeds the expansion ceiling;
+            the lists are then empty and diagnostics says why.
+          enum:
+          - complete
+          - unavailable
+        totalCapped:
+          type: boolean
+          description: "Whether a side holds more terms than the expansion ceiling\
+            \ of 50,000."
+        truncated:
+          type: boolean
+          description: "Whether any list was cut at 5,000 entries. The counts still\
+            \ count every entry."
+      required:
+      - added
+      - addedCount
+      - afterTotal
+      - beforeTotal
+      - diagnostics
+      - labelsChanged
+      - labelsChangedCount
+      - metadataChanged
+      - metadataChangedCount
+      - newlyObsolete
+      - newlyObsoleteCount
+      - pathsChanged
+      - pathsChangedCount
+      - removed
+      - removedCount
+      - sharedCount
+      - status
+      - totalCapped
+      - truncated
+    ValueConstraintDiffMember:
+      type: object
+      description: "A term one side admits, as that side's release holds it: the after\
+        \ side for an added or newly obsolete term, the before side for a removed\
+        \ one."
+      properties:
+        code:
+          type: string
+          description: "The notation the release declares for the term, else the code\
+            \ its code system derives from its IRI."
+        display:
+          type: string
+          description: "The term's label in the requested language when the release\
+            \ holds one, else its preferred label."
+        inactive:
+          type: boolean
+          description: Whether the release marks the term obsolete or retired.
+        iri:
+          type: string
+          description: The term's IRI.
+        system:
+          type: string
+          description: "The canonical URI of the term's code system, else the vocabulary's\
+            \ acronym."
+        version:
+          type: string
+          description: The identifier of the release the term was read from.
+      required:
+      - inactive
+      - iri
+    ValueConstraintExpansion:
+      type: object
+      description: "One page of the terms a value constraint admits, read from local\
+        \ terminology snapshots alone."
+      properties:
+        diagnostics:
+          type: array
+          description: "Why the expansion is unavailable or capped, and anything noticed\
+            \ while reading it."
+          items:
+            type: string
+        limit:
+          type: integer
+          format: int32
+          description: The most members one page returns.
+        members:
+          type: array
+          description: "The page. Members are ordered active before inactive, then\
+            \ by display label ignoring case, then by IRI."
+          items:
+            $ref: "#/components/schemas/ValueConstraintExpansionMember"
+        offset:
+          type: integer
+          format: int32
+          description: The position of the first member returned.
+        status:
+          type: string
+          description: "complete when every source was read locally. unavailable when\
+            \ a source, release or reference cannot be read locally; members is then\
+            \ empty and diagnostics says why."
+          enum:
+          - complete
+          - unavailable
+        total:
+          type: integer
+          format: int32
+          description: "How many terms match after the filter and activeOnly, counting\
+            \ at most the ceiling of 50,000. 0 when the expansion is unavailable."
+        totalCapped:
+          type: boolean
+          description: "Whether the expansion stopped at the ceiling, so that more\
+            \ terms may match than total counts."
+      required:
+      - diagnostics
+      - limit
+      - members
+      - offset
+      - status
+      - total
+      - totalCapped
+    ValueConstraintExpansionMember:
+      type: object
+      description: "One term a value constraint admits, as the local release it was\
+        \ read from holds it."
+      properties:
+        code:
+          type: string
+          description: "The notation the release declares for the term, else the code\
+            \ its code system derives from the IRI."
+        display:
+          type: string
+          description: "The term's label in the requested language when the release\
+            \ holds one, else its preferred label."
+        inactive:
+          type: boolean
+          description: Whether the release marks the term obsolete or retired.
+        iri:
+          type: string
+          description: The term's IRI.
+        sourceAcronym:
+          type: string
+          description: The acronym of the vocabulary the term was read from.
+        system:
+          type: string
+          description: "The canonical URI of the term's code system, else the vocabulary's\
+            \ acronym."
+        version:
+          type: string
+          description: The identifier of the release the term was read from.
+      required:
+      - inactive
+      - iri
+    ValueConstraintLabelChange:
+      type: object
+      description: A term both sides admit whose label differs between them.
+      properties:
+        afterDisplay:
+          type: string
+          description: The term's label on the after side.
+        beforeDisplay:
+          type: string
+          description: The term's label on the before side.
+        code:
+          type: string
+          description: The term's code on the after side.
+        iri:
+          type: string
+          description: The term's IRI.
+        system:
+          type: string
+          description: "The canonical URI of the term's code system, else the vocabulary's\
+            \ acronym."
+      required:
+      - iri
+    ValueConstraintMetadataChange:
+      type: object
+      description: A term both sides admit whose obsolete flag or replacement differs
+        between them.
+      properties:
+        afterInactive:
+          type: boolean
+          description: Whether the after release marks the term obsolete.
+        afterReplacedBy:
+          type: string
+          description: The term the after release names as its replacement.
+        beforeInactive:
+          type: boolean
+          description: Whether the before release marks the term obsolete.
+        beforeReplacedBy:
+          type: string
+          description: The term the before release names as its replacement.
+        code:
+          type: string
+          description: The term's code on the after side.
+        display:
+          type: string
+          description: The term's label on the after side.
+        iri:
+          type: string
+          description: The term's IRI.
+        system:
+          type: string
+          description: "The canonical URI of the term's code system, else the vocabulary's\
+            \ acronym."
+      required:
+      - afterInactive
+      - beforeInactive
+      - iri
     ValueConstraintReferencesResponse:
       type: object
       description: Permission-scoped list of saved schemas referencing a value-constraint
@@ -12934,6 +13641,36 @@ components:
           format: int32
           description: Total number of saved schemas referencing this value-constraint
             revision.
+    ValueConstraintTermSelector:
+      type: object
+      additionalProperties: false
+      description: "The term to check: termIri alone, or system and code with an optional\
+        \ version. A body that sends termIri together with system, code or version,\
+        \ that sends neither form, or that holds any other key is refused."
+      properties:
+        code:
+          type: string
+          description: A code of system. Sent with system.
+          example: HP:0000118
+          nullable: true
+        system:
+          type: string
+          description: "The code system that code belongs to: a canonical code system\
+            \ URI, which may carry an inline |version, or the acronym of a locally\
+            \ served vocabulary. Sent with code."
+          example: http://purl.obolibrary.org/obo/hp.owl
+          nullable: true
+        termIri:
+          type: string
+          description: "The exact identifier of the term to check: an absolute IRI."
+          example: http://purl.obolibrary.org/obo/HP_0000118
+          nullable: true
+        version:
+          type: string
+          description: "The release of system to read: a release identifier, tag or\
+            \ release date. Without it the latest release held is read. Sent only\
+            \ with system and code."
+          nullable: true
     VersionListResponse:
       type: object
       additionalProperties: false

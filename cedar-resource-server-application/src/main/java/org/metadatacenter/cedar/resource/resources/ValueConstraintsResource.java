@@ -2,6 +2,7 @@ package org.metadatacenter.cedar.resource.resources;
 
 import com.codahale.metrics.annotation.Timed;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.headers.Header;
@@ -26,7 +27,11 @@ import jakarta.ws.rs.core.HttpHeaders;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import org.apache.hc.core5.http.io.entity.EntityUtils;
+import org.metadatacenter.cedar.resource.resources.swaggermodel.TermVerificationResponse;
+import org.metadatacenter.cedar.resource.resources.swaggermodel.ValueConstraintDiffResponse;
+import org.metadatacenter.cedar.resource.resources.swaggermodel.ValueConstraintExpansionResponse;
 import org.metadatacenter.cedar.resource.resources.swaggermodel.ValueConstraintReferencesResponse;
+import org.metadatacenter.cedar.resource.resources.swaggermodel.ValueConstraintTermSelector;
 import org.metadatacenter.config.CedarConfig;
 import org.metadatacenter.constant.HttpConstants;
 import org.metadatacenter.error.CedarErrorKey;
@@ -58,9 +63,16 @@ import java.util.List;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
+import static org.metadatacenter.cedar.resource.resources.ValueConstraintEvaluation.QP_ACTIVE_ONLY;
+import static org.metadatacenter.cedar.resource.resources.ValueConstraintEvaluation.QP_AGAINST;
+import static org.metadatacenter.cedar.resource.resources.ValueConstraintEvaluation.QP_COUNT;
+import static org.metadatacenter.cedar.resource.resources.ValueConstraintEvaluation.QP_FILTER;
 import static org.metadatacenter.constant.CedarPathParameters.PP_ID;
 import static org.metadatacenter.constant.CedarQueryParameters.QP_COMPACT;
 import static org.metadatacenter.constant.CedarQueryParameters.QP_FOLDER_ID;
+import static org.metadatacenter.constant.CedarQueryParameters.QP_LANG;
+import static org.metadatacenter.constant.CedarQueryParameters.QP_LIMIT;
+import static org.metadatacenter.constant.CedarQueryParameters.QP_OFFSET;
 import static org.metadatacenter.constant.CedarQueryParameters.QP_VERBATIM;
 import static org.metadatacenter.rest.assertion.GenericAssertions.LoggedIn;
 
@@ -622,6 +634,194 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
     return Response.ok(new ValueConstraintReferencesResponse(rawIds.size(), restricted, readable))
         .header("Cache-Control", "no-store")
         .build();
+  }
+
+  @GET
+  @Timed
+  @Path("/{id}/expand")
+  @Operation(summary = "List the terms a coded value constraint admits",
+      description = "Expand a saved coded value constraint, whose datatype is iri, into one page of the terms it "
+          + "admits. Every reference it states, at any depth, is resolved as the exact published revision it "
+          + "identifies, whether or not the caller may read that revision. The answer holds only terms, never the "
+          + "identity or metadata of a dependency. The terminology server evaluates the rules from local "
+          + "terminology snapshots alone, and its answer is returned unchanged. A source it does not hold makes the "
+          + "answer unavailable, with diagnostics that say why.",
+      tags = {"Value Constraints"})
+  @ApiResponses({
+      @ApiResponse(responseCode = "200", description = "One page of the expansion, or why it is unavailable",
+          content = @Content(schema = @Schema(implementation = ValueConstraintExpansionResponse.class))),
+      @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)),
+          description = "The value constraint is not coded, a reference it states does not resolve, limit or count "
+              + "is outside 1 to 200, limit and count differ, offset is negative, or lang is malformed"),
+      @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
+      @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)),
+          description = "The caller may not read the value constraint, or a revision it references is not available"),
+      @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "503", content = @Content(schema = @Schema(implementation = CedarError.class)),
+          description = "The value constraint, a revision it references or the terminology server can not be reached"),
+      @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
+  })
+  public Response expandValueConstraint(
+      @Parameter(description = "Value constraint identifier.", required = true) @PathParam(PP_ID) String id,
+      @Parameter(description = "Keeps only the terms whose displayed label, IRI or code contains this text, "
+          + "ignoring case.")
+      @QueryParam(QP_FILTER) Optional<String> filter,
+      @Parameter(description = "The most members to return, from 1 to 200. Defaults to 50.",
+          schema = @Schema(type = "integer", minimum = "1", maximum = "200", defaultValue = "50"))
+      @QueryParam(QP_LIMIT) Optional<Integer> limit,
+      @Parameter(description = "Another name for limit, from 1 to 200. A request that sends both must give them "
+          + "the same value.", schema = @Schema(type = "integer", minimum = "1", maximum = "200"))
+      @QueryParam(QP_COUNT) Optional<Integer> count,
+      @Parameter(description = "How many members of the ordered expansion to skip. Defaults to 0.",
+          schema = @Schema(type = "integer", minimum = "0", defaultValue = "0"))
+      @QueryParam(QP_OFFSET) Optional<Integer> offset,
+      @Parameter(description = "Leaves out every term its source marks obsolete. It only narrows what the value "
+          + "constraint admits. Defaults to false.")
+      @QueryParam(QP_ACTIVE_ONLY) Optional<Boolean> activeOnly,
+      @Parameter(description = "A BCP-47 language tag, such as fr. Each member displays its label in that language "
+          + "when its release holds one.")
+      @QueryParam(QP_LANG) Optional<String> lang) throws CedarException {
+    CedarRequestContext c = buildRequestContext();
+    c.must(c.user()).be(LoggedIn);
+    CedarValueConstraintId vid = readableValueConstraint(c, id);
+    ValueConstraintEvaluation.ExpansionQuery query = new ValueConstraintEvaluation.ExpansionQuery(
+        filter.orElse(null), limit.orElse(null), count.orElse(null), offset.orElse(null), activeOnly.orElse(null),
+        lang.orElse(null));
+    Response refusal = query.refusal();
+    if (refusal != null) return refusal;
+    try {
+      return ValueConstraintEvaluation.evaluate(cedarConfig, "value-constraints/expand",
+          query.request(codedRules(c, vid)));
+    } catch (SchemaBindingWrite.Refusal e) {
+      return e.response;
+    }
+  }
+
+  @POST
+  @Timed
+  @Path("/{id}/validate-term")
+  @Consumes(MediaType.APPLICATION_JSON)
+  @Operation(summary = "Check whether a coded value constraint admits a term",
+      description = "Check one term against a saved coded value constraint, whose datatype is iri. Identify the "
+          + "term by termIri, or by system and code with an optional version. References are resolved as for "
+          + "expansion, and the terminology server's verification is returned unchanged. An unavailable release or "
+          + "outage answers unavailable, never failed.",
+      tags = {"Value Constraints"})
+  @RequestBody(required = true, content = @Content(schema = @Schema(implementation = ValueConstraintTermSelector.class)))
+  @ApiResponses({
+      @ApiResponse(responseCode = "200", description = "The verification",
+          content = @Content(schema = @Schema(implementation = TermVerificationResponse.class))),
+      @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)),
+          description = "The body is not exactly one term selector, the term identifier is malformed, the value "
+              + "constraint is not coded, or a reference it states does not resolve"),
+      @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
+      @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)),
+          description = "The caller may not read the value constraint, or a revision it references is not available"),
+      @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
+      @ApiResponse(responseCode = "503", content = @Content(schema = @Schema(implementation = CedarError.class)),
+          description = "The value constraint, a revision it references or the terminology server can not be reached"),
+      @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
+  })
+  public Response validateTermAgainstValueConstraint(
+      @Parameter(description = "Value constraint identifier.", required = true) @PathParam(PP_ID) String id,
+      @Parameter(hidden = true) String requestBody) throws CedarException {
+    CedarRequestContext c = buildRequestContext();
+    c.must(c.user()).be(LoggedIn);
+    CedarValueConstraintId vid = readableValueConstraint(c, id);
+    try {
+      ObjectNode selector = ValueConstraintEvaluation.termSelector(requestBody);
+      return ValueConstraintEvaluation.evaluate(cedarConfig, "bioportal/validate-term",
+          ValueConstraintEvaluation.verificationRequest(selector, codedRules(c, vid)));
+    } catch (SchemaBindingWrite.Refusal e) {
+      return e.response;
+    }
+  }
+
+  @GET
+  @Timed
+  @Path("/{id}/diff")
+  @Operation(summary = "Compare the terms two coded value constraints admit",
+      description = "Report how the terms this value constraint admits differ from those the value constraint named "
+          + "by against admits. The comparison runs from against to this one: against is the before side and the "
+          + "value constraint in the path is the after side. GET /value-constraints/{v2}/diff?against={v1} "
+          + "therefore lists as added the terms v2 admits that v1 does not, and as removed the terms v1 admits that "
+          + "v2 does not. The caller must be able to read both, and both must be coded. References are resolved as "
+          + "for expansion, and the terminology server's diff is returned unchanged.",
+      tags = {"Value Constraints", "Versioning"})
+  @ApiResponses({
+      @ApiResponse(responseCode = "200", description = "The difference, from against (before) to this value "
+          + "constraint (after), or why it is unavailable",
+          content = @Content(schema = @Schema(implementation = ValueConstraintDiffResponse.class))),
+      @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)),
+          description = "against is missing, either value constraint is not coded, a reference does not resolve, "
+              + "or lang is malformed"),
+      @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
+      @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)),
+          description = "The caller may not read one of the value constraints, or a revision one references is not "
+              + "available"),
+      @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)),
+          description = "Either value constraint does not exist"),
+      @ApiResponse(responseCode = "503", content = @Content(schema = @Schema(implementation = CedarError.class)),
+          description = "A value constraint, a revision one references or the terminology server can not be reached"),
+      @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
+  })
+  public Response diffValueConstraint(
+      @Parameter(description = "Identifier of the value constraint to compare: the after side.", required = true)
+      @PathParam(PP_ID) String id,
+      @Parameter(description = "The value constraint to compare against, the before side: its bare identifier or "
+          + "its full IRI.", required = true)
+      @QueryParam(QP_AGAINST) Optional<String> against,
+      @Parameter(description = "A BCP-47 language tag, such as fr. Labels are compared, and reported, in that "
+          + "language where the release holds one.")
+      @QueryParam(QP_LANG) Optional<String> lang) throws CedarException {
+    CedarRequestContext c = buildRequestContext();
+    c.must(c.user()).be(LoggedIn);
+    CedarValueConstraintId after = readableValueConstraint(c, id);
+    if (against.isEmpty() || against.get().isBlank()) {
+      return CedarResponse.badRequest()
+          .errorKey(CedarErrorKey.MISSING_PARAMETER)
+          .parameter("name", QP_AGAINST)
+          .message("against must identify the value constraint to compare against")
+          .build();
+    }
+    CedarValueConstraintId before = readableValueConstraint(c, against.get().trim());
+    try {
+      ObjectNode beforeRules = codedRules(c, before);
+      ObjectNode afterRules = codedRules(c, after);
+      return ValueConstraintEvaluation.evaluate(cedarConfig, "value-constraints/diff",
+          ValueConstraintEvaluation.diffRequest(beforeRules, afterRules, lang.orElse(null)));
+    } catch (SchemaBindingWrite.Refusal e) {
+      return e.response;
+    }
+  }
+
+  /** The value constraint a request names, once the caller is shown to have the read permission and capability. */
+  private CedarValueConstraintId readableValueConstraint(CedarRequestContext c, String id) throws CedarException {
+    CedarValueConstraintId vid = valueConstraintId(id);
+    c.must(c.user()).have(CedarPermission.VALUE_CONSTRAINT_READ);
+    userMustHaveCapabilityOnArtifact(c, vid, ResourceCapability.READ_RESOURCE);
+    return vid;
+  }
+
+  /**
+   * The coded rules of a value constraint the caller may read, with every reference resolved as the exact published
+   * revision it identifies.
+   *
+   * @throws SchemaBindingWrite.Refusal when the rules are not coded, do not resolve, or can not be read
+   */
+  private ObjectNode codedRules(CedarRequestContext c, CedarValueConstraintId vid) throws CedarException {
+    ValueConstraintCommandSource.Answer answer;
+    try {
+      answer = valueConstraintAnswer(c, microserviceUrlUtil.getArtifact().getArtifactTypeWithId(VALUE_CONSTRAINT, vid));
+    } catch (java.io.IOException unreachable) {
+      throw ValueConstraintEvaluation.unreadable();
+    }
+    ObjectNode stored = ValueConstraintEvaluation.storedDefinition(answer, vid.getId());
+    return ValueConstraintEvaluation.terminologyRules(stored, ValueConstraintEvaluation.dependencies(
+        linkedDataUtil.getLinkedDataId(VALUE_CONSTRAINT, ""),
+        (dependency, version) -> valueConstraintAnswer(c,
+            ValueConstraintEvaluation.exactVersionUrl(microserviceUrlUtil, dependency, version))));
   }
 
   /**

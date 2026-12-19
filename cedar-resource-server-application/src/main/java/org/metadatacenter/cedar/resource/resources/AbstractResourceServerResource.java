@@ -99,7 +99,6 @@ import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriBuilder;
 import java.io.IOException;
 import java.net.URI;
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -513,20 +512,13 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
         vid -> valueConstraintAnswer(c,
             microserviceUrlUtil.getArtifact().getArtifactTypeWithId(CedarResourceType.VALUE_CONSTRAINT, vid)),
         (vid, version) -> valueConstraintAnswer(c,
-            microserviceUrlUtil.getArtifact().getArtifactTypeWithId(CedarResourceType.VALUE_CONSTRAINT, vid)
-                + "?" + org.metadatacenter.util.http.ValueConstraintQuery.EXACT_VERSION + "="
-                + URLEncoder.encode(version, StandardCharsets.UTF_8)));
+            ValueConstraintEvaluation.exactVersionUrl(microserviceUrlUtil, vid, version)));
     return new SchemaBindingWrite(source, source);
   }
 
-  private ValueConstraintCommandSource.Answer valueConstraintAnswer(CedarRequestContext c, String url)
+  protected final ValueConstraintCommandSource.Answer valueConstraintAnswer(CedarRequestContext c, String url)
       throws IOException, CedarException {
-    try (ClassicHttpResponse result = new ArtifactServiceClient(cedarConfig).get(url, c,
-        org.metadatacenter.util.http.HttpTimeouts.INTERACTIVE.withoutRedirects())) {
-      HttpEntity entity = result.getEntity();
-      return new ValueConstraintCommandSource.Answer(result.getCode(), entity == null ? null
-          : entity.getContent().readNBytes(ValueConstraintCommandSource.MAX_BYTES + 1));
-    }
+    return ValueConstraintEvaluation.read(cedarConfig, c, url);
   }
 
   /** A copy or successor is a new use, even if the actor can read the original schema's snapshot. */
