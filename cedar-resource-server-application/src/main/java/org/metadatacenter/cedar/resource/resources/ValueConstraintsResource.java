@@ -238,7 +238,7 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
       String format = formats.size() == 1 ? formats.get(0) : "";
       representation = switch (format) {
         case "json", "jsonld" -> Optional.of(MediaType.APPLICATION_JSON_TYPE);
-        case "yaml" -> Optional.of(MediaType.valueOf(HttpConstants.CONTENT_TYPE_APPLICATION_YAML));
+        case "yaml" -> Optional.of(ArtifactYamlTranscoder.APPLICATION_YAML_TYPE);
         case "rdf-nquad" -> Optional.empty();
         default -> throw new org.metadatacenter.exception.CedarBadRequestException(
             new org.metadatacenter.error.CedarErrorPack().errorKey(CedarErrorKey.INVALID_INPUT)
@@ -270,6 +270,11 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
           : upstream.getFirstHeader(HttpHeaders.ETAG).getValue();
       if (ArtifactYamlTranscoder.isYaml(representation.get())) {
         return yamlArtifactResponse(vid, VALUE_CONSTRAINT, revision, etag, representation.get(), compact);
+      }
+      // Verify the full revision before stripping JSON-LD metadata for the plain JSON representation.
+      if (formats != null && "json".equals(formats.get(0))) {
+        revision = new org.metadatacenter.model.trimmer.JsonLdDocument(revision).asJson();
+        etag = representationEtag(etag, "json");
       }
       CedarResponse.CedarResponseBuilder json = CedarResponse.ok().type(MediaType.APPLICATION_JSON)
           .header(HttpHeaders.VARY, HttpHeaders.ACCEPT).entity(revision);

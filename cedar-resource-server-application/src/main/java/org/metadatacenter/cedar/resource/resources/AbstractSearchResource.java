@@ -139,7 +139,8 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
         .queryParam(QP_SHARING, sharingParam)
         .queryParam(QP_MODE, modeParam)
         .queryParam(QP_CATEGORY_ID, categoryIdParam)
-        .queryParam(QP_CONTINUATION, continuationParam)
+        // Continuation links add their own token. Graph-backed listings accept "start" but page by
+        // offset, so copying that token here would make the next link ask for two pages at once.
         .queryParam(QP_DATATYPE, datatypes.isEmpty() ? Optional.empty() : Optional.of(String.join(",", datatypes)));
 
     PagedSortedTypedSearchQuery pagedSearchQuery = new PagedSortedTypedSearchQuery(

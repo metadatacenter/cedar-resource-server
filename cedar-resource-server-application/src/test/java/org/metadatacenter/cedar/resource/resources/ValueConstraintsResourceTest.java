@@ -1118,8 +1118,20 @@ public class ValueConstraintsResourceTest {
     Assertions.assertNotEquals(tag, yamlTag, "each representation has its own validator");
     Assertions.assertEquals(304, sendWith("GET", path(id) + "?exact_version=0.0.1", ownerAuth,
         Map.of("Accept", YAML, "If-None-Match", yamlTag)).statusCode());
-    Assertions.assertEquals(200, send("GET", path(id) + "?exact_version=0.0.1&format=json", null, ownerAuth, null,
-        null, YAML).statusCode());
+    String plainPath = path(id) + "?exact_version=0.0.1&format=json";
+    HttpResponse<String> plain = sendWith("GET", plainPath, ownerAuth,
+        Map.of("Accept", YAML, "If-None-Match", tag));
+    Assertions.assertEquals(200, plain.statusCode());
+    Assertions.assertEquals(new org.metadatacenter.model.trimmer.JsonLdDocument(revision).asJson(),
+        JsonMapper.STRICT_MAPPER.readTree(plain.body()));
+    String plainTag = plain.headers().firstValue("ETag").orElseThrow();
+    Assertions.assertEquals(tag.replaceAll("\"$", "-json\""), plainTag);
+    Assertions.assertEquals(304, sendWith("GET", plainPath, ownerAuth,
+        Map.of("Accept", JSON, "If-None-Match", plainTag)).statusCode());
+    HttpResponse<String> explicitYaml = send("GET", path(id) + "?exact_version=0.0.1&format=yaml", null,
+        ownerAuth, null, null, JSON);
+    Assertions.assertEquals("application/yaml", explicitYaml.headers().firstValue("Content-Type").orElseThrow());
+    Assertions.assertEquals(yamlTag, explicitYaml.headers().firstValue("ETag").orElseThrow());
     Assertions.assertEquals(406, send("GET", path(id) + "?exact_version=0.0.1&format=rdf-nquad", null, ownerAuth,
         null, null, JSON).statusCode());
     Assertions.assertEquals(400, send("GET", path(id) + "?exact_version=0.0.1&format=bogus", null, ownerAuth,
@@ -1249,6 +1261,25 @@ public class ValueConstraintsResourceTest {
     Assertions.assertEquals(validations + 1, VALIDATIONS.size(), "a refused definition reached the validator");
     Assertions.assertEquals(writes, WRITES.size(), "validation wrote to the artifact server: " + WRITES);
     Assertions.assertEquals(stored, STORED.size());
+  }
+
+  @Test
+  public void aGraphBackedConstraintListingReturnsAFollowableNextLink() throws Exception {
+    createdValueConstraint("First paging fixture");
+    createdValueConstraint("Second paging fixture");
+    String first = "/search-deep?resource_types=value-constraint&version=all&limit=1&continuation=start";
+    var page = send("GET", first, null, ownerAuth, null, null, JSON);
+    Assertions.assertEquals(200, page.statusCode(), page.body());
+    JsonNode listing = JsonMapper.STRICT_MAPPER.readTree(page.body());
+    URI next = URI.create(listing.path("paging").path("next").asText());
+    Assertions.assertEquals("/search-deep", next.getPath());
+    Assertions.assertFalse(next.getRawQuery().contains("continuation="));
+    var following = send("GET", next.getPath() + "?" + next.getRawQuery(), null, ownerAuth, null, null, JSON);
+    Assertions.assertEquals(200, following.statusCode(), following.body());
+    JsonNode second = JsonMapper.STRICT_MAPPER.readTree(following.body());
+    Assertions.assertEquals(1, second.path("currentOffset").asInt());
+    Assertions.assertEquals(1, second.path("resources").size());
+    Assertions.assertNotEquals(listing.at("/resources/0/@id"), second.at("/resources/0/@id"));
   }
 
   /** A malformed datatype filter, or one combined with a selector it can not narrow, is refused before searching. */

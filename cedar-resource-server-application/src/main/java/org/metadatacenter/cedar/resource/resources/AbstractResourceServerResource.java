@@ -1123,7 +1123,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     return responseBuilder.build();
   }
 
-  private @Nullable String representationEtag(@Nullable String currentEtag, String representation) {
+  protected static @Nullable String representationEtag(@Nullable String currentEtag, String representation) {
     if (currentEtag == null) {
       return null;
     }
