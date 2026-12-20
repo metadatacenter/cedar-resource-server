@@ -10,9 +10,9 @@ import org.jspecify.annotations.Nullable;
  * identifying a term, with a precise message. This record reproduces that contract in the published schema.
  */
 @Schema(name = "ValueConstraintTermSelector", additionalProperties = Schema.AdditionalPropertiesValue.FALSE,
-    description = "The term to check: termIri alone, or system and code with an optional version. A body that sends "
-        + "termIri together with system, code or version, that sends neither form, or that holds any other key is "
-        + "refused.")
+    description = "The term to check: termIri alone, or system and code with an optional version and codeMapping. A "
+        + "body that sends termIri together with system, code, version or codeMapping, that sends neither form, or "
+        + "that holds any other key is refused.")
 public record ValueConstraintTermSelector(
     @Schema(description = "The exact identifier of the term to check: an absolute IRI.", nullable = true,
         example = "http://purl.obolibrary.org/obo/HP_0000118")
@@ -25,5 +25,11 @@ public record ValueConstraintTermSelector(
     @Nullable String code,
     @Schema(description = "The release of system to read: a release identifier, tag or release date. Without it the "
         + "latest release held is read. Sent only with system and code.", nullable = true)
-    @Nullable String version) {
+    @Nullable String version,
+    @Schema(description = "The code mapping an earlier answer reported in resolution.codeMapping: its id, or the "
+        + "whole value. The code is resolved under that mapping again, so the answer is the one recorded, or "
+        + "unavailable when the mapping is no longer held. A whole value names its release, so version may be "
+        + "omitted. Sent only with system and code.", nullable = true,
+        oneOf = {String.class, ValueConstraintCodeMapping.class})
+    @Nullable Object codeMapping) {
 }

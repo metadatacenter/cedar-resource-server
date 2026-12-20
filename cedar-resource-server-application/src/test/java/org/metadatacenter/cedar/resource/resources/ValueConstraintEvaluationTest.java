@@ -255,6 +255,11 @@ class ValueConstraintEvaluationTest {
         fieldNames(ValueConstraintEvaluation.termSelector("{\"system\": \"CL\", \"code\": \"CL:1\"}")));
     assertEquals(Set.of("system", "code", "version"), fieldNames(ValueConstraintEvaluation.termSelector(
         "{\"system\": \"CL\", \"code\": \"CL:1\", \"version\": \"2026-01-01\"}")));
+    // A code mapping an earlier answer reported is relayed for the terminology server to check.
+    assertEquals(Set.of("system", "code", "codeMapping"), fieldNames(ValueConstraintEvaluation.termSelector(
+        "{\"system\": \"CL\", \"code\": \"CL:1\", \"codeMapping\": \"" + "a".repeat(64) + "\"}")));
+    assertEquals(Set.of("system", "code", "codeMapping"), fieldNames(ValueConstraintEvaluation.termSelector(
+        "{\"system\": \"CL\", \"code\": \"CL:1\", \"codeMapping\": {\"id\": \"x\"}}")));
 
     ObjectNode rules = JsonMapper.STRICT_MAPPER.createObjectNode();
     rules.putArray("values");
@@ -269,7 +274,10 @@ class ValueConstraintEvaluationTest {
         "{\"termIri\": \"http://x.org/1\", \"version\": \"1\"}", "{\"system\": \"CL\"}", "{\"code\": \"CL:1\"}",
         "{\"termIri\": \"\"}", "{\"termIri\": 3}", "{\"system\": \"CL\", \"code\": \" \"}",
         "{\"system\": \"CL\", \"code\": \"CL:1\", \"version\": 2}", "{\"termIri\": \"http://x.org/1\", \"lang\": \"fr\"}",
-        "{\"termIri\": \"http://x.org/1\", \"valueConstraints\": {}}")) {
+        "{\"termIri\": \"http://x.org/1\", \"valueConstraints\": {}}",
+        "{\"termIri\": \"http://x.org/1\", \"codeMapping\": \"x\"}",
+        "{\"system\": \"CL\", \"code\": \"CL:1\", \"codeMapping\": 3}",
+        "{\"system\": \"CL\", \"code\": \"CL:1\", \"codeMapping\": [\"x\"]}")) {
       Response refused = refusal(() -> ValueConstraintEvaluation.termSelector(body));
       assertEquals(400, refused.getStatus(), body);
       assertEquals("invalidInput", entity(refused).path("errorKey").asText(), body);

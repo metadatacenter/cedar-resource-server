@@ -78,7 +78,7 @@ final class ValueConstraintEvaluation {
   private static final String RESOLVED = ModelNodeNames.VALUE_CONSTRAINTS_RESOLVED;
   private static final String INCLUDE_INACTIVE = "includeInactive";
   private static final String TYPE = "type";
-  private static final Set<String> SELECTOR_KEYS = Set.of("termIri", "system", "code", "version");
+  private static final Set<String> SELECTOR_KEYS = Set.of("termIri", "system", "code", "version", "codeMapping");
 
   private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
   private static final Duration EVALUATION_TIMEOUT = Duration.ofSeconds(60);
@@ -350,7 +350,8 @@ final class ValueConstraintEvaluation {
 
   /**
    * The term a validate-term body identifies: {@code termIri} alone, or {@code system} and {@code code} with an
-   * optional {@code version}.
+   * optional {@code version} and an optional {@code codeMapping}. A code mapping is the value an earlier answer
+   * reported, sent back to resolve the code under the same mapping; the terminology server checks its content.
    *
    * @throws SchemaBindingWrite.Refusal 400 when the body is not exactly one of those selectors
    */
@@ -370,11 +371,12 @@ final class ValueConstraintEvaluation {
     for (Iterator<String> names = selector.fieldNames(); names.hasNext(); ) {
       String name = names.next();
       if (!SELECTOR_KEYS.contains(name)) {
-        throw invalidSelector("Unknown key " + name + ". Send termIri, or system and code with an optional version");
+        throw invalidSelector("Unknown key " + name
+            + ". Send termIri, or system and code with an optional version and codeMapping");
       }
     }
     if (selector.has("termIri")) {
-      if (selector.has("system") || selector.has("code") || selector.has("version")) {
+      if (selector.has("system") || selector.has("code") || selector.has("version") || selector.has("codeMapping")) {
         throw invalidSelector("Send either termIri, or system and code, not both");
       }
       requireText(selector, "termIri");
@@ -387,6 +389,10 @@ final class ValueConstraintEvaluation {
     requireText(selector, "code");
     if (selector.has("version")) {
       requireText(selector, "version");
+    }
+    if (selector.has("codeMapping") && !selector.get("codeMapping").isTextual()
+        && !selector.get("codeMapping").isObject()) {
+      throw invalidSelector("codeMapping must be the identifier of a code mapping or the whole value");
     }
     return selector;
   }

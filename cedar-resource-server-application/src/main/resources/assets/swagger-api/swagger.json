@@ -18259,6 +18259,48 @@
           "$ref" : "#/components/schemas/InstanceWithSchema"
         } ]
       },
+      "ValueConstraintCodeMapping" : {
+        "type" : "object",
+        "additionalProperties" : false,
+        "description" : "Everything a code resolution depends on: the release, its notation map, whether codes compare case-sensitively, the rule deriving an IRI from a code, and the resolution policy.",
+        "properties" : {
+          "caseSensitive" : {
+            "type" : "boolean",
+            "description" : "Whether codes compare case-sensitively; null where the code system says nothing.",
+            "nullable" : true
+          },
+          "derivation" : {
+            "type" : "string",
+            "description" : "The rule deriving an IRI from a code: a code style and an IRI prefix. Null when the code system derives none.",
+            "nullable" : true
+          },
+          "format" : {
+            "type" : "string",
+            "description" : "The mapping's format.",
+            "example" : "CEDAR-code-mapping-v1"
+          },
+          "id" : {
+            "type" : "string",
+            "description" : "The mapping's identifier: a SHA-256 over the other fields."
+          },
+          "notations" : {
+            "type" : "string",
+            "description" : "The digest of the release's notation map."
+          },
+          "notationsCaptured" : {
+            "type" : "boolean",
+            "description" : "Whether the release's declared codes were captured. When false, only the IRI the code system derives from the code was checked."
+          },
+          "policy" : {
+            "type" : "string",
+            "description" : "The revision of the resolution policy."
+          },
+          "release" : {
+            "type" : "string",
+            "description" : "The content identity of the release the code was resolved in."
+          }
+        }
+      },
       "ValueConstraintDiff" : {
         "type" : "object",
         "description" : "How the terms the after value constraint admits differ from those the before value constraint admits, each read from local terminology snapshots alone. The counts are exact. Each list holds at most 5,000 entries, and truncated says one was cut.",
@@ -18683,13 +18725,23 @@
       "ValueConstraintTermSelector" : {
         "type" : "object",
         "additionalProperties" : false,
-        "description" : "The term to check: termIri alone, or system and code with an optional version. A body that sends termIri together with system, code or version, that sends neither form, or that holds any other key is refused.",
+        "description" : "The term to check: termIri alone, or system and code with an optional version and codeMapping. A body that sends termIri together with system, code, version or codeMapping, that sends neither form, or that holds any other key is refused.",
         "properties" : {
           "code" : {
             "type" : "string",
             "description" : "A code of system. Sent with system.",
             "example" : "HP:0000118",
             "nullable" : true
+          },
+          "codeMapping" : {
+            "type" : "object",
+            "description" : "The code mapping an earlier answer reported in resolution.codeMapping: its id, or the whole value. The code is resolved under that mapping again, so the answer is the one recorded, or unavailable when the mapping is no longer held. A whole value names its release, so version may be omitted. Sent only with system and code.",
+            "nullable" : true,
+            "oneOf" : [ {
+              "type" : "string"
+            }, {
+              "$ref" : "#/components/schemas/ValueConstraintCodeMapping"
+            } ]
           },
           "system" : {
             "type" : "string",
