@@ -173,6 +173,9 @@ public class ArtifactsAndCategoriesAuthorizationMatrixTest {
             new FolderServerElement(), CedarResourceType.ELEMENT, "/template-elements", "element"),
         createSchemaArtifact(cedarConfig, user1Context, user1HomeId,
             new FolderServerField(), CedarResourceType.FIELD, "/template-fields", "field"),
+        createSchemaArtifact(cedarConfig, user1Context, user1HomeId,
+            new org.metadatacenter.model.folderserver.basic.FolderServerValueConstraint(),
+            CedarResourceType.VALUE_CONSTRAINT, "/value-constraints", "value constraint"),
         createInstanceArtifact(cedarConfig, user1Context, user1HomeId,
             "/template-instances", "instance"));
 
@@ -606,6 +609,35 @@ public class ArtifactsAndCategoriesAuthorizationMatrixTest {
         "the permitted category must not be attached when a later category fails preflight");
   }
 
+  @Test
+  public void valueConstraintClassificationChecksBothSidesBeforeChangingAnyLinks() throws Exception {
+    var categories = CedarDataServices.getInstance().getCategoryServiceSession(user1Context);
+    Artifact constraint = artifacts.stream().filter(a -> a.id().contains("/value-constraints/")).findFirst().orElseThrow();
+    var aid = CedarUntypedArtifactId.build(constraint.id());
+    var parent = categories.createCategory(rootCategoryId, "Constraint parent", "Classification test", null);
+    var child = categories.createCategory(parent.getResourceId(), "Constraint child", "Classification test", null);
+    var body = JsonMapper.STRICT_MAPPER.createObjectNode().put("artifactId", constraint.id());
+    var ids = body.putArray("categoryIds").add(parent.getId()).add(child.getId());
+    String permitted = body.toString();
+    ids.add(inaccessibleCategoryId.getId());
+    String mixed = body.toString();
+    String attach = "/command/attach-categories";
+    String detach = "/command/detach-categories";
+    Assertions.assertEquals(403, request("POST", attach, mixed, actors.get(OWNER)).statusCode());
+    Assertions.assertFalse(categories.getAttachedCategoryIds(aid).contains(parent.getResourceId()));
+    for (int i = 0; i < 2; i++) {
+      var attached = request("POST", attach, permitted, actors.get(OWNER));
+      Assertions.assertEquals(200, attached.statusCode(), attached.body());
+      Assertions.assertEquals(2, categories.getAttachedCategoryIds(aid).stream()
+          .filter(c -> c.equals(parent.getResourceId()) || c.equals(child.getResourceId())).count());
+    }
+    Assertions.assertEquals(403, request("POST", detach, mixed, actors.get(OWNER)).statusCode());
+    Assertions.assertTrue(categories.getAttachedCategoryIds(aid).contains(child.getResourceId()));
+    Assertions.assertEquals(200, request("POST", detach, permitted, actors.get(OWNER)).statusCode());
+    Assertions.assertFalse(categories.getAttachedCategoryIds(aid).contains(child.getResourceId()));
+    Assertions.assertFalse(categories.getAttachedCategoryIds(aid).contains(parent.getResourceId()));
+  }
+
   /**
    * One category attached and detached through the list commands.
    * Attaching is a graph MERGE, so attaching a second time leaves one attachment rather than failing.
@@ -724,12 +756,15 @@ public class ArtifactsAndCategoriesAuthorizationMatrixTest {
             new FolderServerElement(), CedarResourceType.ELEMENT, "/template-elements", "element"),
         createSchemaArtifact(cedarConfig, user1Context, folderId,
             new FolderServerField(), CedarResourceType.FIELD, "/template-fields", "field"),
+        createSchemaArtifact(cedarConfig, user1Context, folderId,
+            new org.metadatacenter.model.folderserver.basic.FolderServerValueConstraint(),
+            CedarResourceType.VALUE_CONSTRAINT, "/value-constraints", "value constraint"),
         createInstanceArtifact(cedarConfig, user1Context, folderId, "/template-instances", "instance"));
 
     var categories = CedarDataServices.getInstance().getCategoryServiceSession(user1Context);
     FolderServerCategory listed = categories.createCategory(rootCategoryId, "Extract Category",
         "Attached for theContentsExtractCarriesOnlyTheNamedFields", null);
-    Artifact tagged = listedArtifacts.get(3);
+    Artifact tagged = listedArtifacts.get(listedArtifacts.size() - 1);
     CedarUntypedArtifactId taggedId = CedarUntypedArtifactId.build(tagged.id());
     Assertions.assertTrue(categories.attachCategoryToArtifact(listed.getResourceId(), taggedId));
     String extractPath = "/folders/" + URLEncoder.encode(folderId.getId(), StandardCharsets.UTF_8)
@@ -741,7 +776,7 @@ public class ArtifactsAndCategoriesAuthorizationMatrixTest {
       Map<String, JsonNode> byId = new java.util.HashMap<>();
       JsonMapper.STRICT_MAPPER.readTree(response.body()).get("resources")
           .forEach(entry -> byId.put(entry.get("@id").asText(), entry));
-      Assertions.assertEquals(listedArtifacts.size(), byId.size(), "the folder holds only the four artifacts");
+      Assertions.assertEquals(listedArtifacts.size(), byId.size(), "the unfiltered folder holds all five artifact kinds");
       for (Artifact artifact : listedArtifacts) {
         JsonNode entry = byId.get(artifact.id());
         Assertions.assertNotNull(entry, "the extract should list the " + artifact.label() + ": " + response.body());
@@ -757,9 +792,18 @@ public class ArtifactsAndCategoriesAuthorizationMatrixTest {
       List<Artifact> sorted = listedArtifacts.stream()
           .sorted(java.util.Comparator.comparing(Artifact::name)).toList();
       String basePath = extractPath.substring(0, extractPath.indexOf('?'));
+      // Existing clients ask for exactly the four original types. Their pages must be unchanged.
+      String legacy = basePath + "?resource_types=template,element,field,instance&version=all&publication_status=all";
+      var originalKinds = request("GET", legacy, null, actors.get(OWNER));
+      Assertions.assertEquals(200, originalKinds.statusCode(), originalKinds.body());
+      JsonNode originalPage = JsonMapper.STRICT_MAPPER.readTree(originalKinds.body());
+      Assertions.assertEquals(4, originalPage.path("totalCount").asInt());
+      for (JsonNode entry : originalPage.path("resources")) {
+        Assertions.assertNotEquals("value-constraint", entry.path("resourceType").asText());
+      }
       for (boolean selectedFields : List.of(true, false)) {
         String pageUrl = "http://localhost:" + SERVER.getLocalPort() + basePath
-            + "?resource_types=template,element,field,instance&version=all&publication_status=all&sort=name&limit=1"
+            + "?resource_types=template,element,field,instance,value-constraint&version=all&publication_status=all&sort=name&limit=1"
             + (selectedFields ? "&field_names=schema%3Aname%2Ccategories" : "");
         int offset = 0;
         while (pageUrl != null) {
@@ -780,7 +824,7 @@ public class ArtifactsAndCategoriesAuthorizationMatrixTest {
             Assertions.assertEquals("name", query.get("sort"));
             Assertions.assertEquals("all", query.get("version"));
             Assertions.assertEquals("all", query.get("publication_status"));
-            Assertions.assertEquals(java.util.Set.of("template", "element", "field", "instance"),
+            Assertions.assertEquals(java.util.Set.of("template", "element", "field", "instance", "value-constraint"),
                 java.util.Set.of(query.get("resource_types").split(",")));
             readExtractPage(uri.toString(), sorted, Integer.parseInt(query.getOrDefault("offset", "0")),
                 selectedFields, tagged.id(), listed.getId());

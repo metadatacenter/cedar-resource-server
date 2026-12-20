@@ -1,6 +1,5 @@
 package org.metadatacenter.cedar.resource.resources;
 
-import com.fasterxml.jackson.core.type.TypeReference;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -215,8 +214,14 @@ public final class RecursiveFolderResource extends AbstractResourceServerResourc
           }
         }
         boolean readable = permissions.userHasCapability(id, ResourceCapability.READ_RESOURCE);
-        boolean deletable = permissions.userHasCapability(id, ResourceCapability.DELETE_RESOURCE)
-            && c.requireCedarUser().has(deletePermission(node.getType()));
+        // A type with no delete permission here is never deletable. The plan then refuses it as an
+        // unknown type, before anything is deleted, rather than failing the request.
+        CedarPermission deletePermission = deletePermission(node.getType());
+        boolean deletable = deletePermission != null
+            && permissions.userHasCapability(id, ResourceCapability.DELETE_RESOURCE)
+            && c.requireCedarUser().has(deletePermission)
+            && (node.getType() != CedarResourceType.VALUE_CONSTRAINT
+                || cedarConfig.getValueConstraintFeatures().isDefinitionWrites());
         String previousVersion = node instanceof FolderServerSchemaArtifact version && version.getPreviousVersion() != null
             ? version.getPreviousVersion().getId() : null;
         return new Entry(node.getId(), node.getName(), node.getType().getValue(), parent, index,
@@ -226,17 +231,11 @@ public final class RecursiveFolderResource extends AbstractResourceServerResourc
         requireOwner(permissions, root);
         List<Entry> entries = new ArrayList<>();
         for (FileSystemResource node : nodes()) entries.add(entry(node, true));
-        List<String> templates = entries.stream().filter(e -> e.type().equals("template")).map(Entry::id).toList();
         Map<String, List<String>> references = new TreeMap<>();
-        // Bound each internal request without truncating the inventory of a large tree.
-        for (int offset = 0; offset < templates.size(); offset += 1000) {
-          String url = cedarConfig.getServers().getArtifact().getBase().replaceAll("/$", "") + "/templates/deletion-references";
-          try (var response = new ArtifactServiceClient(cedarConfig).post(url, c, JsonMapper.STRICT_MAPPER.writeValueAsString(templates.subList(offset, Math.min(offset + 1000, templates.size())).stream().map(linkedDataUtil::resourceRequestId).toList()))) {
-            String body = EntityUtils.toString(response.getEntity());
-            if (response.getCode() != 200) throw new IllegalStateException("Template references could not be checked");
-            references.putAll(JsonMapper.STRICT_MAPPER.readValue(body, new TypeReference<Map<String, List<String>>>() {}));
-          }
-        }
+        collectReferences(entries.stream().filter(e -> e.type().equals("template")).map(Entry::id).toList(),
+            "templates", references);
+        collectReferences(entries.stream().filter(e -> RecursiveFolderDeletion.VALUE_CONSTRAINT.equals(e.type()) && e.deletable())
+            .map(Entry::id).toList(), "value-constraints", references);
         // Detect changes during the scan too, rather than presenting a mix of two different trees.
         Map<String, Entry> checked = new HashMap<>();
         for (FileSystemResource node : nodes()) checked.put(node.getId(), entry(node, false));
@@ -245,6 +244,78 @@ public final class RecursiveFolderResource extends AbstractResourceServerResourc
         requireOwner(permissions, root);
         return new Inventory(entries, references);
       }
+      @Override public Map<String, OutsideInstance> readableOutsideInstances(Set<String> ids) {
+        return resolveReadableOutsideInstances(folders, permissions, ids);
+      }
+      // An omitted target must never be mistaken for an empty list of referrers. Only add the
+      // exact keys requested in this batch, so one service cannot certify a different type.
+      private void collectReferences(List<String> targets, String collection, Map<String, List<String>> references) {
+        if (targets.isEmpty()) return;
+        String url = cedarConfig.getServers().getArtifact().getBase().replaceAll("/$", "")
+            + "/" + collection + "/deletion-references";
+        for (int offset = 0; offset < targets.size(); offset += 1000) {
+          List<String> batch = targets.subList(offset, Math.min(offset + 1000, targets.size()));
+          try {
+            String request = JsonMapper.STRICT_MAPPER.writeValueAsString(
+                batch.stream().map(linkedDataUtil::resourceRequestId).toList());
+            try (var response = new ArtifactServiceClient(cedarConfig).post(url, c, request,
+                org.metadatacenter.util.http.HttpTimeouts.BATCH)) {
+              if (response.getCode() != 200 || response.getEntity() == null)
+                throw new IllegalStateException("Reference check failed");
+              var results = JsonMapper.STRICT_MAPPER.readTree(EntityUtils.toString(response.getEntity()));
+              if (results == null || !results.isObject() || results.size() != batch.size())
+                throw new IllegalStateException("Incomplete reference inventory");
+              for (String target : batch) {
+                var ids = results.path(target);
+                if (!ids.isArray()) throw new IllegalStateException("Missing reference inventory");
+                List<String> referrers = new ArrayList<>();
+                for (var id : ids) {
+                  if (!id.isTextual() || id.textValue().isBlank())
+                    throw new IllegalStateException("Invalid reference inventory");
+                  referrers.add(id.textValue());
+                }
+                references.put(target, referrers);
+              }
+            }
+          } catch (Exception e) {
+            throw new IllegalStateException("Artifact references could not be fully checked", e);
+          }
+        }
+      }
+      @Override public Reservation reserveConstraints(List<String> ids) {
+        UUID operation = UUID.randomUUID();
+        Reservation release = () -> {
+          try {
+            reservation(operation, List.of(), true);
+          } catch (Exception e) {
+            // Cleanup failure must not disguise the outcome of a completed or partial deletion.
+            org.slf4j.LoggerFactory.getLogger(RecursiveFolderResource.class)
+                .warn("Deletion reservations could not be released and will expire", e);
+          }
+        };
+        try {
+          for (int offset = 0; offset < ids.size(); offset += 1000) {
+            reservation(operation, ids.subList(offset, Math.min(offset + 1000, ids.size())), false);
+          }
+          return release;
+        } catch (Exception e) {
+          release.close();
+          throw new IllegalStateException("Unable to reserve all value constraints", e);
+        }
+      }
+
+      private void reservation(UUID operation, List<String> ids, boolean release) throws Exception {
+        String url = cedarConfig.getServers().getArtifact().getBase().replaceAll("/$", "")
+            + "/value-constraints/deletion-reservations";
+        String body = JsonMapper.STRICT_MAPPER.writeValueAsString(
+            Map.of("operation", operation.toString(), "ids", ids, "release", release));
+        try (var response = new ArtifactServiceClient(cedarConfig).post(url, c, body,
+            org.metadatacenter.util.http.HttpTimeouts.BATCH)) {
+          EntityUtils.consume(response.getEntity());
+          if (response.getCode() != 204) throw new IllegalStateException("Deletion reservation refused");
+        }
+      }
+
       @Override public Step delete(Entry expected) throws Exception {
         // A transfer must revoke the former owner's recursive operation, even if editor access remains.
         if (!permissions.userIsOwnerOfResource(CedarFolderId.build(root)))
@@ -253,6 +324,9 @@ public final class RecursiveFolderResource extends AbstractResourceServerResourc
         if (expectedType == null) {
           throw new IllegalStateException("The entry " + expected.id() + " has the unknown type " + expected.type());
         }
+        if (expectedType == CedarResourceType.VALUE_CONSTRAINT
+            && !cedarConfig.getValueConstraintFeatures().isDefinitionWrites())
+          return new Step(false, Reason.ARTIFACT_REFUSED);
         var id = filesystemResourceId(expected.id(), expectedType);
         var node = folders.findResourceById(id);
         if (node == null || folders.findNodePathExtract(node).stream().noneMatch(p -> p.getId().equals(root))
@@ -272,19 +346,70 @@ public final class RecursiveFolderResource extends AbstractResourceServerResourc
       }
     }, c.requireCedarUser().getId(), root);
   }
+  static Map<String, OutsideInstance> resolveReadableOutsideInstances(
+      FolderServiceSession folders,
+      ResourcePermissionServiceSession permissions,
+      Collection<String> ids) {
+    Map<String, OutsideInstance> readable = new HashMap<>();
+    for (String refId : ids) {
+      if (refId == null || refId.isBlank()) continue;
+      CedarTemplateInstanceId instanceId;
+      try {
+        instanceId = CedarTemplateInstanceId.build(refId);
+      } catch (IllegalArgumentException e) {
+        continue;
+      }
+      if (instanceId == null || !permissions.userHasCapability(instanceId, ResourceCapability.READ_RESOURCE)) {
+        continue;
+      }
+      FolderServerArtifact node = folders.findArtifactById(instanceId);
+      if (node == null) continue;
+      String parentId = null;
+      String parentName = null;
+      var path = folders.findNodePathExtract(node);
+      if (path != null) {
+        int index = -1;
+        for (int i = 0; i < path.size(); i++) {
+          if (node.getId().equals(path.get(i).getId())) {
+            index = i;
+            break;
+          }
+        }
+        if (index > 0) {
+          var parent = path.get(index - 1);
+          if (parent.getId() != null && !parent.getId().isBlank()) {
+            CedarFolderId parentFolderId = CedarFolderId.build(parent.getId());
+            if (parentFolderId != null
+                && permissions.userHasCapability(parentFolderId, ResourceCapability.READ_RESOURCE)) {
+              parentId = parent.getId();
+              parentName = parent.getName() == null ? "" : parent.getName();
+            }
+          }
+        }
+      }
+      readable.put(refId, new OutsideInstance(
+          node.getId(),
+          node.getName() == null ? "" : node.getName(),
+          parentId,
+          parentName));
+    }
+    return readable;
+  }
   private static boolean sameGraph(Entry a, @Nullable Entry b) {
     return b != null && a.id().equals(b.id()) && a.type().equals(b.type()) && a.parentId().equals(b.parentId())
         && a.graphRevision() == b.graphRevision() && a.readable() == b.readable() && a.deletable() == b.deletable()
         && a.protectedFolder() == b.protectedFolder();
   }
-  private static CedarPermission deletePermission(CedarResourceType type) {
+  /** The permission that deleting a resource of a type requires, or null for a type this operation does not know. */
+  private static @Nullable CedarPermission deletePermission(CedarResourceType type) {
     return switch (type) {
       case FOLDER -> CedarPermission.FOLDER_DELETE;
       case TEMPLATE -> CedarPermission.TEMPLATE_DELETE;
       case ELEMENT -> CedarPermission.TEMPLATE_ELEMENT_DELETE;
       case FIELD -> CedarPermission.TEMPLATE_FIELD_DELETE;
       case INSTANCE -> CedarPermission.TEMPLATE_INSTANCE_DELETE;
-      default -> throw new IllegalArgumentException("Unsupported resource type");
+      case VALUE_CONSTRAINT -> CedarPermission.VALUE_CONSTRAINT_DELETE;
+      default -> null;
     };
   }
 }

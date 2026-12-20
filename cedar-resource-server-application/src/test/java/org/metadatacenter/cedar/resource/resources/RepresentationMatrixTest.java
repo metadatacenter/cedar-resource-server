@@ -332,6 +332,51 @@ public class RepresentationMatrixTest {
     }
   }
 
+  static Stream<Arguments> conditionalReads() {
+    List<Arguments> cases = new ArrayList<>();
+    for (CedarResourceType kind : KINDS) {
+      for (String accept : List.of("application/json", "application/yaml")) {
+        cases.add(Arguments.of(kind.getValue(), accept));
+      }
+    }
+    cases.add(Arguments.of(CedarResourceType.INSTANCE.getValue(), "application/n-quads"));
+    return cases.stream();
+  }
+
+  /**
+   * A GET of a template, element, field or instance answers 304 when If-None-Match names the tag of the
+   * representation it would serve, or any tag with {@code *}, as a value constraint's GET and every download do.
+   * A tag of an earlier revision or of another representation answers with the representation.
+   */
+  @ParameterizedTest(name = "a {0} read as {1}")
+  @MethodSource("conditionalReads")
+  public void aReadNamingTheCurrentTagAnswersNotModified(String kindName, String accept) throws Exception {
+    CedarResourceType kind = CedarResourceType.forValue(kindName);
+    String id = FIXTURES.get(kind).get(Stored.READABLE);
+    String path = "/" + kind.getPrefix() + "/" + encode(id);
+
+    HttpResponse<String> first = TestHttpClient.send(request(path).header("Accept", accept).GET().build());
+    Assertions.assertEquals(200, first.statusCode(), first.body());
+    String tag = first.headers().firstValue("ETag").orElseThrow();
+
+    for (String match : List.of(tag, "*", "\"0\", " + tag)) {
+      HttpResponse<String> unchanged = TestHttpClient.send(request(path).header("Accept", accept)
+          .header("If-None-Match", match).GET().build());
+      Assertions.assertEquals(304, unchanged.statusCode(), match + ": " + unchanged.body());
+      Assertions.assertEquals("", unchanged.body(), "a 304 carries no body");
+      Assertions.assertEquals(tag, unchanged.headers().firstValue("ETag").orElse(null));
+      Assertions.assertTrue(unchanged.headers().allValues("Vary").stream().anyMatch(vary -> vary.contains("Accept")));
+    }
+    String other = "application/json".equals(accept) ? "\"" + REVISIONS.get(id) + "-yaml\""
+        : "\"" + REVISIONS.get(id) + "\"";
+    for (String stale : List.of("\"0\"", other)) {
+      HttpResponse<String> changed = TestHttpClient.send(request(path).header("Accept", accept)
+          .header("If-None-Match", stale).GET().build());
+      Assertions.assertEquals(200, changed.statusCode(), stale + ": " + changed.body());
+      Assertions.assertEquals(first.body(), changed.body());
+    }
+  }
+
   /**
    * A read asks for the full or the compact YAML, and each is the form it names of the stored document.
    * The compact form of a schema artifact leaves out the keys the system records, so it is not the full

@@ -33,8 +33,9 @@ public class CreateDraftArtifactRequest {
   private @Nullable String newFolderName;
 
   @Schema(name = "draftId", description = "The full identifier the draft is to have, in the source artifact's "
-      + "collection. Optional. A caller that may lose the answer chooses it, so that it can read the outcome by "
-      + "it rather than draft again: a repeat finds the identifier taken and answers 412. Example: "
+      + "collection, for a template, element, field or value constraint. Optional. A caller that may lose the "
+      + "answer chooses it, so that it can read the outcome by it rather than draft again: a repeat finds the "
+      + "identifier taken and answers 409. Example: "
       + "https://repo.metadatacenter.org/templates/8bc64ab5-df6b-48c8-8c61-6c016245918e. Without it, the "
       + "server chooses one.")
   private @Nullable String draftId;

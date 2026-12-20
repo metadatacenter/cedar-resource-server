@@ -3,7 +3,7 @@
   "info" : {
     "description" : "Better Metadata - Better Science\n\nFolders and artifacts use type-qualified selectors: `folders/<uuid>`, `templates/<uuid>`,\n`template-elements/<uuid>`, `template-fields/<uuid>`, or `template-instances/<uuid>`.\nTyped routes include the type once, for example `/templates/<uuid>`. Query parameters and\ncommand-body selectors retain the type, including folder parameters. Percent-encoded full\nIRIs remain accepted for compatibility. Stored document identities and references remain\nfull IRIs; legacy repository hosts must remain absolute until their data is migrated.\n\nMutable resources use strong ETags for optimistic concurrency. Read the resource (or its\npermissions) and send the returned ETag in `If-Match` when replacing or deleting it. A missing\nrequired precondition returns 428; a stale or malformed validator returns 412. `If-Match: *`\naccepts whichever revision currently exists and therefore deliberately gives up lost-update\nprotection. Comma-separated strong validators are also accepted. Representation suffixes such\nas `\"7-json\"`, `\"7-yaml\"`, and `\"7-resource-record\"` identify different bytes of the same\nstored revision and are valid write preconditions.\n\nListings page by `limit` and `offset`. The limit defaults to 100 and may be at most 500; a\nlarger one is refused with 400. Each page carries `totalCount`, `currentOffset` and `paging`,\nthe links to the first, previous, next and last pages, keyed by relation. A relation with no\npage is absent.\n\n`/search-deep` with `continuation` is the exception. It is a walk through one snapshot of the\nsearch index rather than an offset-paged listing. Pass `continuation=start` for the first page,\nthen the `continuation` each answer carries, until an answer carries none. Its `paging` holds\nonly `first` and `next`, and the `next` link carries the continuation rather than an offset.\n\nSee the [CEDAR REST APIs guide](https://metadatacenter.readthedocs.io/en/latest/developer-guide/cedar-rest-apis/)\nfor authentication, request examples, and complete ETag guidance.\n",
     "title" : "CEDAR Resource Server API",
-    "version" : "3.0.9"
+    "version" : "3.0.10"
   },
   "tags" : [ {
     "name" : "Templates"
@@ -42,15 +42,22 @@
     },
     "/artifact-conversions" : {
       "post" : {
-        "description" : "Convert the resource supplied in the request body to the requested output format.",
+        "description" : "Convert the resource supplied in the request body to the requested output format. Nothing is stored. A standalone value constraint can be sent as JSON, or as YAML in the full or minimal form; the compact form is refused. It is read with the same rules as a create and can be converted to JSON-LD, JSON, or full or compact YAML, chosen by format and compact, or by the Accept header when format is absent. It has no RDF form. Conversion of a supplied definition requires authentication. A field, element or template that holds a value-constraint binding is converted only when every binding identifies a published revision the caller can read, at exactly the stated version, and its effective rules match that revision. A missing and an unreadable revision are refused alike. A verified JSON schema with bindings also supports full or compact YAML output. Any other artifact is converted as before and must be JSON.",
         "operationId" : "convertResource",
         "parameters" : [ {
-          "description" : "Output format type to display the content of the template instance. The allowed values are: 'jsonld', 'json', 'rdf-nquad'",
+          "description" : "Output format. The allowed values are: 'jsonld', 'json', 'rdf-nquad', and 'yaml' for a value constraint or a bound schema. A value constraint has no 'rdf-nquad' form.",
           "in" : "query",
           "name" : "format",
           "schema" : {
             "type" : "string",
-            "enum" : [ "jsonld", "json", "rdf-nquad" ]
+            "enum" : [ "jsonld", "json", "rdf-nquad", "yaml" ]
+          }
+        }, {
+          "description" : "Produce compact YAML for a value constraint or bound schema. Requires YAML output.",
+          "in" : "query",
+          "name" : "compact",
+          "schema" : {
+            "type" : "boolean"
           }
         } ],
         "requestBody" : {
@@ -59,9 +66,21 @@
               "schema" : {
                 "$ref" : "#/components/schemas/ArtifactDocument"
               }
+            },
+            "application/x-yaml" : {
+              "schema" : {
+                "type" : "string",
+                "description" : "A value constraint in the full or minimal YAML form."
+              }
+            },
+            "application/yaml" : {
+              "schema" : {
+                "type" : "string",
+                "description" : "A value constraint in the full or minimal YAML form."
+              }
             }
           },
-          "description" : "The artifact to convert",
+          "description" : "The artifact to convert. YAML is accepted only for a value constraint.",
           "required" : true
         },
         "responses" : {
@@ -77,6 +96,18 @@
                   "type" : "string",
                   "description" : "The artifact as RDF N-Quads, one statement per line."
                 }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "type" : "string",
+                  "description" : "A value constraint in the full or compact YAML form."
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "type" : "string",
+                  "description" : "A value constraint in the full or compact YAML form."
+                }
               }
             },
             "description" : "The converted artifact, in the requested format"
@@ -87,13 +118,33 @@
                 "schema" : {
                   "$ref" : "#/components/schemas/CedarError"
                 }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
               }
             },
-            "description" : "Bad request"
+            "description" : "Bad request, an invalid value constraint or binding, or compact requested without YAML. A value-constraint refusal names its errorReasonKey and, where known, the path of the offending key"
           },
           "401" : {
             "content" : {
               "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/CedarError"
                 }
@@ -107,9 +158,19 @@
                 "schema" : {
                   "$ref" : "#/components/schemas/CedarError"
                 }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
               }
             },
-            "description" : "Forbidden"
+            "description" : "Forbidden, a referenced value constraint is missing or not readable, or binding resolution is disabled on this deployment"
           },
           "404" : {
             "content" : {
@@ -117,9 +178,39 @@
                 "schema" : {
                   "$ref" : "#/components/schemas/CedarError"
                 }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
               }
             },
             "description" : "Not found"
+          },
+          "406" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "The requested representation is not available, such as RDF for a value constraint"
           },
           "415" : {
             "content" : {
@@ -127,9 +218,19 @@
                 "schema" : {
                   "$ref" : "#/components/schemas/CedarError"
                 }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
               }
             },
-            "description" : "Unsupported media type"
+            "description" : "Unsupported media type, or a YAML body that is not a value constraint"
           },
           "500" : {
             "content" : {
@@ -137,9 +238,39 @@
                 "schema" : {
                   "$ref" : "#/components/schemas/CedarError"
                 }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
               }
             },
             "description" : "Internal server error"
+          },
+          "503" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "A referenced value constraint could not be verified; the request can be retried"
           }
         },
         "security" : [ {
@@ -151,16 +282,16 @@
     },
     "/artifact-validations/{resource_type}" : {
       "post" : {
-        "description" : "Validate CEDAR resources (i.e., templates, elements, fields and instances) against the CEDAR meta-model. To use this service you will need to append the resource text in the request body as the payload. However, in the case of validating the template instance, you have an additional option to include the template text by organizing them as follows: { \"schema\": <template text>, \"instance\": <instance text> }. Raw JSON-LD instances preserve ordinary fields named instance or schema; only the surrounding composite object treats these names as wrapper keys. The validation service returns a JSON report with canSave, isValid, findings, warnings and errors. A completed validation returns 200 whether or not the artifact is valid; inspect the report to decide whether to save.",
+        "description" : "Validate CEDAR resources (i.e., templates, elements, fields, instances and value constraints) against the CEDAR meta-model. Nothing is stored. To use this service you will need to append the resource text in the request body as the payload. However, in the case of validating the template instance, you have an additional option to include the template text by organizing them as follows: { \"schema\": <template text>, \"instance\": <instance text> }. Raw JSON-LD instances preserve ordinary fields named instance or schema; only the surrounding composite object treats these names as wrapper keys. The validation service returns a JSON report with canSave, isValid, findings, warnings and errors. A completed validation returns 200 whether or not the artifact is valid; inspect the report to decide whether to save. A value constraint can be sent as JSON, or as YAML in the full or minimal form. The compact YAML form is refused. A value constraint is checked as its create would be, so a report that it can be saved means a create would store it: while the deployment disables composition, a definition stating an intersection, a reference or an exclusion is refused with 403 (compositionDisabled), and every reference operand must identify a published coded revision the caller can read, at exactly the stated version, without a cycle. A field, element or template that holds a value-constraint binding is checked as a new use would be: every binding must identify a published revision the caller can read, at exactly the stated version. A missing and an unreadable revision are refused alike, before anything is validated.",
         "operationId" : "validateResource",
         "parameters" : [ {
-          "description" : "The type of CEDAR resource. The allowed values are: 'field', 'element', 'template', 'instance'",
+          "description" : "The type of CEDAR resource. The allowed values are: 'field', 'element', 'template', 'instance', 'value-constraint'",
           "in" : "path",
           "name" : "resource_type",
           "required" : true,
           "schema" : {
             "type" : "string",
-            "enum" : [ "template", "element", "field", "instance" ]
+            "enum" : [ "template", "element", "field", "instance", "value-constraint" ]
           }
         } ],
         "requestBody" : {
@@ -203,7 +334,7 @@
                 }
               }
             },
-            "description" : "Bad request"
+            "description" : "Bad request, or a body or binding that can not be read. A value-constraint refusal names its errorReasonKey and, where known, the path of the offending key"
           },
           "401" : {
             "content" : {
@@ -223,7 +354,7 @@
                 }
               }
             },
-            "description" : "Forbidden"
+            "description" : "Forbidden, a referenced value constraint is missing or not readable, binding resolution is disabled on this deployment, or composition is disabled and a value constraint states a composite rule (compositionDisabled)"
           },
           "404" : {
             "content" : {
@@ -254,6 +385,16 @@
               }
             },
             "description" : "Internal server error"
+          },
+          "503" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "A referenced value constraint could not be verified; the request can be retried"
           }
         },
         "security" : [ {
@@ -1522,7 +1663,7 @@
     },
     "/command/copy-artifact-to-folder" : {
       "post" : {
-        "description" : "Copy artifact to a given folder. A copy of the given artifact will be created in the given folder, with a new name. Only artifacts (fields, elements, templates, instances) can be copied. The caller may choose the copy's identifier in copyId; an identifier already in use is refused with 409 before anything is written, so repeating a copy whose answer was lost cannot make a second one.",
+        "description" : "Copy an artifact to a folder. A value constraint starts a separate draft series at 0.0.1. A bound schema requires read access to each source revision. A copy is created in the given folder, with a new name. Only artifacts (fields, elements, templates, instances, value constraints) can be copied. The caller may choose the copy's identifier in copyId; an identifier already in use is refused with 409 before anything is written, so repeating a copy whose answer was lost cannot make a second one.",
         "operationId" : "copyResourceToFolder",
         "requestBody" : {
           "content" : {
@@ -1645,7 +1786,7 @@
     },
     "/command/create-draft-artifact" : {
       "post" : {
-        "description" : "Create draft artifact out of a published artifact. A new artifact will be created in the supplied folder. The version of the new artifact must be set, and must follow the current published version. The sharing settings of the old artifact can be copied over to the new artifact. The caller may choose the draft's identifier in draftId; an identifier already in use is refused with 409 before anything is written, so repeating a request whose answer was lost cannot make a second draft.",
+        "description" : "Create draft artifact out of a published artifact. A new artifact will be created in the supplied folder. The version of the new artifact must be set, and must follow the current published version. The sharing settings of the old artifact can be copied over to the new artifact. The caller may choose the draft's identifier in draftId, for a template, element, field or value constraint alike; an identifier already in use is refused with 409 before anything is written, so repeating a request whose answer was lost cannot make a second draft, and the caller reads the identifier to learn the outcome. A published revision has at most one successor draft: a second is refused with 409.",
         "operationId" : "createDraftArtifact",
         "requestBody" : {
           "content" : {
@@ -1670,7 +1811,7 @@
             "description" : "The draft artifact",
             "headers" : {
               "Location" : {
-                "description" : "Canonical resource-server read URL of the new template, element or field draft. Identifiers are URL-encoded as needed.",
+                "description" : "Canonical resource-server read URL of the new template, element, field or value-constraint draft. Identifiers are URL-encoded as needed.",
                 "schema" : {
                   "type" : "string"
                 },
@@ -1726,7 +1867,7 @@
                 }
               }
             },
-            "description" : "The identifier in draftId already names an artifact; nothing was written"
+            "description" : "The identifier in draftId already names an artifact, or the published revision already has a successor; nothing was written"
           },
           "415" : {
             "content" : {
@@ -2945,14 +3086,14 @@
             "type" : "string"
           }
         }, {
-          "description" : "Resource types as comma separated values. The allowed values are: 'folder', 'field', 'element', 'template', 'instance'",
+          "description" : "Resource types as comma separated values. The allowed values are: 'folder', 'field', 'element', 'template', 'instance', 'value-constraint'",
           "in" : "query",
           "name" : "resource_types",
           "schema" : {
             "type" : "string"
           }
         }, {
-          "description" : "Version selector. It is only handled for template-fields, template-elements and templates. The allowed values are: 'latest', 'latest-by-status', 'all'",
+          "description" : "Version selector. It is only handled for template-fields, template-elements, value constraints and templates. The allowed values are: 'latest', 'latest-by-status', 'all'",
           "in" : "query",
           "name" : "version",
           "schema" : {
@@ -2960,7 +3101,7 @@
             "enum" : [ "latest", "latest-by-status", "all" ]
           }
         }, {
-          "description" : "Publication status selector. It is only handled for template-fields, template-elements and templates. The allowed values are: 'bibo:draft', 'bibo:published', 'all'",
+          "description" : "Publication status selector. It is only handled for template-fields, template-elements, value constraints and templates. The allowed values are: 'bibo:draft', 'bibo:published', 'all'",
           "in" : "query",
           "name" : "publication_status",
           "schema" : {
@@ -3094,14 +3235,14 @@
             "type" : "string"
           }
         }, {
-          "description" : "Resource types as comma separated values. The allowed values are: 'folder', 'field', 'element', 'template', 'instance'",
+          "description" : "Resource types as comma separated values. The allowed values are: 'folder', 'field', 'element', 'template', 'instance', 'value-constraint'",
           "in" : "query",
           "name" : "resource_types",
           "schema" : {
             "type" : "string"
           }
         }, {
-          "description" : "Version selector. It is only handled for template-fields, template-elements and templates. The allowed values are: 'latest', 'latest-by-status', 'all'",
+          "description" : "Version selector. It is only handled for template-fields, template-elements, value constraints and templates. The allowed values are: 'latest', 'latest-by-status', 'all'",
           "in" : "query",
           "name" : "version",
           "schema" : {
@@ -3109,7 +3250,7 @@
             "enum" : [ "latest", "latest-by-status", "all" ]
           }
         }, {
-          "description" : "Publication status selector. It is only handled for template-fields, template-elements and templates. The allowed values are: 'bibo:draft', 'bibo:published', 'all'",
+          "description" : "Publication status selector. It is only handled for template-fields, template-elements, value constraints and templates. The allowed values are: 'bibo:draft', 'bibo:published', 'all'",
           "in" : "query",
           "name" : "publication_status",
           "schema" : {
@@ -4578,7 +4719,7 @@
     },
     "/open/folders/{id}" : {
       "get" : {
-        "description" : "Return a caller-independent public projection of what an open folder holds. A folder is listed when it is open itself or when a folder above it is, and opening a folder makes its whole subtree readable here. The breadcrumb carries ancestor names only. A child summary carries its identifier, type and name, and for a field, element or template also its version and publication status. No ACL, provenance, timestamp, DOI or caller-specific permission is returned. User credentials never broaden access. Openness is checked before any parameter, so a private folder answers 401 whatever the request asks for.",
+        "description" : "Return a caller-independent public projection of what an open folder holds. A folder is listed when it is open itself or when a folder above it is, and opening a folder makes its whole subtree readable here. The breadcrumb carries ancestor names only. A child summary carries its identifier, type and name, and for a field, element, template or value constraint also its version and publication status. No ACL, provenance, timestamp, DOI or caller-specific permission is returned. User credentials never broaden access. Openness is checked before any parameter, so a private folder answers 401 whatever the request asks for.",
         "operationId" : "folder",
         "parameters" : [ {
           "description" : "Folder identifier: the bare identifier or the percent-encoded full IRI.",
@@ -4589,14 +4730,14 @@
             "type" : "string"
           }
         }, {
-          "description" : "Comma-separated resource types to include, in place of all of them: 'folder', 'field', 'element', 'template', 'instance'.",
+          "description" : "Comma-separated resource types to include, in place of all of them: 'folder', 'field', 'element', 'template', 'instance', 'value-constraint'.",
           "in" : "query",
           "name" : "resource_types",
           "schema" : {
             "type" : "string"
           }
         }, {
-          "description" : "Which versions of fields, elements and templates to include: 'latest', 'latest-by-status' or 'all'.",
+          "description" : "Which versions of fields, elements, templates and value constraints to include: 'latest', 'latest-by-status' or 'all'.",
           "in" : "query",
           "name" : "version",
           "schema" : {
@@ -4604,7 +4745,7 @@
             "enum" : [ "latest", "latest-by-status", "all" ]
           }
         }, {
-          "description" : "Publication status of fields, elements and templates to include: 'bibo:draft', 'bibo:published' or 'all'.",
+          "description" : "Publication status of fields, elements, templates and value constraints to include: 'bibo:draft', 'bibo:published' or 'all'.",
           "in" : "query",
           "name" : "publication_status",
           "schema" : {
@@ -4928,6 +5069,254 @@
         "tags" : [ "Open artifacts" ]
       }
     },
+    "/open/value-constraints/{id}" : {
+      "get" : {
+        "description" : "User credentials never broaden access.",
+        "operationId" : "valueConstraint",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ValueConstraintDocument"
+                }
+              }
+            },
+            "description" : "The open artifact as JSON"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "The artifact or folder is private, and so is every folder above it"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "The artifact or folder does not exist"
+          },
+          "503" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "A required backend is unavailable"
+          }
+        },
+        "summary" : "Read an open value constraint anonymously",
+        "tags" : [ "Open artifacts" ]
+      }
+    },
+    "/open/value-constraints/{id}/download" : {
+      "get" : {
+        "description" : "User credentials never broaden access.",
+        "operationId" : "downloadValueConstraint",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ValueConstraintDocument"
+                }
+              }
+            },
+            "description" : "The open artifact as JSON"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "The artifact or folder is private, and so is every folder above it"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "The artifact or folder does not exist"
+          },
+          "503" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "A required backend is unavailable"
+          }
+        },
+        "summary" : "Download an open value constraint anonymously",
+        "tags" : [ "Open artifacts" ]
+      }
+    },
+    "/open/value-constraints/{id}/expand" : {
+      "get" : {
+        "description" : "Expand an open coded value constraint, whose datatype is iri, into one page of the terms it admits. Openness is decided exactly as for reading the value constraint, before any parameter is read, and user credentials never broaden it. Every reference the value constraint states, at any depth, is resolved as the exact published revision it identifies, whether or not that revision is open. The answer holds only terms, never the identity or metadata of a dependency. The terminology server evaluates the rules from local terminology snapshots alone, and its answer is returned unchanged and never cached.",
+        "operationId" : "expandOpenValueConstraint",
+        "parameters" : [ {
+          "description" : "Value constraint identifier: the bare identifier or the percent-encoded full IRI.",
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "description" : "Keeps only the terms whose displayed label, IRI or code contains this text, ignoring case.",
+          "in" : "query",
+          "name" : "filter",
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "description" : "The most members to return, from 1 to 200. Defaults to 50.",
+          "in" : "query",
+          "name" : "limit",
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64",
+            "default" : 50,
+            "maximum" : 200,
+            "minimum" : 1
+          }
+        }, {
+          "description" : "Another name for limit, from 1 to 200. A request that sends both must give them the same value.",
+          "in" : "query",
+          "name" : "count",
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64",
+            "maximum" : 200,
+            "minimum" : 1
+          }
+        }, {
+          "description" : "How many members of the ordered expansion to skip. Defaults to 0.",
+          "in" : "query",
+          "name" : "offset",
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64",
+            "default" : 0,
+            "minimum" : 0
+          }
+        }, {
+          "description" : "Leaves out every term its source marks obsolete. It only narrows what the value constraint admits. Defaults to false.",
+          "in" : "query",
+          "name" : "activeOnly",
+          "schema" : {
+            "type" : "boolean",
+            "default" : false
+          }
+        }, {
+          "description" : "A BCP-47 language tag, such as fr. Each member displays its label in that language when its release holds one.",
+          "in" : "query",
+          "name" : "lang",
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ValueConstraintExpansion"
+                }
+              }
+            },
+            "description" : "One page of the expansion, or why it is unavailable"
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "The value constraint is open, and it is not coded, a reference it states does not resolve, limit, count or offset is not an integer, activeOnly is not true or false, limit or count is outside 1 to 200, limit and count differ, offset is negative, or lang is malformed. A closed value constraint answers 401 whatever its parameters."
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "The artifact or folder is private, and so is every folder above it"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "A revision the value constraint references is not available"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "The artifact or folder does not exist"
+          },
+          "503" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "A required backend is unavailable"
+          }
+        },
+        "summary" : "List the terms an open coded value constraint admits, anonymously",
+        "tags" : [ "Open artifacts" ]
+      }
+    },
     "/search" : {
       "get" : {
         "description" : "Search resources using different criteria. All of the parameters are optional, but you need to provide at least one search criteria. The parameters can be combined, but not all of the combinations will work. You can see the type of the executed search in the response body.",
@@ -4947,14 +5336,14 @@
             "type" : "string"
           }
         }, {
-          "description" : "Resource types as comma separated values. The allowed values are: 'folder', 'field', 'element', 'template', 'instance'",
+          "description" : "Resource types as comma separated values. The allowed values are: 'folder', 'field', 'element', 'template', 'instance', 'value-constraint'",
           "in" : "query",
           "name" : "resource_types",
           "schema" : {
             "type" : "string"
           }
         }, {
-          "description" : "Version selector. It is only handled for template-fields, template-elements and templates. The allowed values are: 'latest', 'latest-by-status', 'all'",
+          "description" : "Version selector. It is only handled for template-fields, template-elements, value constraints and templates. The allowed values are: 'latest', 'latest-by-status', 'all'",
           "in" : "query",
           "name" : "version",
           "schema" : {
@@ -4962,7 +5351,7 @@
             "enum" : [ "latest", "latest-by-status", "all" ]
           }
         }, {
-          "description" : "Publication status selector. It is only handled for template-fields, template-elements and templates. The allowed values are: 'bibo:draft', 'bibo:published', 'all'",
+          "description" : "Publication status selector. It is only handled for template-fields, template-elements, value constraints and templates. The allowed values are: 'bibo:draft', 'bibo:published', 'all'",
           "in" : "query",
           "name" : "publication_status",
           "schema" : {
@@ -4970,11 +5359,29 @@
             "enum" : [ "bibo:draft", "bibo:published", "all" ]
           }
         }, {
-          "description" : "Template identifier. The search returns the instances of this template. It applies no other selector or filter, so a request that also passes a text query in 'q', 'resource_types', an 'id', a 'sharing' view, a 'mode' or a 'category_id' is refused with a 400. So is one that passes a 'version' or 'publication_status' other than 'all'.",
+          "description" : "Template identifier. Returns instances of this template revision. Optionally specify both boolean_path and boolean_answer to search indexed answers. This accepts no other selector or filter, so a request that also passes a text query in 'q', 'resource_types', an 'id', a 'sharing' view, a 'mode' or a 'category_id' is refused with a 400. So is one that passes a 'version' or 'publication_status' other than 'all'.",
           "in" : "query",
           "name" : "is_based_on",
           "schema" : {
             "type" : "string"
+          }
+        }, {
+          "description" : "Declared Boolean field as a JSON Pointer, for example /Samples/Frozen. Omit array positions. Requires is_based_on and boolean_answer.",
+          "in" : "query",
+          "name" : "boolean_path",
+          "schema" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          }
+        }, {
+          "description" : "Match an instance once if any occurrence has this Boolean value. Answered requires at least one native Boolean. Unanswered requires a declared field and no native answer. Requires is_based_on and boolean_path. Older records need typed indexing before they can match.",
+          "in" : "query",
+          "name" : "boolean_answer",
+          "schema" : {
+            "type" : "string",
+            "enum" : [ "true", "false", "answered", "unanswered" ]
           }
         }, {
           "description" : "Sort field names as comma separated values. Prepending a field with '-' means descending order on that field. The allowed values are: 'name', 'lastUpdatedOnTS', 'createdOnTS', 'foldersFirst'. Prepend 'foldersFirst,' to group folders before artifacts, followed by the desired field and direction.",
@@ -5041,6 +5448,14 @@
           "schema" : {
             "type" : "string",
             "format" : "date-time"
+          }
+        }, {
+          "description" : "Value-constraint datatypes as comma separated values, such as 'xsd:string' or 'iri,xsd:decimal'. When passed, only value constraints whose datatype is one of them are returned, counted before paging. A value constraint indexed before its datatype was recorded matches none until it is indexed again. It can not be combined with 'id', 'is_based_on' or 'mode'.",
+          "in" : "query",
+          "name" : "datatype",
+          "schema" : {
+            "type" : "string",
+            "example" : "iri,xsd:string"
           }
         } ],
         "responses" : {
@@ -5131,14 +5546,14 @@
             "type" : "string"
           }
         }, {
-          "description" : "Resource types as comma separated values. The allowed values are: 'folder', 'field', 'element', 'template', 'instance'",
+          "description" : "Resource types as comma separated values. The allowed values are: 'folder', 'field', 'element', 'template', 'instance', 'value-constraint'",
           "in" : "query",
           "name" : "resource_types",
           "schema" : {
             "type" : "string"
           }
         }, {
-          "description" : "Version selector. It is only handled for template-fields, template-elements and templates. The allowed values are: 'latest', 'latest-by-status', 'all'",
+          "description" : "Version selector. It is only handled for template-fields, template-elements, value constraints and templates. The allowed values are: 'latest', 'latest-by-status', 'all'",
           "in" : "query",
           "name" : "version",
           "schema" : {
@@ -5146,7 +5561,7 @@
             "enum" : [ "latest", "latest-by-status", "all" ]
           }
         }, {
-          "description" : "Publication status selector. It is only handled for template-fields, template-elements and templates. The allowed values are: 'bibo:draft', 'bibo:published', 'all'",
+          "description" : "Publication status selector. It is only handled for template-fields, template-elements, value constraints and templates. The allowed values are: 'bibo:draft', 'bibo:published', 'all'",
           "in" : "query",
           "name" : "publication_status",
           "schema" : {
@@ -5154,11 +5569,29 @@
             "enum" : [ "bibo:draft", "bibo:published", "all" ]
           }
         }, {
-          "description" : "Template identifier. The search returns the instances of this template. It applies no other selector or filter, so a request that also passes a text query in 'q', 'resource_types', an 'id', a 'sharing' view, a 'mode' or a 'category_id' is refused with a 400. So is one that passes a 'version' or 'publication_status' other than 'all'.",
+          "description" : "Template identifier. Returns instances of this template revision. Optionally specify both boolean_path and boolean_answer to search indexed answers. This accepts no other selector or filter, so a request that also passes a text query in 'q', 'resource_types', an 'id', a 'sharing' view, a 'mode' or a 'category_id' is refused with a 400. So is one that passes a 'version' or 'publication_status' other than 'all'.",
           "in" : "query",
           "name" : "is_based_on",
           "schema" : {
             "type" : "string"
+          }
+        }, {
+          "description" : "Declared Boolean field as a JSON Pointer, for example /Samples/Frozen. Omit array positions. Requires is_based_on and boolean_answer.",
+          "in" : "query",
+          "name" : "boolean_path",
+          "schema" : {
+            "type" : "array",
+            "items" : {
+              "type" : "string"
+            }
+          }
+        }, {
+          "description" : "Match an instance once if any occurrence has this Boolean value. Answered requires at least one native Boolean. Unanswered requires a declared field and no native answer. Requires is_based_on and boolean_path. Older records need typed indexing before they can match.",
+          "in" : "query",
+          "name" : "boolean_answer",
+          "schema" : {
+            "type" : "string",
+            "enum" : [ "true", "false", "answered", "unanswered" ]
           }
         }, {
           "description" : "Sort field names as comma separated values. Prepending a field with '-' means descending order on that field. The allowed values are: 'name', 'lastUpdatedOnTS', 'createdOnTS', 'foldersFirst'. Prepend 'foldersFirst,' to group folders before artifacts, followed by the desired field and direction.",
@@ -5232,6 +5665,14 @@
           "schema" : {
             "type" : "string",
             "format" : "date-time"
+          }
+        }, {
+          "description" : "Value-constraint datatypes as comma separated values, such as 'xsd:string' or 'iri,xsd:decimal'. When passed, only value constraints whose datatype is one of them are returned, counted before paging. A value constraint indexed before its datatype was recorded matches none until it is indexed again. It can not be combined with 'id', 'is_based_on' or 'mode'.",
+          "in" : "query",
+          "name" : "datatype",
+          "schema" : {
+            "type" : "string",
+            "example" : "iri,xsd:string"
           }
         } ],
         "responses" : {
@@ -5760,6 +6201,13 @@
             "enum" : [ "jsonld", "json", "yaml", "rdf-nquad" ]
           }
         }, {
+          "description" : "A matching representation tag returns 304.",
+          "in" : "header",
+          "name" : "If-None-Match",
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
           "description" : "Template Element identifier. Example: https://repo.metadatacenter.org/template-elements/8bc64ab5-df6b-48c8-8c61-6c016245918e",
           "in" : "path",
           "name" : "id",
@@ -5795,6 +6243,15 @@
               }
             },
             "description" : "A template element",
+            "headers" : {
+              "ETag" : {
+                "$ref" : "#/components/headers/ETag",
+                "style" : "simple"
+              }
+            }
+          },
+          "304" : {
+            "description" : "The selected representation is unchanged",
             "headers" : {
               "ETag" : {
                 "$ref" : "#/components/headers/ETag",
@@ -7300,7 +7757,7 @@
               }
             }
           },
-          "description" : "The template field to be created",
+          "description" : "The template field to be created. Inline YAML example with a native default.\n\n```yaml\ntype: boolean-field\nname: Frozen\ndatatype: xsd:boolean\nmodelVersion: 1.6.0\ndefault: false\n```",
           "required" : true
         },
         "responses" : {
@@ -7562,6 +8019,13 @@
             "enum" : [ "jsonld", "json", "yaml", "rdf-nquad" ]
           }
         }, {
+          "description" : "A matching representation tag returns 304.",
+          "in" : "header",
+          "name" : "If-None-Match",
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
           "description" : "Template Field identifier. Example: https://repo.metadatacenter.org/template-fields/8bc64ab5-df6b-48c8-8c61-6c016245918e",
           "in" : "path",
           "name" : "id",
@@ -7597,6 +8061,15 @@
               }
             },
             "description" : "A template field",
+            "headers" : {
+              "ETag" : {
+                "$ref" : "#/components/headers/ETag",
+                "style" : "simple"
+              }
+            }
+          },
+          "304" : {
+            "description" : "The selected representation is unchanged",
             "headers" : {
               "ETag" : {
                 "$ref" : "#/components/headers/ETag",
@@ -7899,7 +8372,7 @@
               }
             }
           },
-          "description" : "The template field to be updated",
+          "description" : "The template field to be updated. Inline YAML example with a native default.\n\n```yaml\ntype: boolean-field\nname: Frozen\ndatatype: xsd:boolean\nmodelVersion: 1.6.0\ndefault: false\n```",
           "required" : true
         },
         "responses" : {
@@ -9102,7 +9575,7 @@
               }
             }
           },
-          "description" : "The template instance to be created",
+          "description" : "The template instance to be created. For a Boolean field, use `{\"@type\":\"xsd:boolean\",\"@value\":false}` for No and `{\"@type\":\"xsd:boolean\",\"@value\":null}` for a blank. Use native Boolean scalars in JSON and YAML.",
           "required" : true
         },
         "responses" : {
@@ -9356,6 +9829,13 @@
         "description" : "Get a template instance. YAML or N-Quads can be requested via the Accept header; the format query parameter takes precedence.",
         "operationId" : "findTemplateInstance",
         "parameters" : [ {
+          "description" : "A matching representation tag returns 304.",
+          "in" : "header",
+          "name" : "If-None-Match",
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
           "description" : "Template Instance identifier. Example: https://repo.metadatacenter.org/template-instances/8bc64ab5-df6b-48c8-8c61-6c016245918e",
           "in" : "path",
           "name" : "id",
@@ -9404,6 +9884,15 @@
               }
             },
             "description" : "A template instance",
+            "headers" : {
+              "ETag" : {
+                "$ref" : "#/components/headers/ETag",
+                "style" : "simple"
+              }
+            }
+          },
+          "304" : {
+            "description" : "The selected representation is unchanged",
             "headers" : {
               "ETag" : {
                 "$ref" : "#/components/headers/ETag",
@@ -9736,7 +10225,7 @@
               }
             }
           },
-          "description" : "The template instance to be updated",
+          "description" : "The template instance to be updated. For a Boolean field, use `{\"@type\":\"xsd:boolean\",\"@value\":false}` for No and `{\"@type\":\"xsd:boolean\",\"@value\":null}` for a blank. Use native Boolean scalars in JSON and YAML.",
           "required" : true
         },
         "responses" : {
@@ -11141,6 +11630,13 @@
             "enum" : [ "jsonld", "json", "yaml", "rdf-nquad" ]
           }
         }, {
+          "description" : "A matching representation tag returns 304.",
+          "in" : "header",
+          "name" : "If-None-Match",
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
           "description" : "Template identifier. Example: https://repo.metadatacenter.org/templates/8bc64ab5-df6b-48c8-8c61-6c016245918e",
           "in" : "path",
           "name" : "id",
@@ -11176,6 +11672,15 @@
               }
             },
             "description" : "A template",
+            "headers" : {
+              "ETag" : {
+                "$ref" : "#/components/headers/ETag",
+                "style" : "simple"
+              }
+            }
+          },
+          "304" : {
+            "description" : "The selected representation is unchanged",
             "headers" : {
               "ETag" : {
                 "$ref" : "#/components/headers/ETag",
@@ -12480,6 +12985,98 @@
         "tags" : [ "Validation", "Command", "Versioning", "Templates" ]
       }
     },
+    "/templates/{id}/references" : {
+      "get" : {
+        "description" : "Return metadata instances based on this template. Only instances the caller can read are listed (up to 50); unreadable instances are counted in restrictedCount without disclosing their identifiers, names, or locations.",
+        "operationId" : "getTemplateReferences",
+        "parameters" : [ {
+          "description" : "Template identifier.",
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/TemplateReferencesResponse"
+                }
+              }
+            },
+            "description" : "Permission-scoped template instances"
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Bad request"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unauthorized"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Forbidden"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Not found"
+          },
+          "500" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Internal server error"
+          },
+          "503" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Reference inventory unavailable"
+          }
+        },
+        "security" : [ {
+          "api_key" : [ ]
+        } ],
+        "summary" : "List metadata instances based on a template",
+        "tags" : [ "Templates", "Resource Report" ]
+      }
+    },
     "/templates/{id}/report" : {
       "get" : {
         "description" : "Get report of a template.",
@@ -12738,6 +13335,2231 @@
         "summary" : "Users",
         "tags" : [ "Users" ]
       }
+    },
+    "/value-constraints" : {
+      "post" : {
+        "description" : "Create a draft value constraint at version 0.0.1. The body can be JSON, or YAML in the full or minimal form, selected via the Content-Type header. The compact form is refused. The response is JSON or YAML. Refused with 403 unless the deployment enables value-constraint definition writes.",
+        "operationId" : "createValueConstraint",
+        "parameters" : [ {
+          "description" : "Folder identifier. The value constraint will be created in this folder. The user must have the createInFolder capability on the folder. If not provided, it is created in the user's home folder.",
+          "in" : "query",
+          "name" : "folder_id",
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "description" : "Not supported on write operations.",
+          "in" : "query",
+          "name" : "compact",
+          "schema" : {
+            "type" : "boolean"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ValueConstraintDocument"
+              }
+            },
+            "application/x-yaml" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ValueConstraintDocument"
+              }
+            },
+            "application/yaml" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ValueConstraintDocument"
+              }
+            }
+          },
+          "description" : "The value constraint to be created. Datatype-only YAML example. Defaults and requiredness belong to the field.\n\n```yaml\ntype: value-constraint\nname: Binary observation\nmodelVersion: 1.7.0\ndatatype: xsd:boolean\n```",
+          "required" : true
+        },
+        "responses" : {
+          "201" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ValueConstraintDocument"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ValueConstraintDocument"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ValueConstraintDocument"
+                }
+              }
+            },
+            "description" : "The created value constraint",
+            "headers" : {
+              "ETag" : {
+                "$ref" : "#/components/headers/ETag",
+                "style" : "simple"
+              }
+            }
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Bad request"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unauthorized"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Forbidden, or value-constraint definition writes are disabled"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Not found"
+          },
+          "406" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "The Accept header admits no representation of a value constraint this server can produce"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
+          "500" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Internal server error"
+          }
+        },
+        "security" : [ {
+          "api_key" : [ ]
+        } ],
+        "summary" : "Create a value constraint",
+        "tags" : [ "Value Constraints" ]
+      }
+    },
+    "/value-constraints/{id}" : {
+      "delete" : {
+        "description" : "Requires delete access and If-Match. A saved dependency or successor prevents deletion.",
+        "operationId" : "deleteValueConstraint",
+        "parameters" : [ {
+          "$ref" : "#/components/parameters/IfMatch"
+        }, {
+          "description" : "Value constraint identifier.",
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "202" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ArtifactDeletionAccepted"
+                }
+              }
+            },
+            "description" : "Deletion recorded. Content removal or cleanup is pending."
+          },
+          "204" : {
+            "description" : "Revision deleted"
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Bad request"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unauthorized"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Deletion not permitted"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Revision not found"
+          },
+          "409" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Revision in use"
+          },
+          "412" : {
+            "$ref" : "#/components/responses/PreconditionFailed"
+          },
+          "428" : {
+            "$ref" : "#/components/responses/PreconditionRequired"
+          },
+          "500" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Internal server error"
+          }
+        },
+        "security" : [ {
+          "api_key" : [ ]
+        } ],
+        "summary" : "Delete an unused value constraint revision",
+        "tags" : [ "Value Constraints" ]
+      },
+      "get" : {
+        "description" : "Get a value constraint as JSON or YAML. With exact_version, get only the published revision with exactly this identifier and that version. A draft, another version, a blank, repeated or malformed selector, and a selector sent with version all answer the same 404, once the caller is shown to be able to read the value constraint, so the answer never says which revisions exist. The representation and If-None-Match are negotiated as for any read.",
+        "operationId" : "findValueConstraint",
+        "parameters" : [ {
+          "description" : "Output representation; overrides Accept. JSON, JSON-LD and YAML are supported. RDF N-Quads returns 406. Unknown or repeated values return 400.",
+          "in" : "query",
+          "name" : "format",
+          "schema" : {
+            "type" : "string",
+            "enum" : [ "jsonld", "json", "yaml", "rdf-nquad" ]
+          }
+        }, {
+          "description" : "A matching representation tag returns 304.",
+          "in" : "header",
+          "name" : "If-None-Match",
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "description" : "Value constraint identifier. Example: https://repo.metadatacenter.org/value-constraints/10000000-0000-4000-8000-000000000001",
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "description" : "Use the compact YAML representation for reading.",
+          "in" : "query",
+          "name" : "compact",
+          "schema" : {
+            "type" : "boolean"
+          }
+        }, {
+          "description" : "The exact published version to read, such as 1.2.2. Only the published revision with this identifier and version is answered.",
+          "in" : "query",
+          "name" : "exact_version",
+          "schema" : {
+            "type" : "string",
+            "example" : "1.2.2"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ValueConstraintDocument"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ValueConstraintDocument"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ValueConstraintDocument"
+                }
+              }
+            },
+            "description" : "A value constraint",
+            "headers" : {
+              "ETag" : {
+                "$ref" : "#/components/headers/ETag",
+                "style" : "simple"
+              }
+            }
+          },
+          "304" : {
+            "description" : "The selected representation is unchanged"
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Bad request"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unauthorized"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Forbidden"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "No value constraint has this identifier, or, with exact_version, none of its published revisions has that version"
+          },
+          "406" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "The requested representation is not supported for a value constraint"
+          },
+          "500" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Internal server error"
+          }
+        },
+        "security" : [ {
+          "api_key" : [ ]
+        } ],
+        "summary" : "Get a value constraint",
+        "tags" : [ "Value Constraints" ]
+      },
+      "patch" : {
+        "description" : "Set schema:name and/or schema:description of a draft value constraint. Use the ETag returned by GET /value-constraints/{id}. For OpenView send isOpen alone with the ETag from /details. Only changes to draft content require definition writes to be enabled.",
+        "operationId" : "patchValueConstraint",
+        "parameters" : [ {
+          "$ref" : "#/components/parameters/IfMatch"
+        }, {
+          "description" : "Value constraint identifier.",
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/merge-patch+json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ResourceStatePatch"
+              }
+            }
+          },
+          "description" : "The new name and/or description, or isOpen alone",
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ArtifactRecord"
+                }
+              }
+            },
+            "description" : "The value constraint, renamed",
+            "headers" : {
+              "ETag" : {
+                "$ref" : "#/components/headers/ETag",
+                "style" : "simple"
+              }
+            }
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "The body is not a name and/or description, or the value constraint is published"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unauthorized"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Forbidden, or value-constraint definition writes are disabled"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Not found"
+          },
+          "412" : {
+            "$ref" : "#/components/responses/PreconditionFailed"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
+          "428" : {
+            "$ref" : "#/components/responses/PreconditionRequired"
+          },
+          "500" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Internal server error"
+          }
+        },
+        "security" : [ {
+          "api_key" : [ ]
+        } ],
+        "summary" : "Change the name, description or open state of a value constraint",
+        "tags" : [ "Value Constraints" ]
+      },
+      "put" : {
+        "description" : "Replace a draft value constraint, sending the ETag returned by GET in If-Match, or create a draft at a new identifier without If-Match. The body can be JSON, or YAML in the full or minimal form. A published value constraint can not be replaced, and replacement can not change the version, status or predecessor. Verbatim writes are not offered. Refused with 403 unless the deployment enables value-constraint definition writes.",
+        "operationId" : "updateValueConstraint",
+        "parameters" : [ {
+          "$ref" : "#/components/parameters/IfMatchForCreateOrReplace"
+        }, {
+          "description" : "Value constraint identifier.",
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "description" : "Folder identifier, used when the request creates the value constraint.",
+          "in" : "query",
+          "name" : "folder_id",
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "description" : "Not supported on write operations.",
+          "in" : "query",
+          "name" : "compact",
+          "schema" : {
+            "type" : "boolean"
+          }
+        }, {
+          "description" : "Not offered for value constraints; any true value is refused.",
+          "in" : "query",
+          "name" : "verbatim",
+          "schema" : {
+            "type" : "boolean"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ValueConstraintDocument"
+              }
+            },
+            "application/x-yaml" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ValueConstraintDocument"
+              }
+            },
+            "application/yaml" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ValueConstraintDocument"
+              }
+            }
+          },
+          "description" : "The complete value constraint",
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ArtifactRecord"
+                }
+              }
+            },
+            "description" : "The replaced value constraint",
+            "headers" : {
+              "ETag" : {
+                "$ref" : "#/components/headers/ETag",
+                "style" : "simple"
+              }
+            }
+          },
+          "201" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ValueConstraintDocument"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ValueConstraintDocument"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ValueConstraintDocument"
+                }
+              }
+            },
+            "description" : "A value constraint created with the supplied identifier",
+            "headers" : {
+              "ETag" : {
+                "$ref" : "#/components/headers/ETag",
+                "style" : "simple"
+              }
+            }
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Bad request"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unauthorized"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Forbidden, or value-constraint definition writes are disabled"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Not found"
+          },
+          "406" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "The Accept header admits no representation of a value constraint this server can produce"
+          },
+          "412" : {
+            "$ref" : "#/components/responses/PreconditionFailed"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
+          "428" : {
+            "$ref" : "#/components/responses/PreconditionRequired"
+          },
+          "500" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Internal server error"
+          }
+        },
+        "security" : [ {
+          "api_key" : [ ]
+        } ],
+        "summary" : "Replace or create a value constraint",
+        "tags" : [ "Value Constraints" ]
+      }
+    },
+    "/value-constraints/{id}/details" : {
+      "get" : {
+        "description" : "Get details of a value constraint.",
+        "operationId" : "findValueConstraintDetails",
+        "parameters" : [ {
+          "description" : "Value constraint identifier.",
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ArtifactDetails"
+                }
+              }
+            },
+            "description" : "The value constraint's details",
+            "headers" : {
+              "ETag" : {
+                "$ref" : "#/components/headers/ETag",
+                "style" : "simple"
+              }
+            }
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Bad request"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unauthorized"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Forbidden"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Not found"
+          },
+          "500" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Internal server error"
+          }
+        },
+        "security" : [ {
+          "api_key" : [ ]
+        } ],
+        "summary" : "Get details of a value constraint",
+        "tags" : [ "Value Constraints", "Resource Details" ]
+      }
+    },
+    "/value-constraints/{id}/diff" : {
+      "get" : {
+        "description" : "Report how the terms this value constraint admits differ from those the value constraint named by against admits. The comparison runs from against to this one: against is the before side and the value constraint in the path is the after side. GET /value-constraints/{v2}/diff?against={v1} therefore lists as added the terms v2 admits that v1 does not, and as removed the terms v1 admits that v2 does not. The caller must be able to read both, and both must be coded. References are resolved as for expansion, and the terminology server's diff is returned unchanged.",
+        "operationId" : "diffValueConstraint",
+        "parameters" : [ {
+          "description" : "Identifier of the value constraint to compare: the after side.",
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "description" : "The value constraint to compare against, the before side: its bare identifier or its full IRI.",
+          "in" : "query",
+          "name" : "against",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "description" : "A BCP-47 language tag, such as fr. Labels are compared, and reported, in that language where the release holds one.",
+          "in" : "query",
+          "name" : "lang",
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ValueConstraintDiff"
+                }
+              }
+            },
+            "description" : "The difference, from against (before) to this value constraint (after), or why it is unavailable"
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "against is missing, either value constraint is not coded, a reference does not resolve, or lang is malformed"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unauthorized"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "The caller may not read one of the value constraints, or a revision one references is not available"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Either value constraint does not exist"
+          },
+          "500" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Internal server error"
+          },
+          "503" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "A value constraint, a revision one references or the terminology server can not be reached"
+          }
+        },
+        "security" : [ {
+          "api_key" : [ ]
+        } ],
+        "summary" : "Compare the terms two coded value constraints admit",
+        "tags" : [ "Value Constraints", "Versioning" ]
+      }
+    },
+    "/value-constraints/{id}/download" : {
+      "get" : {
+        "description" : "Download a value constraint as a JSON or YAML attachment.",
+        "operationId" : "downloadValueConstraint_1",
+        "parameters" : [ {
+          "description" : "Output representation; overrides Accept. JSON, JSON-LD and YAML are supported. RDF N-Quads returns 406. Unknown or repeated values return 400.",
+          "in" : "query",
+          "name" : "format",
+          "schema" : {
+            "type" : "string",
+            "enum" : [ "jsonld", "json", "yaml", "rdf-nquad" ]
+          }
+        }, {
+          "description" : "A matching representation tag returns 304.",
+          "in" : "header",
+          "name" : "If-None-Match",
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "description" : "Value constraint identifier.",
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "description" : "Use the compact YAML representation for reading.",
+          "in" : "query",
+          "name" : "compact",
+          "schema" : {
+            "type" : "boolean"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ValueConstraintDocument"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ValueConstraintDocument"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ValueConstraintDocument"
+                }
+              }
+            },
+            "description" : "The value constraint as an attachment",
+            "headers" : {
+              "Content-Disposition" : {
+                "description" : "The response is an attachment named after the value constraint's identifier.",
+                "schema" : {
+                  "type" : "string"
+                },
+                "style" : "simple"
+              }
+            }
+          },
+          "304" : {
+            "description" : "The selected representation is unchanged"
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Bad request"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unauthorized"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Forbidden"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Not found"
+          },
+          "406" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "The requested representation is not supported for a value constraint"
+          },
+          "500" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Internal server error"
+          }
+        },
+        "security" : [ {
+          "api_key" : [ ]
+        } ],
+        "summary" : "Download a value constraint",
+        "tags" : [ "Value Constraints" ]
+      }
+    },
+    "/value-constraints/{id}/expand" : {
+      "get" : {
+        "description" : "Expand a saved coded value constraint, whose datatype is iri, into one page of the terms it admits. Every reference it states, at any depth, is resolved as the exact published revision it identifies, whether or not the caller may read that revision. The answer holds only terms, never the identity or metadata of a dependency. The terminology server evaluates the rules from local terminology snapshots alone, and its answer is returned unchanged. A source it does not hold makes the answer unavailable, with diagnostics that say why.",
+        "operationId" : "expandValueConstraint",
+        "parameters" : [ {
+          "description" : "Value constraint identifier.",
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "description" : "Keeps only the terms whose displayed label, IRI or code contains this text, ignoring case.",
+          "in" : "query",
+          "name" : "filter",
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "description" : "The most members to return, from 1 to 200. Defaults to 50.",
+          "in" : "query",
+          "name" : "limit",
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64",
+            "default" : 50,
+            "maximum" : 200,
+            "minimum" : 1
+          }
+        }, {
+          "description" : "Another name for limit, from 1 to 200. A request that sends both must give them the same value.",
+          "in" : "query",
+          "name" : "count",
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64",
+            "maximum" : 200,
+            "minimum" : 1
+          }
+        }, {
+          "description" : "How many members of the ordered expansion to skip. Defaults to 0.",
+          "in" : "query",
+          "name" : "offset",
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64",
+            "default" : 0,
+            "minimum" : 0
+          }
+        }, {
+          "description" : "Leaves out every term its source marks obsolete. It only narrows what the value constraint admits. Defaults to false.",
+          "in" : "query",
+          "name" : "activeOnly",
+          "schema" : {
+            "type" : "boolean"
+          }
+        }, {
+          "description" : "A BCP-47 language tag, such as fr. Each member displays its label in that language when its release holds one.",
+          "in" : "query",
+          "name" : "lang",
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ValueConstraintExpansion"
+                }
+              }
+            },
+            "description" : "One page of the expansion, or why it is unavailable"
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "The value constraint is not coded, a reference it states does not resolve, limit or count is outside 1 to 200, limit and count differ, offset is negative, or lang is malformed"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unauthorized"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "The caller may not read the value constraint, or a revision it references is not available"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Not found"
+          },
+          "500" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Internal server error"
+          },
+          "503" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "The value constraint, a revision it references or the terminology server can not be reached"
+          }
+        },
+        "security" : [ {
+          "api_key" : [ ]
+        } ],
+        "summary" : "List the terms a coded value constraint admits",
+        "tags" : [ "Value Constraints" ]
+      }
+    },
+    "/value-constraints/{id}/permissions" : {
+      "get" : {
+        "description" : "Get permissions of a value constraint.",
+        "operationId" : "getValueConstraintPermissions",
+        "parameters" : [ {
+          "description" : "Value constraint identifier.",
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ResourcePermissions"
+                }
+              }
+            },
+            "description" : "The value constraint's permissions",
+            "headers" : {
+              "ETag" : {
+                "$ref" : "#/components/headers/ETag",
+                "style" : "simple"
+              }
+            }
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Bad request"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unauthorized"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Forbidden"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Not found"
+          },
+          "500" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Internal server error"
+          }
+        },
+        "security" : [ {
+          "api_key" : [ ]
+        } ],
+        "summary" : "Get permissions of a value constraint",
+        "tags" : [ "Value Constraints", "Permissions" ]
+      },
+      "patch" : {
+        "description" : "Change the owner using the permissions ETag in If-Match.",
+        "operationId" : "transferValueConstraintOwnership",
+        "parameters" : [ {
+          "$ref" : "#/components/parameters/IfMatch"
+        }, {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/TransferOwnershipRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ResourcePermissions"
+                }
+              }
+            },
+            "description" : "Updated permissions",
+            "headers" : {
+              "ETag" : {
+                "$ref" : "#/components/headers/ETag",
+                "style" : "simple"
+              }
+            }
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Invalid owner or request body"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unauthorized"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Forbidden"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Resource not found"
+          },
+          "412" : {
+            "$ref" : "#/components/responses/PreconditionFailed"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
+          "428" : {
+            "$ref" : "#/components/responses/PreconditionRequired"
+          },
+          "500" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Internal server error"
+          }
+        },
+        "security" : [ {
+          "api_key" : [ ]
+        } ],
+        "summary" : "Transfer ownership of a value constraint",
+        "tags" : [ "Value Constraints", "Permissions" ]
+      },
+      "put" : {
+        "description" : "Update permissions of a value constraint.",
+        "operationId" : "updateValueConstraintPermissions",
+        "parameters" : [ {
+          "$ref" : "#/components/parameters/IfMatch"
+        }, {
+          "description" : "Value constraint identifier.",
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ResourceAclUpdateRequest"
+              }
+            }
+          },
+          "description" : "Complete replacement for the value constraint's direct grants.",
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ResourcePermissions"
+                }
+              }
+            },
+            "description" : "The value constraint's updated permissions",
+            "headers" : {
+              "ETag" : {
+                "$ref" : "#/components/headers/ETag",
+                "style" : "simple"
+              }
+            }
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Bad request"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unauthorized"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Forbidden"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Not found"
+          },
+          "412" : {
+            "$ref" : "#/components/responses/PreconditionFailed"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
+          "428" : {
+            "$ref" : "#/components/responses/PreconditionRequired"
+          },
+          "500" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Internal server error"
+          }
+        },
+        "security" : [ {
+          "api_key" : [ ]
+        } ],
+        "summary" : "Update permissions of a value constraint",
+        "tags" : [ "Value Constraints", "Permissions" ]
+      }
+    },
+    "/value-constraints/{id}/publication" : {
+      "patch" : {
+        "description" : "Publish this draft at the requested version. Requires the draft ETag in If-Match and authority to publish. Required terminology releases must resolve.",
+        "operationId" : "publishArtifact_3",
+        "parameters" : [ {
+          "$ref" : "#/components/parameters/IfMatch"
+        }, {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/PublishArtifactRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ArtifactRecord"
+                }
+              }
+            },
+            "description" : "Published revision",
+            "headers" : {
+              "ETag" : {
+                "$ref" : "#/components/headers/ETag",
+                "style" : "simple"
+              }
+            }
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Invalid revision, version or release"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Authentication required"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Publication is disabled or forbidden"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "No such revision"
+          },
+          "409" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Revision conflict"
+          },
+          "412" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Draft changed"
+          },
+          "428" : {
+            "$ref" : "#/components/responses/PreconditionRequired"
+          },
+          "503" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "A required terminology release cannot be verified"
+          }
+        },
+        "security" : [ {
+          "api_key" : [ ]
+        } ],
+        "summary" : "Publish a value constraint",
+        "tags" : [ "Value Constraints", "Versioning" ]
+      }
+    },
+    "/value-constraints/{id}/references" : {
+      "get" : {
+        "description" : "Return saved fields, elements, templates and value constraints that bind or reference this value-constraint revision. Only schemas the caller can read are listed; unreadable dependents are counted in restrictedCount without disclosing their identifiers or names.",
+        "operationId" : "getValueConstraintReferences",
+        "parameters" : [ {
+          "description" : "Value constraint identifier.",
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ValueConstraintReferencesResponse"
+                }
+              }
+            },
+            "description" : "Permission-scoped referencing schemas"
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Bad request"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unauthorized"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Forbidden"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Not found"
+          },
+          "500" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Internal server error"
+          },
+          "503" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Reference inventory unavailable"
+          }
+        },
+        "security" : [ {
+          "api_key" : [ ]
+        } ],
+        "summary" : "List saved schemas referencing a value constraint",
+        "tags" : [ "Value Constraints", "Resource Report" ]
+      }
+    },
+    "/value-constraints/{id}/report" : {
+      "get" : {
+        "description" : "Get report of a value constraint.",
+        "operationId" : "getValueConstraintReport",
+        "parameters" : [ {
+          "description" : "Value constraint identifier.",
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ArtifactReport"
+                }
+              }
+            },
+            "description" : "The value constraint's report"
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Bad request"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unauthorized"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Forbidden"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Not found"
+          },
+          "500" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Internal server error"
+          }
+        },
+        "security" : [ {
+          "api_key" : [ ]
+        } ],
+        "summary" : "Get report of a value constraint",
+        "tags" : [ "Value Constraints", "Resource Report", "Versioning" ]
+      }
+    },
+    "/value-constraints/{id}/validate-term" : {
+      "post" : {
+        "description" : "Check one term against a saved coded value constraint, whose datatype is iri. Identify the term by termIri, or by system and code with an optional version. References are resolved as for expansion, and the terminology server's verification is returned unchanged. An unavailable release or outage answers unavailable, never failed.",
+        "operationId" : "validateTermAgainstValueConstraint",
+        "parameters" : [ {
+          "description" : "Value constraint identifier.",
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/ValueConstraintTermSelector"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/TermVerification"
+                }
+              }
+            },
+            "description" : "The verification"
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "The body is not exactly one term selector, the term identifier is malformed, the value constraint is not coded, or a reference it states does not resolve"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unauthorized"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "The caller may not read the value constraint, or a revision it references is not available"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Not found"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
+          "500" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Internal server error"
+          },
+          "503" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "The value constraint, a revision it references or the terminology server can not be reached"
+          }
+        },
+        "security" : [ {
+          "api_key" : [ ]
+        } ],
+        "summary" : "Check whether a coded value constraint admits a term",
+        "tags" : [ "Value Constraints" ]
+      }
+    },
+    "/value-constraints/{id}/versions" : {
+      "get" : {
+        "description" : "Get a list of versions of a value constraint.",
+        "operationId" : "getValueConstraintVersions",
+        "parameters" : [ {
+          "description" : "Value constraint identifier.",
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/VersionListResponse"
+                }
+              }
+            },
+            "description" : "The value constraint's versions, newest first"
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Bad request"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unauthorized"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Forbidden"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Not found"
+          },
+          "500" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Internal server error"
+          }
+        },
+        "security" : [ {
+          "api_key" : [ ]
+        } ],
+        "summary" : "Get a list of versions of a value constraint",
+        "tags" : [ "Value Constraints", "Resource Report", "Versioning" ]
+      }
     }
   },
   "components" : {
@@ -12795,6 +15617,12 @@
       }
     },
     "schemas" : {
+      "AbsentSummary" : {
+        "type" : "object",
+        "description" : "The null a summary property holds when there is nothing to summarize. OpenAPI 3.0 admits\nnull only beside a type, so a property that is either a summary or null names this schema\nbeside the summary's.\n",
+        "enum" : [ null ],
+        "nullable" : true
+      },
       "ArtifactCounts" : {
         "type" : "object",
         "properties" : {
@@ -12811,6 +15639,10 @@
             "format" : "int64"
           },
           "template" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "valueConstraint" : {
             "type" : "integer",
             "format" : "int64"
           }
@@ -12844,11 +15676,12 @@
               "$ref" : "#/components/schemas/CurrentUserResourcePermissions"
             },
             "isBasedOn" : {
-              "allOf" : [ {
+              "anyOf" : [ {
                 "$ref" : "#/components/schemas/ResourceSummary"
+              }, {
+                "$ref" : "#/components/schemas/AbsentSummary"
               } ],
-              "description" : "Summary of the template an instance was filled in against.",
-              "nullable" : true
+              "description" : "Summary of the template an instance was filled in against, or null."
             }
           },
           "required" : [ "currentUserPermissions" ]
@@ -12974,11 +15807,12 @@
               "nullable" : true
             },
             "derivedFrom" : {
-              "allOf" : [ {
+              "anyOf" : [ {
                 "$ref" : "#/components/schemas/ResourceSummary"
+              }, {
+                "$ref" : "#/components/schemas/AbsentSummary"
               } ],
-              "description" : "Summary of the artifact this one was copied from.",
-              "nullable" : true
+              "description" : "Summary of the artifact this one was copied from, or null."
             },
             "trustedBy" : {
               "type" : "string",
@@ -13450,13 +16284,13 @@
           "errorKey" : {
             "type" : "string",
             "description" : "Stable machine-readable error identifier.",
-            "enum" : [ "templateElementNotCreated", "templateElementNotFound", "templateElementNotDeleted", "templateElementNotUpdated", "templateElementsNotListed", "templateFieldNotCreated", "templateFieldNotFound", "templateFieldNotDeleted", "templateFieldNotUpdated", "templateFieldsNotListed", "templateNotCreated", "templateNotFound", "templateNotDeleted", "templateNotUpdated", "templatesNotListed", "templateInstanceNotCreated", "templateInstanceNotFound", "templateInstanceNotDeleted", "templateInstanceNotUpdated", "templateInstancesNotListed", "noReadAccessToResource", "noWriteAccessToResource", "noReadAccessToFolder", "noWriteAccessToFolder", "noReadAccessToTemplate", "noWriteAccessToTemplate", "noReadAccessToTemplateElement", "noWriteAccessToTemplateElement", "noReadAccessToTemplateField", "noWriteAccessToTemplateField", "noReadAccessToTemplateInstance", "noWriteAccessToTemplateInstance", "noReadAccessToArtifact", "noWriteAccessToArtifact", "noReadAccessToCategory", "noWriteAccessToCategory", "folderNotFound", "artifactNotFound", "artifactPreconditionRequired", "artifactHasMovedOn", "verbatimWriteRefused", "nodeNotFound", "unknownResourceType", "missingParameter", "invalidInput", "sourceFolderNotFound", "sourceResourceNotFound", "targetFolderNotFound", "nodeNotMoved", "groupNotFound", "userNotFound", "uniqueConstraintCollision", "invalidData", "notAuthorized", "permissionMissing", "tokenInvalid", "userInfoLoadByTokenFailed", "userInfoLoadByApiKeyFailed", "cedarUserNotFound", "authorizationNotFound", "permissionNotOwned", "authorizationTypeUnknown", "apiKeyNotFound", "tokenMissing", "tokenExpired", "parentFolderNotSpecified", "parentFolderSpecifiedTwice", "pathNotNormalized", "parentFolderNotFound", "updateInvalidFolderName", "createInvalidFolderName", "nodeAlreadyPresent", "folderNotCreated", "missingNameAndDescription", "missingData", "folderNotDeleted", "artifactNotDeleted", "resourceNotCreated", "invalidResourceType", "invalidArtifactType", "readOtherProfileForbidden", "updateOtherProfileForbidden", "folderCanNotBeDeleted", "folderCanNotBeChanged", "groupAlreadyPresent", "groupCanBeModifiedOnlyByGroupAdmin", "groupCanBeDeletedOnlyByGroupAdmin", "groupMembersCanBeReadOnlyByGroupAdmin", "groupRequiresAdministrator", "groupUsersNotUpdated", "specialGroupCanNotBeDeleted", "folderPermissionsCanNotBeChanged", "unknownInstanceOutputFormat", "folderCopyNotAllowed", "methodNotImplemented", "upstreamServerError", "nothingToDo", "parentCategoryNotFound", "categoryAlreadyPresent", "categoryNotFound", "categoryCanNotBeDeleted", "rootCategoryCanNotBeDeleted", "unableToAttachCategory", "unableToDetachCategory", "noCategoriesWereAttached", "malformedJsonRequestBody", "malformedSearchTerm", "publishedArtifactCanNotBeChanged", "publishedArtifactCanNotBeDeleted", "versioningOnlyOnLatest", "versioningOnlyByOwner", "nonVersionedArtifactType", "createDraftOnlyFromPublished", "publishOnlyDraft", "draftNotCreated", "contentNotValid", "doiNotSupportedByResourceType", "doiCanNotBeSetForEmptyAtId", "doiCanNotBeAltered", "doiCanNotBeSet", "doiAlreadyExists", "dataCiteDOIDisabled", "pinnedVersionUnavailable", "resourceNotFound", "rateLimitExceeded", "rateLimitUnavailable", "internalError", null ],
+            "enum" : [ "templateElementNotCreated", "templateElementNotFound", "templateElementNotDeleted", "templateElementNotUpdated", "templateElementsNotListed", "templateFieldNotCreated", "templateFieldNotFound", "templateFieldNotDeleted", "templateFieldNotUpdated", "templateFieldsNotListed", "templateNotCreated", "templateNotFound", "templateNotDeleted", "templateNotUpdated", "templatesNotListed", "templateInstanceNotCreated", "templateInstanceNotFound", "templateInstanceNotDeleted", "templateInstanceNotUpdated", "templateInstancesNotListed", "valueConstraintNotCreated", "valueConstraintNotFound", "valueConstraintNotDeleted", "valueConstraintNotUpdated", "valueConstraintsNotListed", "noReadAccessToResource", "noWriteAccessToResource", "noReadAccessToFolder", "noWriteAccessToFolder", "noReadAccessToTemplate", "noWriteAccessToTemplate", "noReadAccessToTemplateElement", "noWriteAccessToTemplateElement", "noReadAccessToTemplateField", "noWriteAccessToTemplateField", "noReadAccessToTemplateInstance", "noWriteAccessToTemplateInstance", "noReadAccessToValueConstraint", "noWriteAccessToValueConstraint", "noReadAccessToArtifact", "noWriteAccessToArtifact", "noReadAccessToCategory", "noWriteAccessToCategory", "folderNotFound", "artifactNotFound", "artifactPreconditionRequired", "artifactHasMovedOn", "verbatimWriteRefused", "nodeNotFound", "unknownResourceType", "missingParameter", "invalidInput", "sourceFolderNotFound", "sourceResourceNotFound", "targetFolderNotFound", "nodeNotMoved", "groupNotFound", "userNotFound", "uniqueConstraintCollision", "invalidData", "notAuthorized", "permissionMissing", "tokenInvalid", "userInfoLoadByTokenFailed", "userInfoLoadByApiKeyFailed", "cedarUserNotFound", "authorizationNotFound", "permissionNotOwned", "authorizationTypeUnknown", "apiKeyNotFound", "tokenMissing", "tokenExpired", "parentFolderNotSpecified", "parentFolderSpecifiedTwice", "pathNotNormalized", "parentFolderNotFound", "updateInvalidFolderName", "createInvalidFolderName", "nodeAlreadyPresent", "folderNotCreated", "missingNameAndDescription", "missingData", "folderNotDeleted", "artifactNotDeleted", "resourceNotCreated", "invalidResourceType", "invalidArtifactType", "readOtherProfileForbidden", "updateOtherProfileForbidden", "folderCanNotBeDeleted", "folderCanNotBeChanged", "groupAlreadyPresent", "groupCanBeModifiedOnlyByGroupAdmin", "groupCanBeDeletedOnlyByGroupAdmin", "groupMembersCanBeReadOnlyByGroupAdmin", "groupRequiresAdministrator", "groupUsersNotUpdated", "specialGroupCanNotBeDeleted", "folderPermissionsCanNotBeChanged", "unknownInstanceOutputFormat", "folderCopyNotAllowed", "methodNotImplemented", "upstreamServerError", "nothingToDo", "parentCategoryNotFound", "categoryAlreadyPresent", "categoryNotFound", "categoryCanNotBeDeleted", "rootCategoryCanNotBeDeleted", "unableToAttachCategory", "unableToDetachCategory", "noCategoriesWereAttached", "malformedJsonRequestBody", "malformedSearchTerm", "publishedArtifactCanNotBeChanged", "publishedArtifactCanNotBeDeleted", "versioningOnlyOnLatest", "versioningOnlyByOwner", "nonVersionedArtifactType", "createDraftOnlyFromPublished", "publishOnlyDraft", "draftNotCreated", "contentNotValid", "doiNotSupportedByResourceType", "doiCanNotBeSetForEmptyAtId", "doiCanNotBeAltered", "doiCanNotBeSet", "doiAlreadyExists", "dataCiteDOIDisabled", "pinnedVersionUnavailable", "resourceNotFound", "rateLimitExceeded", "rateLimitUnavailable", "internalError", null ],
             "nullable" : true
           },
           "errorReasonKey" : {
             "type" : "string",
             "description" : "More specific machine-readable reason for the error.",
-            "enum" : [ "nonEmptyFolder", "nonEmptyCategory", "userHomeFolder", "systemFolder", "templateReferencedInInstances", "validationError", "continuationExpired", null ],
+            "enum" : [ "alreadyPublished", "ambiguous-binding", "bindingAmbiguous", "bindingDatatypeMismatch", "bindingDependencyLimit", "bindingDepthExceeded", "bindingDetached", "bindingIdentityMismatch", "bindingSnapshotMismatch", "bindingSourceMissing", "bindingSourceNotPublished", "bindingSourceUnavailable", "bindingVerificationUnavailable", "bindingVersionMismatch", "bindingWritesDisabled", "compactBody", "compactNeedsYaml", "compositionDisabled", "definitionWritesDisabled", "dependency-limit", "dependency-unavailable", "detached-binding", "draftRequired", "emptyBody", "existingContentChanged", "forbidden-definition-key", "incompatible-datatype", "invalid-rule", "invalidCopy", "invalidCopySource", "invalidVersion", "jsonBodyRequired", "lifecycleChangeRefused", "lifecycleLinkChanged", "lifecycleLinkRefused", "lifecycleUnavailable", "malformed-reference", "malformed-snapshot", "malformedJson", "malformedYaml", "missing-datatype", "mixed-inline-and-bound", "model-version-conflict", "modelSupportUnavailable", "newDraftVersionRequired", "noRdfForm", "not-published", "notAFrozenPublication", "predecessorInvalid", "predecessorNotFound", "predecessorNotPublished", "predecessorRequired", "publicationRefused", "publishedStatusRequired", "referenceCheckUnavailable", "referenceOperandCopyUnavailable", "rejected-alias", "roundTripFailed", "snapshot-mismatch", "successorExists", "successorVersionRequired", "trustedServiceRequired", "unexpectedTransition", "unidentifiedBoundSchema", "unknown-key", "unpinnedTerminology", "unreadableYaml", "unresolved-reference", "unsupported-datatype", "unsupported-field-type", "unsupported-operator", "valueConstraintBinding", "version-mismatch", "versionBelowDraft", "versionNotAbovePredecessor", "wrong-reference-kind", "yamlConversionUnsupported", "nonEmptyFolder", "nonEmptyCategory", "userHomeFolder", "systemFolder", "templateReferencedInInstances", "validationError", "continuationExpired", null ],
             "nullable" : true
           },
           "errorType" : {
@@ -13590,7 +16424,7 @@
           },
           "draftId" : {
             "type" : "string",
-            "description" : "The full identifier the draft is to have, in the source artifact's collection. Optional. A caller that may lose the answer chooses it, so that it can read the outcome by it rather than draft again: a repeat finds the identifier taken and answers 412. Example: https://repo.metadatacenter.org/templates/8bc64ab5-df6b-48c8-8c61-6c016245918e. Without it, the server chooses one."
+            "description" : "The full identifier the draft is to have, in the source artifact's collection, for a template, element, field or value constraint. Optional. A caller that may lose the answer chooses it, so that it can read the outcome by it rather than draft again: a repeat finds the identifier taken and answers 409. Example: https://repo.metadatacenter.org/templates/8bc64ab5-df6b-48c8-8c61-6c016245918e. Without it, the server chooses one."
           },
           "folderId" : {
             "type" : "string",
@@ -13625,10 +16459,13 @@
             "type" : "boolean"
           },
           "role" : {
-            "allOf" : [ {
+            "anyOf" : [ {
               "$ref" : "#/components/schemas/CategoryRole"
-            } ],
-            "nullable" : true
+            }, {
+              "type" : "string",
+              "enum" : [ null ],
+              "nullable" : true
+            } ]
           }
         },
         "required" : [ "capabilities", "owner" ]
@@ -13655,10 +16492,13 @@
             "type" : "boolean"
           },
           "role" : {
-            "allOf" : [ {
+            "anyOf" : [ {
               "$ref" : "#/components/schemas/ResourceRole"
-            } ],
-            "nullable" : true
+            }, {
+              "type" : "string",
+              "enum" : [ null ],
+              "nullable" : true
+            } ]
           }
         },
         "required" : [ "availableActions", "capabilities", "owner" ]
@@ -13768,7 +16608,7 @@
           },
           "resourceType" : {
             "type" : "string",
-            "enum" : [ "folder", "field", "element", "template", "instance" ]
+            "enum" : [ "folder", "field", "element", "template", "instance", "value-constraint" ]
           },
           "schema:description" : {
             "type" : "string",
@@ -13861,7 +16701,8 @@
             "field" : "#/components/schemas/ArtifactRecord",
             "folder" : "#/components/schemas/Folder",
             "instance" : "#/components/schemas/ArtifactRecord",
-            "template" : "#/components/schemas/ArtifactRecord"
+            "template" : "#/components/schemas/ArtifactRecord",
+            "value-constraint" : "#/components/schemas/ArtifactRecord"
           },
           "propertyName" : "resourceType"
         },
@@ -13971,7 +16812,7 @@
           },
           "resourceType" : {
             "type" : "string",
-            "enum" : [ "folder", "field", "element", "template", "element-instance", "instance", "user", "group", "category", "message", "user-message", "process-type" ]
+            "enum" : [ "folder", "field", "element", "template", "element-instance", "instance", "user", "group", "category", "message", "user-message", "process-type", "value-constraint" ]
           },
           "schema:description" : {
             "type" : "string"
@@ -14090,7 +16931,7 @@
           },
           "resourceType" : {
             "type" : "string",
-            "enum" : [ "folder", "field", "element", "template", "element-instance", "instance", "user", "group", "category", "message", "user-message", "process-type" ]
+            "enum" : [ "folder", "field", "element", "template", "element-instance", "instance", "user", "group", "category", "message", "user-message", "process-type", "value-constraint" ]
           },
           "schema:description" : {
             "type" : "string"
@@ -14289,6 +17130,12 @@
       "Item" : {
         "type" : "object",
         "properties" : {
+          "accessibleOutsideInstances" : {
+            "type" : "array",
+            "items" : {
+              "$ref" : "#/components/schemas/OutsideInstance"
+            }
+          },
           "deletable" : {
             "type" : "boolean"
           },
@@ -14304,6 +17151,10 @@
             "format" : "int64"
           },
           "instancesOutside" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "instancesOutsideRestricted" : {
             "type" : "integer",
             "format" : "int64"
           },
@@ -14580,7 +17431,7 @@
       "OpenResourceSummary" : {
         "type" : "object",
         "additionalProperties" : false,
-        "description" : "The complete public summary of one direct child of an open folder. A field, element or\ntemplate also states its version and publication status, as its own document does. ACLs,\ncaller-specific permissions, provenance, timestamps, DOI data and every other stored graph\nproperty are deliberately left out.\n",
+        "description" : "The complete public summary of one direct child of an open folder. A field, element, value constraint or\ntemplate also states its version and publication status, as its own document does. ACLs,\ncaller-specific permissions, provenance, timestamps, DOI data and every other stored graph\nproperty are deliberately left out.\n",
         "properties" : {
           "@id" : {
             "type" : "string",
@@ -14588,16 +17439,16 @@
           },
           "bibo:status" : {
             "type" : "string",
-            "description" : "The publication status of a field, element or template; absent for folders and instances.",
+            "description" : "The publication status of a field, element, template or value constraint; absent for folders and instances.",
             "enum" : [ "bibo:draft", "bibo:published" ]
           },
           "pav:version" : {
             "type" : "string",
-            "description" : "The version of a field, element or template; absent for folders and instances."
+            "description" : "The version of a field, element, template or value constraint; absent for folders and instances."
           },
           "resourceType" : {
             "type" : "string",
-            "enum" : [ "folder", "field", "element", "template", "instance" ]
+            "enum" : [ "folder", "field", "element", "template", "instance", "value-constraint" ]
           },
           "schema:name" : {
             "type" : "string",
@@ -14642,6 +17493,24 @@
           }
         }
       },
+      "OutsideInstance" : {
+        "type" : "object",
+        "description" : "Metadata instances the caller is permitted to read (up to 50).",
+        "properties" : {
+          "id" : {
+            "type" : "string"
+          },
+          "name" : {
+            "type" : "string"
+          },
+          "parentId" : {
+            "type" : "string"
+          },
+          "parentName" : {
+            "type" : "string"
+          }
+        }
+      },
       "PageRequest" : {
         "type" : "object",
         "description" : "The page that was asked for, after defaults were applied",
@@ -14670,6 +17539,10 @@
             }
           },
           "instancesOutside" : {
+            "type" : "integer",
+            "format" : "int64"
+          },
+          "instancesOutsideRestricted" : {
             "type" : "integer",
             "format" : "int64"
           },
@@ -14729,6 +17602,27 @@
           }
         },
         "required" : [ "template" ]
+      },
+      "ReferencingSchema" : {
+        "type" : "object",
+        "description" : "Referencing schemas the caller is permitted to read.",
+        "properties" : {
+          "@id" : {
+            "type" : "string"
+          },
+          "bibo:status" : {
+            "type" : "string"
+          },
+          "pav:version" : {
+            "type" : "string"
+          },
+          "resourceType" : {
+            "type" : "string"
+          },
+          "schema:name" : {
+            "type" : "string"
+          }
+        }
       },
       "RenameRequest" : {
         "type" : "object",
@@ -14927,13 +17821,17 @@
             "type" : "integer",
             "format" : "int64"
           },
+          "datatype" : {
+            "type" : "string",
+            "description" : "The datatype a value constraint states, such as xsd:string or iri. Search results carry it for a\nvalue constraint whose search document records it; other summaries, and other kinds, omit it.\n"
+          },
           "lastUpdatedOnTS" : {
             "type" : "integer",
             "format" : "int64"
           },
           "resourceType" : {
             "type" : "string",
-            "enum" : [ "folder", "field", "element", "template", "instance" ]
+            "enum" : [ "folder", "field", "element", "template", "instance", "value-constraint" ]
           },
           "schema:description" : {
             "type" : "string",
@@ -15087,6 +17985,29 @@
         },
         "required" : [ "doi" ]
       },
+      "TemplateReferencesResponse" : {
+        "type" : "object",
+        "description" : "Permission-scoped list of metadata instances based on a template.",
+        "properties" : {
+          "instances" : {
+            "type" : "array",
+            "description" : "Metadata instances the caller is permitted to read (up to 50).",
+            "items" : {
+              "$ref" : "#/components/schemas/OutsideInstance"
+            }
+          },
+          "restrictedCount" : {
+            "type" : "integer",
+            "format" : "int64",
+            "description" : "Number of metadata instances the caller does not have permission to read."
+          },
+          "totalCount" : {
+            "type" : "integer",
+            "format" : "int64",
+            "description" : "Total number of metadata instances based on this template."
+          }
+        }
+      },
       "TemplateUpdateCheck" : {
         "type" : "object",
         "additionalProperties" : false,
@@ -15122,6 +18043,31 @@
           }
         },
         "required" : [ "canBeUpdated" ]
+      },
+      "TermVerification" : {
+        "type" : "object",
+        "description" : "Whether a value constraint admits a term. A semantic check, separate from structural validity and from any save policy. An unavailable release, an incomplete lookup or an outage answers unavailable, never failed.",
+        "properties" : {
+          "code" : {
+            "type" : "string",
+            "description" : "A code for the outcome, such as controlledTermVerified, controlledTermCodeNotFound, semanticNotChecked or semanticUnavailable."
+          },
+          "iri" : {
+            "type" : "string",
+            "description" : "The term that was checked: the termIri as sent, or the term a system and code resolved to. Null when the code resolved to no term.",
+            "nullable" : true
+          },
+          "message" : {
+            "type" : "string",
+            "description" : "A description of the outcome."
+          },
+          "status" : {
+            "type" : "string",
+            "description" : "passed when the value constraint admits the term, failed when it does not, notChecked when it states no constraint, and unavailable when the answer could not be established.",
+            "enum" : [ "passed", "failed", "notChecked", "unavailable" ]
+          }
+        },
+        "required" : [ "code", "message", "status" ]
       },
       "TransferOwnershipRequest" : {
         "type" : "object",
@@ -15312,6 +18258,509 @@
         }, {
           "$ref" : "#/components/schemas/InstanceWithSchema"
         } ]
+      },
+      "ValueConstraintCodeMapping" : {
+        "type" : "object",
+        "additionalProperties" : false,
+        "description" : "Everything a code resolution depends on: the release, its notation map, whether codes compare case-sensitively, the rule deriving an IRI from a code, and the resolution policy.",
+        "properties" : {
+          "caseSensitive" : {
+            "type" : "boolean",
+            "description" : "Whether codes compare case-sensitively; null where the code system says nothing.",
+            "nullable" : true
+          },
+          "derivation" : {
+            "type" : "string",
+            "description" : "The rule deriving an IRI from a code: a code style and an IRI prefix. Null when the code system derives none.",
+            "nullable" : true
+          },
+          "format" : {
+            "type" : "string",
+            "description" : "The mapping's format.",
+            "example" : "CEDAR-code-mapping-v1"
+          },
+          "id" : {
+            "type" : "string",
+            "description" : "The mapping's identifier: a SHA-256 over the other fields."
+          },
+          "notations" : {
+            "type" : "string",
+            "description" : "The digest of the release's notation map."
+          },
+          "notationsCaptured" : {
+            "type" : "boolean",
+            "description" : "Whether the release's declared codes were captured. When false, only the IRI the code system derives from the code was checked."
+          },
+          "policy" : {
+            "type" : "string",
+            "description" : "The revision of the resolution policy."
+          },
+          "release" : {
+            "type" : "string",
+            "description" : "The content identity of the release the code was resolved in."
+          }
+        }
+      },
+      "ValueConstraintDiff" : {
+        "type" : "object",
+        "description" : "How the terms the after value constraint admits differ from those the before value constraint admits, each read from local terminology snapshots alone. The counts are exact. Each list holds at most 5,000 entries, and truncated says one was cut.",
+        "properties" : {
+          "added" : {
+            "type" : "array",
+            "description" : "The terms only the after side admits.",
+            "items" : {
+              "$ref" : "#/components/schemas/ValueConstraintDiffMember"
+            }
+          },
+          "addedCount" : {
+            "type" : "integer",
+            "format" : "int32",
+            "description" : "How many terms only the after side admits."
+          },
+          "afterTotal" : {
+            "type" : "integer",
+            "format" : "int32",
+            "description" : "How many terms the after side admits."
+          },
+          "beforeTotal" : {
+            "type" : "integer",
+            "format" : "int32",
+            "description" : "How many terms the before side admits."
+          },
+          "diagnostics" : {
+            "type" : "array",
+            "description" : "Why the diff is unavailable, each reason prefixed with the side it concerns, and anything noticed while reading either side.",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "labelsChanged" : {
+            "type" : "array",
+            "description" : "The terms both sides admit whose label changed.",
+            "items" : {
+              "$ref" : "#/components/schemas/ValueConstraintLabelChange"
+            }
+          },
+          "labelsChangedCount" : {
+            "type" : "integer",
+            "format" : "int32",
+            "description" : "How many terms both sides admit whose label changed."
+          },
+          "metadataChanged" : {
+            "type" : "array",
+            "description" : "The terms both sides admit whose obsolete flag or replacement changed.",
+            "items" : {
+              "$ref" : "#/components/schemas/ValueConstraintMetadataChange"
+            }
+          },
+          "metadataChangedCount" : {
+            "type" : "integer",
+            "format" : "int32",
+            "description" : "How many terms both sides admit whose obsolete flag or replacement changed."
+          },
+          "newlyObsolete" : {
+            "type" : "array",
+            "description" : "The terms both sides admit that are active before and obsolete after. Each also appears in metadataChanged.",
+            "items" : {
+              "$ref" : "#/components/schemas/ValueConstraintDiffMember"
+            }
+          },
+          "newlyObsoleteCount" : {
+            "type" : "integer",
+            "format" : "int32",
+            "description" : "How many terms both sides admit that are active before and obsolete after."
+          },
+          "pathsChanged" : {
+            "type" : "array",
+            "description" : "The IRIs of the terms both sides admit through a different hierarchy path or source.",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "pathsChangedCount" : {
+            "type" : "integer",
+            "format" : "int32",
+            "description" : "How many terms both sides admit through a different hierarchy path or source."
+          },
+          "removed" : {
+            "type" : "array",
+            "description" : "The terms only the before side admits.",
+            "items" : {
+              "$ref" : "#/components/schemas/ValueConstraintDiffMember"
+            }
+          },
+          "removedCount" : {
+            "type" : "integer",
+            "format" : "int32",
+            "description" : "How many terms only the before side admits."
+          },
+          "sharedCount" : {
+            "type" : "integer",
+            "format" : "int32",
+            "description" : "How many terms both sides admit."
+          },
+          "status" : {
+            "type" : "string",
+            "description" : "complete when both sides were expanded completely. unavailable when either side cannot be read locally or exceeds the expansion ceiling; the lists are then empty and diagnostics says why.",
+            "enum" : [ "complete", "unavailable" ]
+          },
+          "totalCapped" : {
+            "type" : "boolean",
+            "description" : "Whether a side holds more terms than the expansion ceiling of 50,000."
+          },
+          "truncated" : {
+            "type" : "boolean",
+            "description" : "Whether any list was cut at 5,000 entries. The counts still count every entry."
+          }
+        },
+        "required" : [ "added", "addedCount", "afterTotal", "beforeTotal", "diagnostics", "labelsChanged", "labelsChangedCount", "metadataChanged", "metadataChangedCount", "newlyObsolete", "newlyObsoleteCount", "pathsChanged", "pathsChangedCount", "removed", "removedCount", "sharedCount", "status", "totalCapped", "truncated" ]
+      },
+      "ValueConstraintDiffMember" : {
+        "type" : "object",
+        "description" : "A term one side admits, as that side's release holds it: the after side for an added or newly obsolete term, the before side for a removed one.",
+        "properties" : {
+          "code" : {
+            "type" : "string",
+            "description" : "The notation the release declares for the term, else the code its code system derives from its IRI."
+          },
+          "display" : {
+            "type" : "string",
+            "description" : "The term's label in the requested language when the release holds one, else its preferred label."
+          },
+          "inactive" : {
+            "type" : "boolean",
+            "description" : "Whether the release marks the term obsolete or retired."
+          },
+          "iri" : {
+            "type" : "string",
+            "description" : "The term's IRI."
+          },
+          "system" : {
+            "type" : "string",
+            "description" : "The canonical URI of the term's code system, else the vocabulary's acronym."
+          },
+          "version" : {
+            "type" : "string",
+            "description" : "The identifier of the release the term was read from."
+          }
+        },
+        "required" : [ "inactive", "iri" ]
+      },
+      "ValueConstraintDocument" : {
+        "type" : "object",
+        "additionalProperties" : true,
+        "description" : "A standalone value constraint. Beyond the common artifact keys it carries the model's versioning keys and its rules under `_valueConstraints`. It has none of a field's JSON Schema keys. The rules under `_valueConstraints` depend on the datatype.",
+        "properties" : {
+          "@context" : {
+            "type" : "object",
+            "additionalProperties" : true,
+            "description" : "JSON-LD context for the keys the artifact uses."
+          },
+          "@id" : {
+            "type" : "string",
+            "format" : "uri",
+            "description" : "The artifact's IRI. The server mints it on a POST, so a body sent to POST carries none; a body sent to PUT carries the IRI of the path."
+          },
+          "@type" : {
+            "type" : "string",
+            "format" : "uri",
+            "description" : "IRI of the artifact kind.",
+            "enum" : [ "https://schema.metadatacenter.org/core/ValueConstraint" ]
+          },
+          "_annotations" : {
+            "type" : "object",
+            "additionalProperties" : true,
+            "description" : "Annotations, keyed by property IRI, each a literal under `@value` or an IRI under `@id`.",
+            "nullable" : true
+          },
+          "_valueConstraints" : {
+            "type" : "object",
+            "additionalProperties" : true,
+            "description" : "The rules: the datatype under `datatype` and the rule keys that datatype admits, such as a string's length and pattern, a number's range, or a coded constraint's ontologies, classes, branches, value sets, intersections, references and exclusions."
+          },
+          "bibo:status" : {
+            "type" : "string",
+            "description" : "Publication status. A published revision can no longer be changed.",
+            "enum" : [ "bibo:draft", "bibo:published" ]
+          },
+          "oslc:modifiedBy" : {
+            "type" : "string",
+            "format" : "uri",
+            "description" : "IRI of the user who last changed it."
+          },
+          "pav:createdBy" : {
+            "type" : "string",
+            "format" : "uri",
+            "description" : "IRI of the user who created it."
+          },
+          "pav:createdOn" : {
+            "type" : "string",
+            "format" : "date-time",
+            "description" : "When the artifact was created."
+          },
+          "pav:derivedFrom" : {
+            "type" : "string",
+            "format" : "uri",
+            "description" : "IRI of the value constraint this one was copied from, when there is one.",
+            "nullable" : true
+          },
+          "pav:lastUpdatedOn" : {
+            "type" : "string",
+            "format" : "date-time",
+            "description" : "When the artifact was last changed."
+          },
+          "pav:previousVersion" : {
+            "type" : "string",
+            "format" : "uri",
+            "description" : "IRI of the published revision this draft succeeds, when there is one.",
+            "nullable" : true
+          },
+          "pav:version" : {
+            "type" : "string",
+            "description" : "The value constraint's own version. A new draft is 0.0.1."
+          },
+          "schema:description" : {
+            "type" : "string",
+            "description" : "Description shown with the name."
+          },
+          "schema:identifier" : {
+            "type" : "string",
+            "description" : "Caller-assigned identifier.",
+            "nullable" : true
+          },
+          "schema:name" : {
+            "type" : "string",
+            "description" : "Display name."
+          },
+          "schema:schemaVersion" : {
+            "type" : "string",
+            "description" : "Version of the CEDAR model the value constraint conforms to."
+          },
+          "skos:altLabel" : {
+            "type" : "array",
+            "description" : "Alternate labels, when any are stated.",
+            "items" : {
+              "type" : "string",
+              "description" : "Alternate labels, when any are stated.",
+              "nullable" : true
+            },
+            "nullable" : true
+          },
+          "skos:prefLabel" : {
+            "type" : "string",
+            "description" : "Preferred label, when one is stated.",
+            "nullable" : true
+          }
+        }
+      },
+      "ValueConstraintExpansion" : {
+        "type" : "object",
+        "description" : "One page of the terms a value constraint admits, read from local terminology snapshots alone.",
+        "properties" : {
+          "diagnostics" : {
+            "type" : "array",
+            "description" : "Why the expansion is unavailable or capped, and anything noticed while reading it.",
+            "items" : {
+              "type" : "string"
+            }
+          },
+          "limit" : {
+            "type" : "integer",
+            "format" : "int32",
+            "description" : "The most members one page returns."
+          },
+          "members" : {
+            "type" : "array",
+            "description" : "The page. Members are ordered active before inactive, then by display label ignoring case, then by IRI.",
+            "items" : {
+              "$ref" : "#/components/schemas/ValueConstraintExpansionMember"
+            }
+          },
+          "offset" : {
+            "type" : "integer",
+            "format" : "int32",
+            "description" : "The position of the first member returned."
+          },
+          "status" : {
+            "type" : "string",
+            "description" : "complete when every source was read locally. unavailable when a source, release or reference cannot be read locally; members is then empty and diagnostics says why.",
+            "enum" : [ "complete", "unavailable" ]
+          },
+          "total" : {
+            "type" : "integer",
+            "format" : "int32",
+            "description" : "How many terms match after the filter and activeOnly, counting at most the ceiling of 50,000. 0 when the expansion is unavailable."
+          },
+          "totalCapped" : {
+            "type" : "boolean",
+            "description" : "Whether the expansion stopped at the ceiling, so that more terms may match than total counts."
+          }
+        },
+        "required" : [ "diagnostics", "limit", "members", "offset", "status", "total", "totalCapped" ]
+      },
+      "ValueConstraintExpansionMember" : {
+        "type" : "object",
+        "description" : "One term a value constraint admits, as the local release it was read from holds it.",
+        "properties" : {
+          "code" : {
+            "type" : "string",
+            "description" : "The notation the release declares for the term, else the code its code system derives from the IRI."
+          },
+          "display" : {
+            "type" : "string",
+            "description" : "The term's label in the requested language when the release holds one, else its preferred label."
+          },
+          "inactive" : {
+            "type" : "boolean",
+            "description" : "Whether the release marks the term obsolete or retired."
+          },
+          "iri" : {
+            "type" : "string",
+            "description" : "The term's IRI."
+          },
+          "sourceAcronym" : {
+            "type" : "string",
+            "description" : "The acronym of the vocabulary the term was read from."
+          },
+          "system" : {
+            "type" : "string",
+            "description" : "The canonical URI of the term's code system, else the vocabulary's acronym."
+          },
+          "version" : {
+            "type" : "string",
+            "description" : "The identifier of the release the term was read from."
+          }
+        },
+        "required" : [ "inactive", "iri" ]
+      },
+      "ValueConstraintLabelChange" : {
+        "type" : "object",
+        "description" : "A term both sides admit whose label differs between them.",
+        "properties" : {
+          "afterDisplay" : {
+            "type" : "string",
+            "description" : "The term's label on the after side."
+          },
+          "beforeDisplay" : {
+            "type" : "string",
+            "description" : "The term's label on the before side."
+          },
+          "code" : {
+            "type" : "string",
+            "description" : "The term's code on the after side."
+          },
+          "iri" : {
+            "type" : "string",
+            "description" : "The term's IRI."
+          },
+          "system" : {
+            "type" : "string",
+            "description" : "The canonical URI of the term's code system, else the vocabulary's acronym."
+          }
+        },
+        "required" : [ "iri" ]
+      },
+      "ValueConstraintMetadataChange" : {
+        "type" : "object",
+        "description" : "A term both sides admit whose obsolete flag or replacement differs between them.",
+        "properties" : {
+          "afterInactive" : {
+            "type" : "boolean",
+            "description" : "Whether the after release marks the term obsolete."
+          },
+          "afterReplacedBy" : {
+            "type" : "string",
+            "description" : "The term the after release names as its replacement."
+          },
+          "beforeInactive" : {
+            "type" : "boolean",
+            "description" : "Whether the before release marks the term obsolete."
+          },
+          "beforeReplacedBy" : {
+            "type" : "string",
+            "description" : "The term the before release names as its replacement."
+          },
+          "code" : {
+            "type" : "string",
+            "description" : "The term's code on the after side."
+          },
+          "display" : {
+            "type" : "string",
+            "description" : "The term's label on the after side."
+          },
+          "iri" : {
+            "type" : "string",
+            "description" : "The term's IRI."
+          },
+          "system" : {
+            "type" : "string",
+            "description" : "The canonical URI of the term's code system, else the vocabulary's acronym."
+          }
+        },
+        "required" : [ "afterInactive", "beforeInactive", "iri" ]
+      },
+      "ValueConstraintReferencesResponse" : {
+        "type" : "object",
+        "description" : "Permission-scoped list of saved schemas referencing a value-constraint revision.",
+        "properties" : {
+          "references" : {
+            "type" : "array",
+            "description" : "Referencing schemas the caller is permitted to read.",
+            "items" : {
+              "$ref" : "#/components/schemas/ReferencingSchema"
+            }
+          },
+          "restrictedCount" : {
+            "type" : "integer",
+            "format" : "int32",
+            "description" : "Number of referencing schemas the caller does not have permission to read."
+          },
+          "totalCount" : {
+            "type" : "integer",
+            "format" : "int32",
+            "description" : "Total number of saved schemas referencing this value-constraint revision."
+          }
+        }
+      },
+      "ValueConstraintTermSelector" : {
+        "type" : "object",
+        "additionalProperties" : false,
+        "description" : "The term to check: termIri alone, or system and code with an optional version and codeMapping. A body that sends termIri together with system, code, version or codeMapping, that sends neither form, or that holds any other key is refused.",
+        "properties" : {
+          "code" : {
+            "type" : "string",
+            "description" : "A code of system. Sent with system.",
+            "example" : "HP:0000118",
+            "nullable" : true
+          },
+          "codeMapping" : {
+            "type" : "object",
+            "description" : "The code mapping an earlier answer reported in resolution.codeMapping: its id, or the whole value. The code is resolved under that mapping again, so the answer is the one recorded, or unavailable when the mapping is no longer held. A whole value names its release, so version may be omitted. Sent only with system and code.",
+            "nullable" : true,
+            "oneOf" : [ {
+              "type" : "string"
+            }, {
+              "$ref" : "#/components/schemas/ValueConstraintCodeMapping"
+            } ]
+          },
+          "system" : {
+            "type" : "string",
+            "description" : "The code system that code belongs to: a canonical code system URI, which may carry an inline |version, or the acronym of a locally served vocabulary. Sent with code.",
+            "example" : "http://purl.obolibrary.org/obo/hp.owl",
+            "nullable" : true
+          },
+          "termIri" : {
+            "type" : "string",
+            "description" : "The exact identifier of the term to check: an absolute IRI.",
+            "example" : "http://purl.obolibrary.org/obo/HP_0000118",
+            "nullable" : true
+          },
+          "version" : {
+            "type" : "string",
+            "description" : "The release of system to read: a release identifier, tag or release date. Without it the latest release held is read. Sent only with system and code.",
+            "nullable" : true
+          }
+        }
       },
       "VersionListResponse" : {
         "type" : "object",

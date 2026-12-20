@@ -170,6 +170,10 @@ public final class ArtifactRestoreCompletionService implements AutoCloseable {
     if (job.verbatim()) {
       url += (url.contains("?") ? "&" : "?") + QP_VERBATIM + "=true";
     }
+    if (job.resourceType() == CedarResourceType.FIELD || job.resourceType() == CedarResourceType.ELEMENT
+        || job.resourceType() == CedarResourceType.TEMPLATE) {
+      url += (url.contains("?") ? "&" : "?") + org.metadatacenter.util.http.ValueConstraintQuery.RESTORE + "=true";
+    }
     try (ClassicHttpResponse response = new ArtifactServiceClient(cedarConfig)
         .put(url, admin, job.preImage(), job.conditionEtag())) {
       int status = response.getCode();

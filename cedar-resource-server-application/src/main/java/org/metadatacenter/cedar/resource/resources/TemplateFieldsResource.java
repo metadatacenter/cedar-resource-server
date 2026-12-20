@@ -43,6 +43,10 @@ import static org.metadatacenter.rest.assertion.GenericAssertions.LoggedIn;
 @SecurityRequirement(name = "api_key")
 public class TemplateFieldsResource extends AbstractResourceServerResource {
 
+  private static final String BOOLEAN_EXAMPLE =
+      "Inline YAML example with a native default."
+      + "\n\n```yaml\ntype: boolean-field\nname: Frozen\ndatatype: xsd:boolean\nmodelVersion: 1.6.0\ndefault: false\n```";
+
   public TemplateFieldsResource(CedarConfig cedarConfig) {
     super(cedarConfig);
   }
@@ -54,7 +58,8 @@ public class TemplateFieldsResource extends AbstractResourceServerResource {
   @Operation(summary = "Create a template field", description = "Create a template field. The body can be JSON or YAML, "
       + "selected via the Content-Type header. A YAML body must be the full or minimal form: the "
       + "compact form is a lossy read-time convenience and is rejected.")
-  @RequestBody(description = "The template field to be created", required = true, content = @Content(schema = @Schema(implementation = SchemaArtifactDocument.class)))
+  @RequestBody(description = "The template field to be created. "
+      + BOOLEAN_EXAMPLE, required = true, content = @Content(schema = @Schema(implementation = SchemaArtifactDocument.class)))
   @ApiResponses({
       @ApiResponse(responseCode = "201", description = "A template field", content = @Content(schema = @Schema(implementation = SchemaArtifactDocument.class)),
           headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
@@ -76,7 +81,7 @@ public class TemplateFieldsResource extends AbstractResourceServerResource {
     c.must(c.user()).be(LoggedIn);
     c.must(c.user()).have(CedarPermission.TEMPLATE_FIELD_CREATE);
     rejectCompactOnWriteOperations(compactParam);
-    String content = artifactRequestBodyAsJson(requestBody, CedarResourceType.FIELD);
+    String content = schemaRequestBody(requestBody, CedarResourceType.FIELD);
     Response artifactResponse = executeResourceCreationOnArtifactServerAndGraphDb(c, CedarResourceType.FIELD, Optional.empty(), folderId, content);
     return negotiateArtifactResponse(artifactResponse, CedarResourceType.FIELD);
   }
@@ -89,9 +94,13 @@ public class TemplateFieldsResource extends AbstractResourceServerResource {
           + "RDF N-Quads is supported for instances only; schema artifacts return 406.",
       schema = @Schema(type = "string", allowableValues = {"jsonld", "json", "yaml", "rdf-nquad"}))
   @Produces({MediaType.APPLICATION_JSON, HttpConstants.CONTENT_TYPE_APPLICATION_YAML, "application/yaml"})
+  @Parameter(name = "If-None-Match", in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER,
+      description = "A matching representation tag returns 304.", schema = @Schema(type = "string"))
   @Operation(summary = "Get a template field", description = "Get a template field as JSON or YAML, selected via the "
       + "Accept header.")
   @ApiResponses({
+      @ApiResponse(responseCode = "304", description = "The selected representation is unchanged",
+          headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
       @ApiResponse(responseCode = "200", description = "A template field", content = @Content(schema = @Schema(implementation = SchemaArtifactDocument.class)),
           headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
       @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
@@ -116,7 +125,7 @@ public class TemplateFieldsResource extends AbstractResourceServerResource {
     CedarFieldId fid = CedarFieldId.build(id);
 
     userMustHaveCapabilityOnArtifact(c, fid, org.metadatacenter.server.security.model.permission.resource.ResourceCapability.READ_RESOURCE);
-    return executeArtifactGetNegotiated(c, CedarResourceType.FIELD, fid, compactParam);
+    return conditionalRead(executeArtifactGetNegotiated(c, CedarResourceType.FIELD, fid, compactParam));
   }
 
 
@@ -194,7 +203,8 @@ public class TemplateFieldsResource extends AbstractResourceServerResource {
       + "selected via the Content-Type header. A YAML body must be the full or minimal form: the "
       + "compact form is a lossy read-time convenience and is rejected.",
       parameters = @Parameter(ref = "#/components/parameters/IfMatchForCreateOrReplace"))
-  @RequestBody(description = "The template field to be updated", required = true, content = @Content(schema = @Schema(implementation = SchemaArtifactDocument.class)))
+  @RequestBody(description = "The template field to be updated. "
+      + BOOLEAN_EXAMPLE, required = true, content = @Content(schema = @Schema(implementation = SchemaArtifactDocument.class)))
   @ApiResponses({
       @ApiResponse(responseCode = "200", description = "A template field",
           content = @Content(mediaType = MediaType.APPLICATION_JSON, schema = @Schema(ref = "#/components/schemas/ArtifactRecord")),
@@ -231,7 +241,7 @@ public class TemplateFieldsResource extends AbstractResourceServerResource {
       c.must(c.user()).have(CedarPermission.WRITE_ARTIFACT_VERBATIM);
     }
     rejectYamlVerbatimWrite(verbatim);
-    String content = artifactRequestBodyAsJson(requestBody, CedarResourceType.FIELD);
+    String content = schemaRequestBody(requestBody, CedarResourceType.FIELD);
     Response artifactResponse = executeResourceCreateOrUpdateViaPut(c, CedarResourceType.FIELD, fid, folderId, content, verbatim);
     return negotiateArtifactResponse(artifactResponse, CedarResourceType.FIELD);
   }

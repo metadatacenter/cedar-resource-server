@@ -62,7 +62,7 @@ components:
           format: uri
         resourceType:
           type: string
-          enum: [folder, field, element, template, instance]
+          enum: [folder, field, element, template, instance, value-constraint]
         'schema:name':
           type: string
           nullable: true
@@ -77,6 +77,11 @@ components:
         lastUpdatedOnTS:
           type: integer
           format: int64
+        datatype:
+          type: string
+          description: |
+            The datatype a value constraint states, such as xsd:string or iri. Search results carry it for a
+            value constraint whose search document records it; other summaries, and other kinds, omit it.
       additionalProperties: true
     NodeListRequest:
       type: object
@@ -125,7 +130,7 @@ components:
     OpenResourceSummary:
       type: object
       description: |
-        The complete public summary of one direct child of an open folder. A field, element or
+        The complete public summary of one direct child of an open folder. A field, element, value constraint or
         template also states its version and publication status, as its own document does. ACLs,
         caller-specific permissions, provenance, timestamps, DOI data and every other stored graph
         property are deliberately left out.
@@ -139,17 +144,17 @@ components:
           format: uri
         resourceType:
           type: string
-          enum: [folder, field, element, template, instance]
+          enum: [folder, field, element, template, instance, value-constraint]
         'schema:name':
           type: string
           nullable: true
         'pav:version':
           type: string
-          description: The version of a field, element or template; absent for folders and instances.
+          description: The version of a field, element, template or value constraint; absent for folders and instances.
         'bibo:status':
           type: string
           enum: ['bibo:draft', 'bibo:published']
-          description: The publication status of a field, element or template; absent for folders and instances.
+          description: The publication status of a field, element, template or value constraint; absent for folders and instances.
       additionalProperties: false
     OpenPathSegment:
       type: object
@@ -507,7 +512,7 @@ components:
           format: uri
         resourceType:
           type: string
-          enum: [folder, field, element, template, instance]
+          enum: [folder, field, element, template, instance, value-constraint]
         'schema:name':
           type: string
           nullable: true
@@ -780,10 +785,19 @@ components:
         propertyName: resourceType
         mapping:
           folder: '#/components/schemas/Folder'
+          value-constraint: '#/components/schemas/ArtifactRecord'
           field: '#/components/schemas/ArtifactRecord'
           element: '#/components/schemas/ArtifactRecord'
           template: '#/components/schemas/ArtifactRecord'
           instance: '#/components/schemas/ArtifactRecord'
+    AbsentSummary:
+      description: |
+        The null a summary property holds when there is nothing to summarize. OpenAPI 3.0 admits
+        null only beside a type, so a property that is either a summary or null names this schema
+        beside the summary's.
+      type: object
+      nullable: true
+      enum: [null]
     ArtifactDetails:
       description: An artifact together with what the current user may do with it.
       allOf:
@@ -795,10 +809,10 @@ components:
             currentUserPermissions:
               $ref: '#/components/schemas/CurrentUserResourcePermissions'
             isBasedOn:
-              allOf:
+              description: Summary of the template an instance was filled in against, or null.
+              anyOf:
                 - $ref: '#/components/schemas/ResourceSummary'
-              nullable: true
-              description: Summary of the template an instance was filled in against.
+                - $ref: '#/components/schemas/AbsentSummary'
     ArtifactReport:
       description: |
         An artifact's details together with what surrounds it: where it sits, what it was derived
@@ -808,10 +822,10 @@ components:
         - type: object
           properties:
             derivedFrom:
-              allOf:
+              description: Summary of the artifact this one was copied from, or null.
+              anyOf:
                 - $ref: '#/components/schemas/ResourceSummary'
-              nullable: true
-              description: Summary of the artifact this one was copied from.
+                - $ref: '#/components/schemas/AbsentSummary'
             versions:
               type: array
               nullable: true

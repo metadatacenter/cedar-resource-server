@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import java.util.*;
 import java.util.stream.Stream;
 import static org.junit.jupiter.api.Assertions.*;
@@ -21,7 +22,22 @@ class RecursiveFolderDeletionTest {
     Inventory current = new Inventory(List.of(ROOT, SUB, TEMPLATE, INSTANCE), Map.of("template", List.of("instance")));
     List<String> removed = new ArrayList<>();
     String fail;
+    final Set<String> reserved = new HashSet<>();
+    Map<String, OutsideInstance> readableOutside = Map.of();
+    Runnable afterReserve = () -> {};
+    public Reservation reserveConstraints(List<String> ids) {
+      reserved.addAll(ids);
+      afterReserve.run();
+      return reserved::clear;
+    }
     public Inventory inventory() { return current; }
+    @Override public Map<String, OutsideInstance> readableOutsideInstances(Set<String> ids) {
+      Map<String, OutsideInstance> out = new HashMap<>();
+      for (String id : ids) {
+        if (readableOutside.containsKey(id)) out.put(id, readableOutside.get(id));
+      }
+      return out;
+    }
     public Step delete(Entry e) {
       if (e.id().equals(fail)) return new Step(false, Reason.ITEM_CHANGED);
       removed.add(e.id()); return new Step(true, Reason.COMPLETED);
@@ -201,6 +217,141 @@ class RecursiveFolderDeletionTest {
     assertEquals("completed", service.execute(service.plan().token()).status());
     assertEquals(List.of("draft", "root"), store.removed);
   }
+  // Missing proof must still refuse the whole tree. A complete inventory enables ordered deletion.
+  private static final Entry CONSTRAINT = entry("constraint", VALUE_CONSTRAINT, "sub", 2);
+
+  @ParameterizedTest(name = "value constraint at depth {0}")
+  @ValueSource(ints = {1, 2, 5})
+  void aValueConstraintWithoutReferenceProofRefusesTheWholeTree(int depth) throws Exception {
+    Fake store = new Fake();
+    Entry constraint = entry("constraint", VALUE_CONSTRAINT, depth == 1 ? "root" : "sub", depth);
+    store.current = new Inventory(List.of(ROOT, SUB, TEMPLATE, INSTANCE, constraint), store.current.references());
+    var service = new RecursiveFolderDeletion(store, "user", "root");
+    Plan plan = service.plan();
+    assertFalse(plan.allowed());
+    assertEquals(1, plan.restrictedItems());
+    assertEquals(0, plan.protectedFolders()); assertEquals(0, plan.templatesWithOutsideInstances());
+    Item item = plan.items().stream().filter(i -> i.type().equals(VALUE_CONSTRAINT)).findFirst().orElseThrow();
+    assertEquals("constraint", item.id()); assertFalse(item.deletable());
+    assertTrue(plan.items().stream().filter(i -> !i.type().equals(VALUE_CONSTRAINT)).allMatch(Item::deletable),
+        "the other members stay deletable, so only the value constraint is reported as the blocker");
+    Outcome outcome = service.execute(plan.token());
+    assertEquals("blocked", outcome.status()); assertEquals(Reason.BLOCKED.code(), outcome.code());
+    assertEquals(5, outcome.remaining());
+    assertTrue(store.removed.isEmpty(), "the instance, which would go first, must survive too");
+    assertTrue(outcome.deleted().values().stream().allMatch(n -> n == 0));
+  }
+  @Test void insideBindingsOperandsAndVersionEdgesAreRemovedBeforeTheirTargets() throws Exception {
+    Fake store = new Fake();
+    Entry field = entry("bound", "field", "root", 1);
+    Entry operand = entry("operand", VALUE_CONSTRAINT, "root", 1);
+    Entry successor = new Entry("successor", "new", VALUE_CONSTRAINT, "root", 1,
+        1, "\"1\"", true, true, false, "constraint");
+    store.current = new Inventory(List.of(ROOT, SUB, CONSTRAINT, TEMPLATE, INSTANCE, field, operand, successor),
+        Map.of("template", List.of("instance"), "constraint", List.of("bound", "template", "successor", "successor"),
+            "successor", List.of("operand"), "operand", List.of()));
+    var service = new RecursiveFolderDeletion(store, "user", "root");
+    Plan plan = service.plan();
+    assertTrue(plan.allowed());
+    assertEquals("completed", service.execute(plan.token()).status());
+    assertEquals(List.of("instance", "bound", "template", "operand", "successor", "constraint", "sub", "root"),
+        store.removed);
+  }
+
+  @Test void aBindingDuringAcquisitionMakesConfirmationStaleAndReleasesAllReservations() throws Exception {
+    Fake store = new Fake();
+    var entries = List.of(ROOT, SUB, CONSTRAINT, entry("other", VALUE_CONSTRAINT, "root", 1));
+    store.current = new Inventory(entries, Map.of("constraint", List.of(), "other", List.of()));
+    var service = new RecursiveFolderDeletion(store, "user", "root");
+    var safe = service.plan();
+    assertTrue(store.reserved.isEmpty());
+    store.afterReserve = () -> {
+      assertEquals(Set.of("constraint", "other"), store.reserved);
+      store.current = new Inventory(entries, Map.of("constraint", List.of(), "other", List.of("outside")));
+    };
+    assertEquals("changed", service.execute(safe.token()).status());
+    assertTrue(store.removed.isEmpty());
+    assertTrue(store.reserved.isEmpty());
+  }
+
+  @Test void privateOutsideReferencesAndCyclesBlockAndNeverLeak() throws Exception {
+    Fake store = new Fake();
+    var service = new RecursiveFolderDeletion(store, "user", "root");
+    var entries = List.of(ROOT, SUB, CONSTRAINT, entry("second", VALUE_CONSTRAINT, "root", 1));
+    store.current = new Inventory(entries, Map.of("constraint", List.of("private-source"), "second", List.of()));
+    Plan plan = service.plan();
+    assertFalse(plan.allowed());
+    assertFalse(plan.toString().contains("private-source"));
+    assertEquals("blocked", service.execute(plan.token()).status());
+    store.current = new Inventory(entries, Map.of("constraint", List.of("other-private"), "second", List.of()));
+    assertEquals("changed", service.execute(plan.token()).status());
+    store.current = new Inventory(entries, Map.of("constraint", List.of("second"), "second", List.of("constraint")));
+    Plan cycle = service.plan();
+    assertFalse(cycle.allowed());
+    assertEquals("blocked", service.execute(cycle.token()).status());
+    assertTrue(store.removed.isEmpty());
+  }
+
+  @Test void aChangedInternalBindingInvalidatesConfirmationEvenWhenBothPlansAreSafe() throws Exception {
+    Fake store = new Fake();
+    var service = new RecursiveFolderDeletion(store, "user", "root");
+    var entries = List.of(ROOT, SUB, CONSTRAINT, entry("a", "field", "root", 1), entry("b", "field", "root", 1));
+    store.current = new Inventory(entries, Map.of("constraint", List.of("a")));
+    Plan plan = service.plan();
+    assertTrue(plan.allowed());
+    store.current = new Inventory(entries, Map.of("constraint", List.of("b")));
+    assertTrue(service.plan().allowed());
+    assertEquals("changed", service.execute(plan.token()).status());
+    assertTrue(store.removed.isEmpty());
+  }
+
+  @Test void valueConstraintsAreCountedUnderTheirOwnType() throws Exception {
+    Fake store = new Fake();
+    store.current = new Inventory(List.of(ROOT, SUB, CONSTRAINT, entry("successor", VALUE_CONSTRAINT, "root", 1)), Map.of());
+    Plan plan = new RecursiveFolderDeletion(store, "user", "root").plan();
+    assertEquals(Map.of("folder", 2L, "template", 0L, "element", 0L, "field", 0L, "instance", 0L,
+        VALUE_CONSTRAINT, 2L), plan.counts());
+    assertEquals(2, plan.restrictedItems(), "each value constraint is one blocker");
+  }
+  @Test void aFolderWithoutValueConstraintsKeepsItsLegacyCounts() throws Exception {
+    Fake store = new Fake(); var service = new RecursiveFolderDeletion(store, "user", "root");
+    Plan plan = service.plan();
+    assertEquals(List.of("folder", "template", "element", "field", "instance"), List.copyOf(plan.counts().keySet()));
+    Outcome outcome = service.execute(plan.token());
+    assertEquals(List.of("folder", "template", "element", "field", "instance"), List.copyOf(outcome.deleted().keySet()));
+  }
+  @ParameterizedTest(name = "caller may delete it: {0}")
+  @ValueSource(booleans = {true, false})
+  void aHiddenValueConstraintBlocksOnceWithoutRevealingItsIdentity(boolean deletable) throws Exception {
+    Fake store = new Fake();
+    var hidden = new Entry("private-constraint", "Private constraint", VALUE_CONSTRAINT, "sub", 2, 1, "\"1\"",
+        false, deletable, false, null);
+    store.current = new Inventory(List.of(ROOT, SUB, hidden), Map.of());
+    var service = new RecursiveFolderDeletion(store, "user", "root");
+    Plan plan = service.plan();
+    assertFalse(plan.allowed()); assertEquals(1, plan.restrictedItems());
+    Item item = plan.items().stream().filter(i -> i.type().equals(VALUE_CONSTRAINT)).findFirst().orElseThrow();
+    assertNull(item.id()); assertNull(item.name()); assertNull(item.parentId());
+    assertEquals(0, item.instancesInside()); assertEquals(0, item.instancesOutside());
+    assertFalse(plan.toString().contains("private-constraint")); assertFalse(plan.toString().contains("Private constraint"));
+    assertEquals("blocked", service.execute(plan.token()).status()); assertTrue(store.removed.isEmpty());
+  }
+  @Test void aValueConstraintAddedAfterConfirmationIsRefusedAndThenBlocks() throws Exception {
+    Fake store = new Fake(); var service = new RecursiveFolderDeletion(store, "user", "root");
+    String token = service.plan().token();
+    store.current = new Inventory(List.of(ROOT, SUB, TEMPLATE, INSTANCE, CONSTRAINT), store.current.references());
+    assertEquals("changed", service.execute(token).status()); assertTrue(store.removed.isEmpty());
+    assertEquals("blocked", service.execute(service.plan().token()).status()); assertTrue(store.removed.isEmpty());
+  }
+  /** Experimental spellings of the type, and any other unknown type, make the inventory inconsistent. */
+  @ParameterizedTest(name = "type {0}")
+  @ValueSource(strings = {"value-domain", "valueDomain", "ValueConstraint", "value-constraints", ""})
+  void anUnrecognizedTypeFailsClosed(String type) {
+    Fake store = new Fake();
+    store.current = new Inventory(List.of(ROOT, entry("unknown", type, "root", 1)), Map.of());
+    assertThrows(IllegalStateException.class, () -> new RecursiveFolderDeletion(store, "user", "root").plan());
+    assertTrue(store.removed.isEmpty());
+  }
   @Test void aCyclicVersionChainStillOrdersAndDeletesEverything() throws Exception {
     Fake store = new Fake();
     store.current = new Inventory(List.of(ROOT, version("one", 1, "two"), version("two", 1, "one")),
@@ -208,5 +359,66 @@ class RecursiveFolderDeletionTest {
     var service = new RecursiveFolderDeletion(store, "user", "root");
     assertEquals("completed", service.execute(service.plan().token()).status());
     assertEquals(Set.of("one", "two", "root"), Set.copyOf(store.removed));
+  }
+  @Test void outsideInstancesSeparateReadableAndRestrictedWithoutDisclosingUnreadable() throws Exception {
+    Fake store = new Fake();
+    store.current = new Inventory(store.current.entries(),
+        Map.of("template", List.of("instance", "ext-b", "ext-a", "secret-inst")));
+    store.readableOutside = Map.of(
+        "ext-b", new OutsideInstance("ext-b", "Zeta metadata", "folder-1", "Shared folder"),
+        "ext-a", new OutsideInstance("ext-a", "Alpha metadata", null, "Must be cleared"));
+    Plan plan = new RecursiveFolderDeletion(store, "user", "root").plan();
+    assertFalse(plan.allowed());
+    assertEquals(3, plan.instancesOutside());
+    assertEquals(1, plan.instancesOutsideRestricted());
+    Item tpl = plan.items().stream().filter(i -> "template".equals(i.id())).findFirst().orElseThrow();
+    assertEquals(1, tpl.instancesInside());
+    assertEquals(3, tpl.instancesOutside());
+    assertEquals(1, tpl.instancesOutsideRestricted());
+    assertEquals(List.of(
+        new OutsideInstance("ext-a", "Alpha metadata", null, null),
+        new OutsideInstance("ext-b", "Zeta metadata", "folder-1", "Shared folder")),
+        tpl.accessibleOutsideInstances());
+    assertFalse(plan.toString().contains("secret-inst"));
+    assertFalse(plan.toString().contains("Must be cleared"));
+  }
+  @Test void unreadableTemplateNeverDisclosesOutsideInstances() throws Exception {
+    Fake store = new Fake();
+    var hiddenTemplate = new Entry("hidden-tpl", "Secret template", "template", "root", 1, 1, "\"1\"",
+        false, false, false, null);
+    store.current = new Inventory(List.of(ROOT, hiddenTemplate), Map.of("hidden-tpl", List.of("ext-1")));
+    store.readableOutside = Map.of("ext-1", new OutsideInstance("ext-1", "Visible elsewhere", "f1", "Folder"));
+    Plan plan = new RecursiveFolderDeletion(store, "user", "root").plan();
+    assertFalse(plan.allowed());
+    assertEquals(1, plan.instancesOutside());
+    assertEquals(1, plan.instancesOutsideRestricted());
+    Item tpl = plan.items().stream().filter(i -> "template".equals(i.type())).findFirst().orElseThrow();
+    assertNull(tpl.id());
+    assertEquals(1, tpl.instancesOutside());
+    assertEquals(1, tpl.instancesOutsideRestricted());
+    assertTrue(tpl.accessibleOutsideInstances().isEmpty());
+    assertFalse(plan.toString().contains("ext-1"));
+  }
+  @Test void readableOutsideInstancesAreCappedWhileTotalAndRestrictedCountsStayExact() throws Exception {
+    Fake store = new Fake();
+    List<String> refs = new ArrayList<>();
+    Map<String, OutsideInstance> readable = new HashMap<>();
+    int total = MAX_OUTSIDE_INSTANCES + 5;
+    for (int i = 0; i < total; i++) {
+      String id = String.format("ext-%03d", i);
+      refs.add(id);
+      readable.put(id, new OutsideInstance(id, "Record " + id, "other", "Other"));
+    }
+    refs.add("private-one");
+    store.current = new Inventory(List.of(ROOT, TEMPLATE), Map.of("template", refs));
+    store.readableOutside = readable;
+    Plan plan = new RecursiveFolderDeletion(store, "user", "root").plan();
+    assertFalse(plan.allowed());
+    assertEquals(total + 1, plan.instancesOutside());
+    assertEquals(1, plan.instancesOutsideRestricted());
+    Item tpl = plan.items().stream().filter(i -> "template".equals(i.id())).findFirst().orElseThrow();
+    assertEquals(MAX_OUTSIDE_INSTANCES, tpl.accessibleOutsideInstances().size());
+    assertEquals("ext-000", tpl.accessibleOutsideInstances().get(0).id());
+    assertFalse(plan.toString().contains("private-one"));
   }
 }

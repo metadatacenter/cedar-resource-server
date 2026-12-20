@@ -181,6 +181,9 @@ public class ResourceStateRoundTripIT {
         }
       }
     } finally {
+      if (cedarConfig != null) {
+        ValueConstraintOpenSearchFixtures.setDefinitionWrites(cedarConfig, false);
+      }
       SERVER.after();
       ARTIFACT_SERVER.stop(0);
     }
@@ -391,6 +394,212 @@ public class ResourceStateRoundTripIT {
     }
   }
 
+  // ── 10. Value constraint ownership: handed over, then handed back ────────────
+
+  @Test
+  void valueConstraintOwnershipCanBeHandedOverAndBack() throws Exception {
+    String folder = createFolder(user1Home, "vc ownership");
+    String vc = createValueConstraint(folder, "vc ownership");
+    assertAgree(user1Auth, vc, folder);
+    assertOwner(user1Auth, vc, true);
+
+    transferOwnership(vc, user2, user1Auth);
+    assertAgree(user2Auth, vc, null);
+    assertOwner(user2Auth, vc, true);
+    assertAgree(user1Auth, vc, folder);
+    assertOwner(user1Auth, vc, false);
+
+    transferOwnership(vc, user1, user2Auth);
+    assertAgree(user1Auth, vc, folder);
+    assertOwner(user1Auth, vc, true);
+    assertHidden(user2Auth, vc, null);
+  }
+
+  // ── 11. Value constraint sharing: direct and folder-inherited, user & everybody
+
+  @Test
+  void valueConstraintDirectAndInheritedSharingCanBeGrantedAndRevoked() throws Exception {
+    String folder = createFolder(user1Home, "vc sharing");
+    String vc = createValueConstraint(folder, "vc sharing");
+    assertHidden(user2Auth, vc, folder);
+
+    // Direct grants on the value constraint itself.
+    shareArtifact(vc, Map.of(user2.getId(), ResourceRole.VIEWER), Map.of());
+    assertAgree(user2Auth, vc, null);
+    assertSharedView(user2Auth, "shared-with-me", vc, true);
+    shareArtifact(vc, Map.of(), Map.of());
+    assertHidden(user2Auth, vc, null);
+    assertSharedView(user2Auth, "shared-with-me", vc, false);
+
+    String everybody = everybodyGroupId();
+    shareArtifact(vc, Map.of(), Map.of(everybody, ResourceRole.VIEWER));
+    assertAgree(user2Auth, vc, null);
+    assertSharedView(user2Auth, "shared-with-everybody", vc, true);
+    shareArtifact(vc, Map.of(), Map.of());
+    assertHidden(user2Auth, vc, null);
+    assertSharedView(user2Auth, "shared-with-everybody", vc, false);
+
+    // Inherited grants through the parent folder.
+    share(folder, Map.of(user2.getId(), ResourceRole.VIEWER), Map.of());
+    assertAgree(user2Auth, vc, folder);
+    share(folder, Map.of(), Map.of());
+    assertHidden(user2Auth, vc, folder);
+
+    share(folder, Map.of(), Map.of(everybody, ResourceRole.VIEWER));
+    assertAgree(user2Auth, vc, folder);
+    share(folder, Map.of(), Map.of());
+    assertHidden(user2Auth, vc, folder);
+  }
+
+  // ── 12. Value constraint move: into a shared folder, then back ───────────────
+
+  @Test
+  void aValueConstraintMovedIntoASharedFolderAndBackFollowsItsFolder() throws Exception {
+    String privateFolder = createFolder(user1Home, "vc move private");
+    String sharedFolder = createFolder(user1Home, "vc move shared");
+    share(sharedFolder, Map.of(user2.getId(), ResourceRole.VIEWER), Map.of());
+    String vc = createValueConstraint(privateFolder, "vc move");
+    assertHidden(user2Auth, vc, privateFolder);
+
+    move(vc, sharedFolder);
+    assertAgree(user1Auth, vc, sharedFolder);
+    assertAgree(user2Auth, vc, sharedFolder);
+    Assertions.assertNull(listed(user1Auth, privateFolder, vc), "the folder it left still lists it");
+
+    move(vc, privateFolder);
+    assertAgree(user1Auth, vc, privateFolder);
+    assertHidden(user2Auth, vc, privateFolder);
+    Assertions.assertNull(listed(user1Auth, sharedFolder, vc), "the folder it left still lists it");
+  }
+
+  // ── 13. Value constraint group membership: added, then removed ───────────────
+
+  @Test
+  void aGroupMemberGainsAndLosesValueConstraintAccessWithGroupMembership() throws Exception {
+    GroupServiceSession groups = CedarDataServices.getInstance()
+        .getGroupServiceSession(CedarRequestContextFactory.fromUser(user1));
+    FolderServerGroup group = groups.createGroup("vc round trip " + RUN, "Created by ResourceStateRoundTripIT");
+    Assertions.assertNotNull(group);
+    setMembers(groups, group.getResourceId(), false);
+    String folder = createFolder(user1Home, "vc group");
+    String vc = createValueConstraint(folder, "vc group");
+    share(folder, Map.of(), Map.of(group.getId(), ResourceRole.VIEWER));
+    assertHidden(user2Auth, vc, folder);
+
+    setMembers(groups, group.getResourceId(), true);
+    assertAgree(user2Auth, vc, folder);
+
+    setMembers(groups, group.getResourceId(), false);
+    assertHidden(user2Auth, vc, folder);
+  }
+
+  // ── 14. Value constraint category: attached, detached, attached again ────────
+
+  @Test
+  void aCategoryCanBeAttachedDetachedAndAttachedAgainOnAValueConstraint() throws Exception {
+    CategoryServiceSession categories = CedarDataServices.getInstance()
+        .getCategoryServiceSession(CedarRequestContextFactory.fromUser(user1));
+    FolderServerCategory category = categories.createCategory(
+        CedarCategoryId.build(categories.getRootCategory().getId()), "vc round trip " + RUN,
+        "Created by ResourceStateRoundTripIT", null);
+    Assertions.assertNotNull(category);
+    String folder = createFolder(user1Home, "vc category");
+    String vc = createValueConstraint(folder, "vc category");
+    Assertions.assertFalse(categorized(category.getId(), vc));
+    Assertions.assertFalse(categorizedByType(category.getId(), CedarResourceType.VALUE_CONSTRAINT.getValue(), vc));
+
+    for (boolean attached : new boolean[]{true, false, true}) {
+      HttpResponse<String> response = attached
+          ? send("POST", "/command/attach-categories",
+              json(Map.of("artifactId", vc, "categoryIds", List.of(category.getId()))), user1Auth, null)
+          : send("POST", "/command/detach-categories",
+              json(Map.of("artifactId", vc, "categoryIds", List.of(category.getId()))), user1Auth, null);
+      Assertions.assertTrue(response.statusCode() < 300, response.body());
+      Assertions.assertEquals(attached, categorized(category.getId(), vc),
+          "default search by category must follow the attachment");
+      Assertions.assertEquals(attached,
+          categorizedByType(category.getId(), CedarResourceType.VALUE_CONSTRAINT.getValue(), vc),
+          "value-constraint type-filtered search by category must follow the attachment");
+      assertAgree(user1Auth, vc, folder);
+    }
+  }
+
+  // ── 15. Value constraint under an open folder, with standalone OpenView ───
+
+  @Test
+  void aValueConstraintIsOpenThroughItsFolderOnlyWhileTheFolderIsOpenAndOffersExplicitOpenView() throws Exception {
+    String parent = createFolder(user1Home, "vc open parent");
+    String vc = createValueConstraint(parent, "vc open child");
+    assertImplicitlyOpen(vc, parent, false);
+    assertOffers(user1Auth, vc, parent, Set.of("enableOpenView"), Set.of("disableOpenView"));
+
+    for (boolean open : new boolean[]{true, false}) {
+      String etag = etag(send("GET", "/folders/" + enc(parent), null, user1Auth, null));
+      HttpResponse<String> changed = send("PATCH", "/folders/" + enc(parent),
+          json(Map.of("isOpen", open)), user1Auth, etag);
+      Assertions.assertEquals(200, changed.statusCode(), changed.body());
+      assertImplicitlyOpen(vc, parent, open);
+      assertOffers(user1Auth, vc, parent, Set.of("enableOpenView"), Set.of("disableOpenView"));
+    }
+  }
+
+  // ── 16. Value constraint publish, then successor draft ───────────────────────
+
+  @Test
+  void publishingAValueConstraintMovesPublishToCreateDraftAndADraftMovesItBack() throws Exception {
+    String folder = createFolder(user1Home, "vc publish");
+    String vc = createValueConstraint(folder, "vc publish");
+    assertOffers(user1Auth, vc, folder, Set.of("publish"), Set.of("createDraft"));
+    Assertions.assertEquals(CedarResourceType.VALUE_CONSTRAINT.getValue(),
+        searched(user1Auth, vc).path("resourceType").asText());
+
+    publishValueConstraint(vc, "1.0.0");
+    assertOffers(user1Auth, vc, folder, Set.of("createDraft"), Set.of("publish"));
+
+    String draft = createValueConstraintDraft(vc, "2.0.0", folder);
+    assertOffers(user1Auth, vc, folder, Set.of(), Set.of("createDraft", "publish"));
+    assertOffers(user1Auth, draft, folder, Set.of("publish"), Set.of("createDraft"));
+
+    String word = NAMES.get(vc).split(" ")[0];
+    Assertions.assertNotNull(searchedByWord(user1Auth, word, CedarResourceType.VALUE_CONSTRAINT.getValue(), vc),
+        "published value constraint must remain searchable under resource_types=value-constraint");
+    Assertions.assertNotNull(searchedByWord(user1Auth, word, CedarResourceType.VALUE_CONSTRAINT.getValue(), draft),
+        "successor value-constraint draft must be searchable under resource_types=value-constraint");
+  }
+
+  // ── 17. Draft value constraint rename: changed, then restored ────────────────
+
+  @Test
+  void renamingADraftValueConstraintUpdatesDetailsListingAndSearchAndCanBeUndone() throws Exception {
+    String folder = createFolder(user1Home, "vc rename");
+    String originalName = name("vc rename original");
+    String renamedName = name("vc rename updated");
+    String originalWord = originalName.split(" ")[0];
+    String renamedWord = renamedName.split(" ")[0];
+
+    String vc = createValueConstraintWithName(folder, originalName);
+    Assertions.assertEquals(originalName, assertAgree(user1Auth, vc, folder).path("schema:name").asText());
+    Assertions.assertNotNull(searchedByWord(user1Auth, originalWord, CedarResourceType.VALUE_CONSTRAINT.getValue(), vc));
+
+    renameValueConstraint(vc, renamedName);
+    Assertions.assertEquals(renamedName, assertAgree(user1Auth, vc, folder).path("schema:name").asText());
+    Assertions.assertEquals(renamedName, listed(user1Auth, folder, vc).path("schema:name").asText());
+    JsonNode renamedHit = searchedByWord(user1Auth, renamedWord, CedarResourceType.VALUE_CONSTRAINT.getValue(), vc);
+    Assertions.assertNotNull(renamedHit, "search must find the renamed value constraint under its new name");
+    Assertions.assertEquals(renamedName, renamedHit.path("schema:name").asText());
+    Assertions.assertNull(searchedByWord(user1Auth, originalWord, CedarResourceType.VALUE_CONSTRAINT.getValue(), vc),
+        "search must not keep matching the old value-constraint name");
+
+    renameValueConstraint(vc, originalName);
+    Assertions.assertEquals(originalName, assertAgree(user1Auth, vc, folder).path("schema:name").asText());
+    Assertions.assertEquals(originalName, listed(user1Auth, folder, vc).path("schema:name").asText());
+    JsonNode restoredHit = searchedByWord(user1Auth, originalWord, CedarResourceType.VALUE_CONSTRAINT.getValue(), vc);
+    Assertions.assertNotNull(restoredHit, "search must find the value constraint again under its restored name");
+    Assertions.assertEquals(originalName, restoredHit.path("schema:name").asText());
+    Assertions.assertNull(searchedByWord(user1Auth, renamedWord, CedarResourceType.VALUE_CONSTRAINT.getValue(), vc),
+        "search must stop matching the superseded value-constraint name");
+  }
+
   // ── what every view must agree on ────────────────────────────────────────────
 
   /**
@@ -524,6 +733,22 @@ public class ResourceStateRoundTripIT {
     return find(JsonMapper.STRICT_MAPPER.readTree(response.body()), id) != null;
   }
 
+  private static boolean categorizedByType(String categoryId, String resourceType, String id) throws Exception {
+    refresh();
+    HttpResponse<String> response = send("GET", "/search?limit=100&category_id=" + enc(categoryId)
+        + "&resource_types=" + enc(resourceType), null, user1Auth, null);
+    Assertions.assertEquals(200, response.statusCode(), response.body());
+    return find(JsonMapper.STRICT_MAPPER.readTree(response.body()), id) != null;
+  }
+
+  private static JsonNode searchedByWord(String auth, String word, String resourceTypes, String id) throws Exception {
+    refresh();
+    String typeQuery = resourceTypes == null || resourceTypes.isBlank() ? "" : "&resource_types=" + enc(resourceTypes);
+    HttpResponse<String> response = send("GET", "/search?limit=100&q=" + enc(word) + typeQuery, null, auth, null);
+    Assertions.assertEquals(200, response.statusCode(), response.body());
+    return find(JsonMapper.STRICT_MAPPER.readTree(response.body()), id);
+  }
+
   private static JsonNode find(JsonNode page, String id) {
     return ResourceListingAssertions.find(page, id);
   }
@@ -578,6 +803,61 @@ public class ResourceStateRoundTripIT {
     String id = JsonMapper.STRICT_MAPPER.readTree(created.body()).path("@id").asText();
     NAMES.put(id, model.name());
     return id;
+  }
+
+  private static String createValueConstraint(String folder, String label) throws Exception {
+    return createValueConstraintWithName(folder, name(label));
+  }
+
+  private static String createValueConstraintWithName(String folder, String vcName) throws Exception {
+    return ValueConstraintOpenSearchFixtures.withDefinitionWrites(cedarConfig, () -> {
+      ObjectNode document = ValueConstraintOpenSearchFixtures.minimalTextValueConstraintJson(vcName);
+      HttpResponse<String> created = send("POST", "/value-constraints?folder_id=" + enc(folder), document.toString(),
+          user1Auth, null);
+      Assertions.assertEquals(201, created.statusCode(), created.body());
+      String id = JsonMapper.STRICT_MAPPER.readTree(created.body()).path("@id").asText();
+      NAMES.put(id, vcName);
+      return id;
+    });
+  }
+
+  private static void shareArtifact(String id, Map<String, ResourceRole> users, Map<String, ResourceRole> groups)
+      throws Exception {
+    ResourcePermissionsRequest request = new ResourcePermissionsRequest();
+    request.setOwner(new ResourcePermissionUser(user1.getId()));
+    users.forEach((user, role) -> request.getUserPermissions().add(
+        new ResourcePermissionUserPermissionPair(new ResourcePermissionUser(user), role)));
+    groups.forEach((group, role) -> request.getGroupPermissions().add(
+        new ResourcePermissionGroupPermissionPair(new ResourcePermissionGroup(group), role)));
+    HttpResponse<String> response = send("PUT",
+        "/" + org.metadatacenter.id.CedarResourceAddress.selector(id) + "/permissions",
+        JsonMapper.STRICT_MAPPER.writeValueAsString(request), user1Auth, "*");
+    Assertions.assertEquals(200, response.statusCode(), response.body());
+    relay.drain();
+  }
+
+  private static void publishValueConstraint(String id, String version) throws Exception {
+    String currentEtag = etag(send("GET", "/value-constraints/" + enc(id), null, user1Auth, null));
+    ValueConstraintOpenSearchFixtures.withDefinitionWrites(cedarConfig, () -> {
+      HttpResponse<String> response = send("PATCH",
+          "/" + org.metadatacenter.id.CedarResourceAddress.selector(id) + "/publication",
+          json(Map.of("newVersion", version)), user1Auth, currentEtag);
+      Assertions.assertEquals(200, response.statusCode(), response.body());
+    });
+  }
+
+  private static String createValueConstraintDraft(String id, String version, String folder) throws Exception {
+    return ValueConstraintOpenSearchFixtures.withDefinitionWrites(cedarConfig, () -> createDraft(id, version, folder));
+  }
+
+  private static void renameValueConstraint(String id, String newName) throws Exception {
+    String currentEtag = etag(send("GET", "/value-constraints/" + enc(id), null, user1Auth, null));
+    ValueConstraintOpenSearchFixtures.withDefinitionWrites(cedarConfig, () -> {
+      HttpResponse<String> response = send("PATCH", "/value-constraints/" + enc(id),
+          json(Map.of("schema:name", newName)), user1Auth, currentEtag);
+      Assertions.assertEquals(200, response.statusCode(), response.body());
+    });
+    NAMES.put(id, newName);
   }
 
   private static String createInstance(String folder, String template, TemplateSchemaArtifact model)
@@ -665,7 +945,13 @@ public class ResourceStateRoundTripIT {
   }
 
   private static String detailsPath(String id) {
-    return id.contains("/folders/") ? "/folders/" + enc(id) : "/templates/" + enc(id) + "/details";
+    if (id.contains("/folders/")) {
+      return "/folders/" + enc(id);
+    }
+    if (id.contains("/value-constraints/")) {
+      return "/value-constraints/" + enc(id) + "/details";
+    }
+    return "/templates/" + enc(id) + "/details";
   }
 
   private static void refresh() throws Exception {
@@ -713,20 +999,39 @@ public class ResourceStateRoundTripIT {
     byte[] body = exchange.getRequestBody().readAllBytes();
     String method = exchange.getRequestMethod();
     String path = exchange.getRequestURI().getPath();
-    boolean instances = path.startsWith("/template-instances");
-    String collection = instances ? "/template-instances/" : "/templates/";
+    String query = exchange.getRequestURI().getRawQuery();
+    CedarResourceType resourceType;
+    String collection;
+    if (path.startsWith("/template-instances")) {
+      resourceType = CedarResourceType.INSTANCE;
+      collection = "/template-instances/";
+    } else if (path.startsWith("/value-constraints")) {
+      resourceType = CedarResourceType.VALUE_CONSTRAINT;
+      collection = "/value-constraints/";
+    } else {
+      resourceType = CedarResourceType.TEMPLATE;
+      collection = "/templates/";
+    }
     boolean predecessor = path.endsWith("/version-predecessor");
     String id = path.startsWith(collection) && path.length() > collection.length()
         ? URLDecoder.decode(path.substring(collection.length(),
         predecessor ? path.length() - "/version-predecessor".length() : path.length()), StandardCharsets.UTF_8)
         : null;
-    if (id != null) id = cedarConfig.getLinkedDataUtil().resolveResourceId(
-        instances ? CedarResourceType.INSTANCE : CedarResourceType.TEMPLATE, id);
+    if (id != null) id = cedarConfig.getLinkedDataUtil().resolveResourceId(resourceType, id);
 
     if ("POST".equals(method) && id == null) {
       ObjectNode created = (ObjectNode) JsonMapper.STRICT_MAPPER.readTree(body);
-      String minted = cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(
-          instances ? CedarResourceType.INSTANCE : CedarResourceType.TEMPLATE);
+      if (resourceType == CedarResourceType.VALUE_CONSTRAINT) {
+        boolean successor = "value_constraint_transition=successor".equals(query);
+        if (created.hasNonNull("pav:previousVersion") != successor || (query != null && !successor)) {
+          respond(exchange, 400, JsonMapper.STRICT_MAPPER.createObjectNode()
+              .put("message", "A value-constraint successor needs exactly the successor transition"), null);
+          return;
+        }
+        if (!created.has("pav:version")) created.put("pav:version", "0.0.1");
+        if (!created.has("bibo:status")) created.put("bibo:status", "bibo:draft");
+      }
+      String minted = cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(resourceType);
       created.put(ModelNodeNames.JSON_LD_ID, minted);
       store(minted, created);
       respond(exchange, 201, created, minted);
@@ -767,6 +1072,20 @@ public class ResourceStateRoundTripIT {
     }
     if ("PUT".equals(method)) {
       ObjectNode replacement = (ObjectNode) JsonMapper.STRICT_MAPPER.readTree(body);
+      if (resourceType == CedarResourceType.VALUE_CONSTRAINT) {
+        boolean publishTransition = "value_constraint_transition=publish".equals(query);
+        if (query != null && !publishTransition) {
+          respond(exchange, 400, JsonMapper.STRICT_MAPPER.createObjectNode()
+              .put("message", "Unexpected query on value-constraint PUT: " + query), null);
+          return;
+        }
+        boolean becomingPublished = "bibo:published".equals(replacement.path("bibo:status").asText());
+        if (becomingPublished != publishTransition) {
+          respond(exchange, 400, JsonMapper.STRICT_MAPPER.createObjectNode()
+              .put("message", "Publishing a value constraint requires the publish transition"), null);
+          return;
+        }
+      }
       store(id, replacement);
       respond(exchange, 200, replacement, null);
       return;

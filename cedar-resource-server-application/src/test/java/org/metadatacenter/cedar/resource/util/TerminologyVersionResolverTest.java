@@ -23,6 +23,33 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class TerminologyVersionResolverTest {
 
   @Test
+  void historicalPinsUseContentIdentityWithinTheRequestedOntology() {
+    AtomicReference<HttpRequest> seen = new AtomicReference<>();
+    var resolver = resolver("https://terms.example/api", "Bearer user", seen, 200,
+        """
+        [{"versionId":"new","version":"display","latest":true},{"versionId":"previous","latest":false}]
+        """);
+    assertTrue(resolver.hasRelease("MY ONT", "previous"));
+    assertEquals("https://terms.example/api/bioportal/ontologies/MY%20ONT/versions", seen.get().uri().toString());
+    assertEquals(Optional.of("Bearer user"), seen.get().headers().firstValue("Authorization"));
+    seen.set(null);
+    org.junit.jupiter.api.Assertions.assertFalse(resolver.hasRelease("MY ONT", "display"));
+    org.junit.jupiter.api.Assertions.assertFalse(resolver.hasRelease("MY ONT", "latest"));
+    org.junit.jupiter.api.Assertions.assertFalse(resolver.hasRelease("MY ONT", "LATEST"));
+    org.junit.jupiter.api.Assertions.assertFalse(resolver.hasRelease("MY ONT", " previous "));
+    org.junit.jupiter.api.Assertions.assertNull(seen.get());
+  }
+
+  @Test
+  void missingReleaseEvidenceIsAnOutageAndNeverAMatch() {
+    for (String body : List.of("[]", "{}", "null", "[{}]", "invalid")) {
+      var lookup = resolver("https://terms.example", null, new AtomicReference<>(), 200, body);
+      org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class, () -> lookup.hasRelease("CL", "id"));
+    }
+  }
+
+
+  @Test
   void acronymLookupEncodesThePathPropagatesAuthorizationAndParsesTheFullTriple() {
     AtomicReference<HttpRequest> seen = new AtomicReference<>();
     TerminologyVersionResolver resolver = resolver("https://terms.example/api/", "Bearer abc", seen,
@@ -34,6 +61,28 @@ class TerminologyVersionResolverTest {
         seen.get().uri().toString());
     assertEquals(Optional.of("Bearer abc"), seen.get().headers().firstValue("Authorization"));
     assertEquals(Optional.of(new VersionSpec("hash-1", Optional.of("2026-07-01"), Optional.of("v3"))), result);
+  }
+
+  @Test
+  void sourceExplicitLookupsPropagateNonDefaultSourceSystem() {
+    AtomicReference<HttpRequest> seen = new AtomicReference<>();
+    TerminologyVersionResolver resolver = resolver("https://terms.example/api/", null, seen,
+        200, "{\"id\":\"hash-agro\"}");
+
+    Optional<VersionSpec> result = resolver.currentVersionByAcronym("agroportal", "AGROVOC");
+    assertEquals("https://terms.example/api/versions/current?source_acronym=AGROVOC&source_system=agroportal",
+        seen.get().uri().toString());
+    assertEquals(Optional.of(new VersionSpec("hash-agro", Optional.empty(), Optional.empty())), result);
+
+    resolver.currentVersionByAcronym("bioportal", "DOID");
+    assertEquals("https://terms.example/api/versions/current?source_acronym=DOID",
+        seen.get().uri().toString());
+
+    TerminologyVersionResolver pinResolver = resolver("https://terms.example/api", null, seen, 200,
+        "[{\"versionId\":\"v-agro\",\"latest\":true}]");
+    assertTrue(pinResolver.hasRelease("agroportal", "AGROVOC", "v-agro"));
+    assertEquals("https://terms.example/api/bioportal/ontologies/AGROVOC/versions?source_system=agroportal",
+        seen.get().uri().toString());
   }
 
   @Test

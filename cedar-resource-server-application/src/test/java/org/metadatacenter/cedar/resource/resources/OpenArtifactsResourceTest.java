@@ -105,7 +105,7 @@ class OpenArtifactsResourceTest {
   @Test void everyFamilyUsesOnlyExplicitOrInheritedOpennessRegardlessOfCaller() throws Exception {
     upstreamStatus.set(200);
     for (CedarResourceType type : List.of(CedarResourceType.TEMPLATE, CedarResourceType.ELEMENT,
-        CedarResourceType.FIELD, CedarResourceType.INSTANCE)) {
+        CedarResourceType.FIELD, CedarResourceType.INSTANCE, CedarResourceType.VALUE_CONSTRAINT)) {
       FolderServerArtifact privateArtifact = create(type, home);
       String id = privateArtifact.getId();
       for (String auth : Arrays.asList(null, ownerAuth, "apiKey invalid")) {
@@ -178,6 +178,20 @@ class OpenArtifactsResourceTest {
             "the explicit reader keeps content and export access after the move");
       }
     }
+  }
+
+  @Test void inheritedConstraintListingUsesTheSameProjectionAndFilterForCounts() throws Exception {
+    var parent = folder(openChild);
+    create(CedarResourceType.FIELD, parent.getResourceId());
+    var child = create(CedarResourceType.VALUE_CONSTRAINT, parent.getResourceId());
+    var page = getFolder(parent.getId(), null, "?resource_types=value-constraint&limit=1");
+    assertEquals(200, page.statusCode(), page.body());
+    JsonNode body = JsonMapper.STRICT_MAPPER.readTree(page.body());
+    assertEquals(1, body.path("totalCount").asInt());
+    assertEquals(child.getId(), body.at("/resources/0/@id").asText());
+    assertEquals(Set.of("@id", "resourceType", "schema:name", "pav:version", "bibo:status"),
+        fieldNames(body.at("/resources/0")));
+    assertTrue(body.at("/paging/first").asText().contains("value-constraint"));
   }
 
   @Test void aFolderInsideAnOpenTreeListsOnlyThePublicProjection() throws Exception {
@@ -255,6 +269,46 @@ class OpenArtifactsResourceTest {
     assertEquals(400, getFolder(open.getId(), null, "?limit=501").statusCode());
   }
 
+  /**
+   * An expansion decides whether the value constraint is open before it reads any parameter. A closed one answers
+   * 401, uncached, whatever its parameters say, a malformed number or flag included, and whoever asks. An open one
+   * refuses a malformed or out-of-range parameter with 400. Neither refusal reads the document.
+   */
+  @Test void anExpansionDecidesOpennessBeforeItReadsAnyParameter() throws Exception {
+    var closed = create(CedarResourceType.VALUE_CONSTRAINT, home);
+    var open = create(CedarResourceType.VALUE_CONSTRAINT, openChild);
+    List<String> malformed = List.of("?limit=abc", "?count=1.5", "?offset=x", "?activeOnly=maybe", "?activeOnly=",
+        "?limit=0", "?limit=2&count=3", "?offset=-1");
+    for (String auth : Arrays.asList(null, ownerAuth)) {
+      for (String query : malformed) {
+        var refused = expand(closed.getId(), query, auth);
+        assertEquals(401, refused.statusCode(), query + ": " + refused.body());
+        assertEquals("no-store", refused.headers().firstValue("Cache-Control").orElse(""), query);
+      }
+    }
+    for (String query : malformed) {
+      var refused = expand(open.getId(), query, null);
+      assertEquals(400, refused.statusCode(), query + ": " + refused.body());
+      assertEquals("no-store", refused.headers().firstValue("Cache-Control").orElse(""), query);
+      assertEquals(CedarErrorKey.INVALID_INPUT.getValue(),
+          JsonMapper.STRICT_MAPPER.readTree(refused.body()).path("errorKey").asText(), refused.body());
+    }
+    // The refusal is the parameter's own, not one that reading the document would give. The stub's GETs are not
+    // counted: indexing reads a new value constraint's document in the background, at any moment.
+    var flag = expand(open.getId(), "?activeOnly=maybe", null);
+    assertTrue(flag.body().contains("must be true or false"), flag.body());
+    var number = expand(open.getId(), "?limit=abc", null);
+    assertTrue(number.body().contains("must be an integer"), number.body());
+  }
+
+  private static HttpResponse<String> expand(String id, String query, String auth) throws Exception {
+    var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + SERVER.getLocalPort()
+        + "/open/value-constraints/" + URLEncoder.encode(id, StandardCharsets.UTF_8) + "/expand" + query))
+        .timeout(Duration.ofSeconds(30));
+    if (auth != null) request.header("Authorization", auth);
+    return CLIENT.send(request.GET().build(), HttpResponse.BodyHandlers.ofString());
+  }
+
   /** The GETs the stub artifact server received that identify the given artifact, in arrival order. */
   private static List<Upstream> upstreamFor(String id) {
     String bare = id.substring(id.lastIndexOf('/') + 1);
@@ -294,6 +348,7 @@ class OpenArtifactsResourceTest {
       case TEMPLATE -> new FolderServerTemplate();
       case ELEMENT -> new FolderServerElement();
       case FIELD -> new FolderServerField();
+      case VALUE_CONSTRAINT -> new FolderServerValueConstraint();
       case INSTANCE -> new FolderServerInstance();
       default -> throw new IllegalArgumentException();
     };

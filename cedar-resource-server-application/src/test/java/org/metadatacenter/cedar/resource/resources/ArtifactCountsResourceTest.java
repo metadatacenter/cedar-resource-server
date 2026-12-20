@@ -24,7 +24,7 @@ class ArtifactCountsResourceTest {
   private static HttpServer artifact;
   private static final AtomicInteger calls = new AtomicInteger();
   private static volatile int status = 200;
-  private static volatile String body = "{\"field\":11,\"element\":22,\"template\":33,\"instance\":44}";
+  private static volatile String body = "{\"field\":11,\"element\":22,\"template\":33,\"instance\":44,\"valueConstraint\":55}";
   private static volatile String lastPath, lastAuth, lastKey;
   static {
     try {
@@ -71,7 +71,7 @@ class ArtifactCountsResourceTest {
     assertEquals(403, get(normal).statusCode());
     assertEquals(before, calls.get());
     status = 200;
-    body = "{\"field\":11,\"element\":22,\"template\":33,\"instance\":44}";
+    body = "{\"field\":11,\"element\":22,\"template\":33,\"instance\":44,\"valueConstraint\":55}";
     var result = get(admin);
     assertEquals(200, result.statusCode(), result.body());
     assertEquals(org.metadatacenter.util.json.JsonMapper.STRICT_MAPPER.readTree(body),

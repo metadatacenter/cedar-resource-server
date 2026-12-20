@@ -141,7 +141,7 @@ public class ArtifactRoutesRespondTest {
   /** The paths whose {id} identifies an artifact or a folder. */
   private static final Set<String> RESOURCE_COLLECTIONS = Set.of("/folders/", "/templates/", "/template-elements/",
       "/template-fields/", "/template-instances/", "/template-update-checks/",
-      "/template-drafts/");
+      "/template-drafts/", "/value-constraints/");
 
   /**
    * Sends one request at a route with every path parameter set to a value no identifier can take, with

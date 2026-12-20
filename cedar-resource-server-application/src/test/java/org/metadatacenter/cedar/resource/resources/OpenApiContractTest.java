@@ -19,6 +19,21 @@ class OpenApiContractTest {
   private static final String RESOURCE_LIST = "#/components/schemas/ResourceListResponse";
 
   @Test
+  void discoveryIncludesValueConstraintsAndCreationExamplesUseBooleanScalars() throws IOException {
+    JsonNode spec = readSpec();
+    for (String name : new String[]{"ResourceSummary", "FilesystemResourceRecord", "OpenResourceSummary"}) {
+      assertEnum(spec.at("/components/schemas/" + name + "/properties/resourceType"),
+          "folder", "field", "element", "template", "instance", "value-constraint");
+    }
+    for (String path : new String[]{"template-fields", "value-constraints", "template-instances"}) {
+      String example = spec.at("/paths/~1" + path + "/post/requestBody/description").asText();
+      assertTrue(example.contains("xsd:boolean"), example);
+      if (path.equals("template-fields")) assertTrue(example.contains("default: false"), example);
+      if (path.equals("template-instances")) assertTrue(example.contains("\"@value\":false"), example);
+    }
+  }
+
+  @Test
   void searchAndFolderListingsPublishTheirEnvelope() throws IOException {
     JsonNode spec = readSpec();
     assertResponseSchema(spec, "/search", RESOURCE_LIST);
@@ -44,7 +59,7 @@ class OpenApiContractTest {
     JsonNode spec = readSpec();
     JsonNode schemas = spec.at("/components/schemas");
     Set<String> openByDesign = Set.of("ArtifactDocument", "SchemaArtifactDocument",
-        "InstanceArtifactDocument");
+        "InstanceArtifactDocument", "ValueConstraintDocument");
 
     Set<String> requestSchemas = new TreeSet<>();
     spec.at("/paths").forEach(path -> path.forEach(operation -> {
@@ -95,9 +110,11 @@ class OpenApiContractTest {
         "enableOpenView", "disableOpenView");
 
     JsonNode permissions = schemas.path("CurrentUserResourcePermissions");
+    // A role is the shared vocabulary or null. OpenAPI 3.0 admits null only beside a type, so the null is a
+    // second branch of its own rather than a nullable without a type, which validators refuse to compile.
     assertEquals("#/components/schemas/ResourceRole",
-        permissions.at("/properties/role/allOf/0/$ref").asText());
-    assertTrue(permissions.at("/properties/role/nullable").asBoolean());
+        permissions.at("/properties/role/anyOf/0/$ref").asText());
+    assertNullBranch(permissions.at("/properties/role/anyOf/1"));
     assertEquals("#/components/schemas/ResourceCapability",
         permissions.at("/properties/capabilities/items/$ref").asText());
     assertEquals("#/components/schemas/ResourceAction",
@@ -110,7 +127,8 @@ class OpenApiContractTest {
         "transferOwnership");
     JsonNode categoryPermissions = schemas.path("CurrentUserCategoryPermissions");
     assertEquals("#/components/schemas/CategoryRole",
-        categoryPermissions.at("/properties/role/allOf/0/$ref").asText());
+        categoryPermissions.at("/properties/role/anyOf/0/$ref").asText());
+    assertNullBranch(categoryPermissions.at("/properties/role/anyOf/1"));
     assertEquals("#/components/schemas/CategoryCapability",
         categoryPermissions.at("/properties/capabilities/items/$ref").asText());
 
@@ -199,6 +217,86 @@ class OpenApiContractTest {
     }
   }
 
+  private static void assertNullBranch(JsonNode branch) {
+    assertTrue(branch.has("type"), "a null branch states a type: " + branch);
+    assertTrue(branch.path("nullable").asBoolean(), branch.toString());
+    assertEquals("[null]", branch.path("enum").toString());
+  }
+
+  /**
+   * A value constraint is documented as one wherever it is read or written, and with what its GET accepts: the
+   * exact published version and a conditional request. Search documents its datatype filter and the datatype a
+   * value-constraint summary carries.
+   */
+  @Test
+  void valueConstraintRoutesPublishTheValueConstraintSchemaAndTheirSelectors() throws IOException {
+    JsonNode spec = readSpec();
+    String document = "#/components/schemas/ValueConstraintDocument";
+    for (String path : new String[]{"/value-constraints/{id}", "/value-constraints/{id}/download",
+        "/open/value-constraints/{id}", "/open/value-constraints/{id}/download"}) {
+      assertEquals(document, spec.path("paths").path(path).path("get").path("responses").path("200").path("content")
+          .path("application/json").path("schema").path("$ref").asText(), path);
+    }
+    assertEquals(document, spec.at("/paths/~1value-constraints/post/requestBody/content/application~1json/schema/$ref")
+        .asText());
+    assertEquals(document, spec.at("/paths/~1value-constraints~1{id}/put/requestBody/content/application~1json/schema/$ref")
+        .asText());
+    assertEquals("[\"https://schema.metadatacenter.org/core/ValueConstraint\"]",
+        spec.at("/components/schemas/ValueConstraintDocument/properties/@type/enum").toString());
+
+    JsonNode get = spec.at("/paths/~1value-constraints~1{id}/get");
+    Set<String> parameters = new TreeSet<>();
+    get.path("parameters").forEach(parameter -> parameters.add(parameter.path("name").asText()));
+    assertTrue(parameters.containsAll(Set.of("exact_version", "If-None-Match", "format", "compact")), parameters.toString());
+    assertTrue(get.path("responses").has("304"));
+
+    for (String path : new String[]{"/search", "/search-deep"}) {
+      Set<String> names = new TreeSet<>();
+      spec.path("paths").path(path).path("get").path("parameters")
+          .forEach(parameter -> names.add(parameter.path("name").asText()));
+      assertTrue(names.contains("datatype"), path + ": " + names);
+    }
+    assertEquals("string", spec.at("/components/schemas/ResourceSummary/properties/datatype/type").asText());
+  }
+
+  /** Every read of a template, element, field or instance answers a conditional request as a value constraint's does. */
+  @Test
+  void everyArtifactReadDocumentsItsConditionalRequest() throws IOException {
+    JsonNode spec = readSpec();
+    for (String path : new String[]{"/templates/{id}", "/template-elements/{id}", "/template-fields/{id}",
+        "/template-instances/{id}", "/value-constraints/{id}"}) {
+      JsonNode get = spec.path("paths").path(path).path("get");
+      Set<String> names = new TreeSet<>();
+      get.path("parameters").forEach(parameter -> names.add(parameter.path("in").asText() + ":"
+          + parameter.path("name").asText()));
+      assertTrue(names.contains("header:If-None-Match"), path + ": " + names);
+      assertTrue(get.path("responses").has("304"), path);
+    }
+  }
+
+  /**
+   * The open expansion documents its numbers and flag as numbers and a flag, although it reads them as text so that
+   * openness is decided first.
+   */
+  @Test
+  void theOpenExpansionDocumentsTypedParameters() throws IOException {
+    JsonNode get = readSpec().at("/paths/~1open~1value-constraints~1{id}~1expand/get");
+    java.util.Map<String, String> types = new java.util.HashMap<>();
+    get.path("parameters").forEach(parameter -> types.put(parameter.path("name").asText(),
+        parameter.at("/schema/type").asText()));
+    assertEquals("integer", types.get("limit"));
+    assertEquals("integer", types.get("count"));
+    assertEquals("integer", types.get("offset"));
+    assertEquals("boolean", types.get("activeOnly"));
+  }
+
+  /** The shared details and report schemas, and every other response schema, compile under a strict validator. */
+  @Test
+  void everyResponseSchemaCompiles() throws IOException {
+    org.metadatacenter.util.test.OpenApiResponseContract.ofService(OpenApiContractTest.class)
+        .assertEveryResponseSchemaCompiles();
+  }
+
   private static void assertEnum(JsonNode schema, String... expectedValues) {
     assertEquals(java.util.Set.of(expectedValues),
         java.util.stream.StreamSupport.stream(schema.path("enum").spliterator(), false)
@@ -216,6 +314,18 @@ class OpenApiContractTest {
     try (InputStream input = OpenApiContractTest.class.getResourceAsStream("/assets/swagger-api/swagger.json")) {
       assertNotNull(input, "generated OpenAPI document");
       return JsonMapper.STRICT_MAPPER.readTree(input);
+    }
+  }
+
+  @Test
+  void valueConstraintsAppearInEveryListingProjection() throws IOException {
+    var spec = readSpec();
+    for (String name : new String[]{"ResourceSummary", "OpenResourceSummary", "FilesystemResourceRecord"}) {
+      assertEnum(spec.at("/components/schemas/" + name + "/properties/resourceType"),
+          "folder", "field", "element", "template", "instance", "value-constraint");
+    }
+    for (String suffix : new String[]{"", "/download"}) {
+      assertTrue(spec.path("paths").path("/open/value-constraints/{id}" + suffix).has("get"));
     }
   }
 }

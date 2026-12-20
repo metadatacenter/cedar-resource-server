@@ -35,18 +35,23 @@ jobs:
       CEDAR_OPENSEARCH_REST_PORT: "9200"
 
     steps:
-      # Started first and left to boot in the background while Maven compiles and runs the unit
-      # suites. Only the failsafe integration tests under -Popensearch-it read it, and that profile
-      # waits for it to be healthy before they start. As a service container it held the first step
-      # for about 45 s.
+      # Wait for Docker to create the container so startup errors fail here. The detached
+      # server warms up during compilation. Failsafe still waits for cluster health.
       - name: Start OpenSearch
-        run: >
-          nohup docker run --detach --name opensearch --publish 9200:9200
-          --env discovery.type=single-node
-          --env plugins.security.disabled=true
-          --env DISABLE_INSTALL_DEMO_CONFIG=true
-          --env "OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m"
-          opensearchproject/opensearch:2.19.1 > "$RUNNER_TEMP/opensearch-start.log" 2>&1 &
+        run: |
+          # GitHub runners share Docker Hub's rate limit. Both registries serve
+          # the same manifest list. Never switch versions on a pull failure.
+          image=opensearchproject/opensearch:2.19.9@sha256:a18d1ba5245830372a50c159074e35caefbd9bf8300a3183815a5b6bae181b43
+          if ! docker pull "$image"; then
+            image="public.ecr.aws/$image"
+            docker pull "$image"
+          fi
+          docker run --detach --name opensearch --publish 127.0.0.1:9200:9200 \
+            --env discovery.type=single-node \
+            --env plugins.security.disabled=true \
+            --env DISABLE_INSTALL_DEMO_CONFIG=true \
+            --env "OPENSEARCH_JAVA_OPTS=-Xms512m -Xmx512m" \
+            "$image"
 
       - name: Check out repository
         uses: actions/checkout@v7
@@ -71,6 +76,12 @@ jobs:
 
       - name: Run Maven verification
         run: ./mvnw --batch-mode --no-transfer-progress --update-snapshots verify -Popensearch-it --settings .m2/nexus-settings.xml
+
+      - name: Report OpenSearch state after a failure
+        if: failure()
+        run: |
+          docker ps -a --filter name=opensearch
+          docker logs --tail 80 opensearch || true
 
       - name: Verify generated OpenAPI is committed
         run: |

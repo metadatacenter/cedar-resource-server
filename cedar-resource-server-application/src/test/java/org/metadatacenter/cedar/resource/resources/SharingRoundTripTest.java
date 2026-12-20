@@ -1,5 +1,7 @@
 package org.metadatacenter.cedar.resource.resources;
 
+import org.metadatacenter.id.CedarUserId;
+import org.metadatacenter.server.security.model.auth.CedarPermission;
 import io.dropwizard.testing.DropwizardTestSupport;
 import io.dropwizard.testing.ResourceHelpers;
 import org.junit.jupiter.api.AfterAll;
@@ -476,6 +478,8 @@ public class SharingRoundTripTest {
     List<Type> types = List.of(
         new Type("template", "/templates", CedarResourceType.TEMPLATE, FolderServerTemplate::new),
         new Type("element", "/template-elements", CedarResourceType.ELEMENT, FolderServerElement::new),
+        new Type("value constraint", "/value-constraints", CedarResourceType.VALUE_CONSTRAINT,
+            org.metadatacenter.model.folderserver.basic.FolderServerValueConstraint::new),
         new Type("field", "/template-fields", CedarResourceType.FIELD, FolderServerField::new),
         new Type("instance", "/template-instances", CedarResourceType.INSTANCE, FolderServerInstance::new));
 
@@ -603,4 +607,22 @@ public class SharingRoundTripTest {
     return CLIENT.send(builder.build(), HttpResponse.BodyHandlers.ofString());
   }
 
+  @Test
+  public void transferDoesNotRequireDefinitionUpdatePermission() throws Exception {
+    Target target = artifactTargets("transferWithoutUpdate").stream()
+        .filter(t -> t.label().equals("value constraint")).findFirst().orElseThrow();
+    var users = TestAuthUtil.getInMemoryUserService(cedarConfig);
+    var id = CedarUserId.build(user1.getId());
+    var original = List.copyOf(user1.getPermissions());
+    var reduced = new java.util.ArrayList<>(original);
+    Assertions.assertTrue(reduced.remove(CedarPermission.VALUE_CONSTRAINT_UPDATE.getPermissionName()));
+    try {
+      users.replaceRolesAndPermissions(id, user1.getRoles(), reduced);
+      Assertions.assertEquals(428, transfer(target, user2.getId(), user1Header, null).statusCode());
+      Assertions.assertEquals(200, transfer(target, user2.getId(), user1Header).statusCode());
+      Assertions.assertTrue(user2Permissions().userIsOwnerOfResource(target.id()));
+    } finally {
+      users.replaceRolesAndPermissions(id, user1.getRoles(), original);
+    }
+  }
 }

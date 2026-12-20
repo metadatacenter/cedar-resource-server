@@ -81,13 +81,13 @@ public class FolderContentsResource extends AbstractResourceServerResource {
           + "8bc64ab5-df6b-48c8-8c61-6c016245918e", required = true)
       @PathParam(PP_ID) String id,
       @Parameter(description = "Resource types as comma separated values. The allowed values are: 'folder', 'field', "
-          + "'element', 'template', 'instance'")
+          + "'element', 'template', 'instance', 'value-constraint'")
       @QueryParam(QP_RESOURCE_TYPES) Optional<String> resourceTypes,
-      @Parameter(description = "Version selector. It is only handled for template-fields, template-elements and templates. "
+      @Parameter(description = "Version selector. It is only handled for template-fields, template-elements, value constraints and templates. "
           + "The allowed values are: 'latest', 'latest-by-status', 'all'",
           schema = @Schema(type = "string", allowableValues = {"latest", "latest-by-status", "all"}))
       @QueryParam(QP_VERSION) Optional<String> versionParam,
-      @Parameter(description = "Publication status selector. It is only handled for template-fields, template-elements and "
+      @Parameter(description = "Publication status selector. It is only handled for template-fields, template-elements, value constraints and "
           + "templates. The allowed values are: 'bibo:draft', 'bibo:published', 'all'",
           schema = @Schema(type = "string", allowableValues = {"bibo:draft", "bibo:published", "all"}))
       @QueryParam(QP_PUBLICATION_STATUS) Optional<String> publicationStatusParam,
@@ -205,13 +205,13 @@ public class FolderContentsResource extends AbstractResourceServerResource {
           + "8bc64ab5-df6b-48c8-8c61-6c016245918e", required = true)
       @PathParam(PP_ID) String id,
       @Parameter(description = "Resource types as comma separated values. The allowed values are: 'folder', 'field', "
-          + "'element', 'template', 'instance'")
+          + "'element', 'template', 'instance', 'value-constraint'")
       @QueryParam(QP_RESOURCE_TYPES) Optional<String> resourceTypes,
-      @Parameter(description = "Version selector. It is only handled for template-fields, template-elements and templates. "
+      @Parameter(description = "Version selector. It is only handled for template-fields, template-elements, value constraints and templates. "
           + "The allowed values are: 'latest', 'latest-by-status', 'all'",
           schema = @Schema(type = "string", allowableValues = {"latest", "latest-by-status", "all"}))
       @QueryParam(QP_VERSION) Optional<String> versionParam,
-      @Parameter(description = "Publication status selector. It is only handled for template-fields, template-elements and "
+      @Parameter(description = "Publication status selector. It is only handled for template-fields, template-elements, value constraints and "
           + "templates. The allowed values are: 'bibo:draft', 'bibo:published', 'all'",
           schema = @Schema(type = "string", allowableValues = {"bibo:draft", "bibo:published", "all"}))
       @QueryParam(QP_PUBLICATION_STATUS) Optional<String> publicationStatusParam,
@@ -333,7 +333,7 @@ public class FolderContentsResource extends AbstractResourceServerResource {
   }
 
 
-  private FolderServerNodeMapListResponse findFolderContentsAsMaps(FolderServiceSession folderSession, CedarFolderId folderId, String absoluteUrl,
+  static FolderServerNodeMapListResponse findFolderContentsAsMaps(FolderServiceSession folderSession, CedarFolderId folderId, String absoluteUrl,
                                                                    List<FolderServerResourceExtract> pathInfo,
                                                                    PagedSortedTypedQuery pagedSortedTypedQuery, @Nullable List<String> fieldNameList) {
     FolderServerNodeMapListResponse r = new FolderServerNodeMapListResponse();
@@ -344,11 +344,6 @@ public class FolderContentsResource extends AbstractResourceServerResource {
     r.setRequest(req);
 
     List<Map<String, Object>> resources = folderSession.findFolderContentsExtractMap(folderId, req, fieldNameList);
-
-    boolean isOpenImplicitly = Boolean.TRUE.equals(pathInfo.get(pathInfo.size() - 1).getIsOpenImplicitly());
-    for(Object resource : resources) {
-      // TODO: resource.setIsOpenImplicitly(isOpenImplicitly);
-    }
 
     long total = folderSession.findFolderContentsCount(folderId, req);
 

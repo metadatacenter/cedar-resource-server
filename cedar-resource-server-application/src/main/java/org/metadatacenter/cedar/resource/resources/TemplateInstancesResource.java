@@ -47,6 +47,10 @@ import static org.metadatacenter.rest.assertion.GenericAssertions.LoggedIn;
 @SecurityRequirement(name = "api_key")
 public class TemplateInstancesResource extends AbstractResourceServerResource {
 
+  private static final String BOOLEAN_EXAMPLE =
+      "For a Boolean field, use `{\"@type\":\"xsd:boolean\",\"@value\":false}` for No"
+      + " and `{\"@type\":\"xsd:boolean\",\"@value\":null}` for a blank. Use native Boolean scalars in JSON and YAML.";
+
   public TemplateInstancesResource(CedarConfig cedarConfig) {
     super(cedarConfig);
   }
@@ -58,7 +62,8 @@ public class TemplateInstancesResource extends AbstractResourceServerResource {
   @Operation(summary = "Create a template instance", description = "Create a template instance. The body can be JSON or "
       + "YAML, selected via the Content-Type header. A YAML body must be the full or minimal form: "
       + "the compact form is a lossy read-time convenience and is rejected.")
-  @RequestBody(description = "The template instance to be created", required = true, content = @Content(schema = @Schema(implementation = InstanceArtifactDocument.class)))
+  @RequestBody(description = "The template instance to be created. "
+      + BOOLEAN_EXAMPLE, required = true, content = @Content(schema = @Schema(implementation = InstanceArtifactDocument.class)))
   @ApiResponses({
       @ApiResponse(responseCode = "201", description = "A template instance", content = @Content(schema = @Schema(implementation = InstanceArtifactDocument.class)),
           headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
@@ -90,9 +95,13 @@ public class TemplateInstancesResource extends AbstractResourceServerResource {
   @Path("/{id}")
   @Produces({MediaType.APPLICATION_JSON, HttpConstants.CONTENT_TYPE_APPLICATION_YAML, "application/yaml",
       "application/n-quads"})
+  @Parameter(name = "If-None-Match", in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER,
+      description = "A matching representation tag returns 304.", schema = @Schema(type = "string"))
   @Operation(summary = "Get a template instance", description = "Get a template instance. YAML or N-Quads can be "
       + "requested via the Accept header; the format query parameter takes precedence.")
   @ApiResponses({
+      @ApiResponse(responseCode = "304", description = "The selected representation is unchanged",
+          headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
       @ApiResponse(responseCode = "200", description = "A template instance",
           content = {
               @Content(mediaType = MediaType.APPLICATION_JSON,
@@ -130,7 +139,8 @@ public class TemplateInstancesResource extends AbstractResourceServerResource {
 
     userMustHaveCapabilityOnArtifact(c, tiid, org.metadatacenter.server.security.model.permission.resource.ResourceCapability.READ_RESOURCE);
     if (format.isPresent()) {
-      return ArtifactProxy.executeResourceGetByProxyFromArtifactServer(cedarConfig, response, CedarResourceType.INSTANCE, id, format, compactParam, c);
+      return conditionalRead(ArtifactProxy.executeResourceGetByProxyFromArtifactServer(cedarConfig, response,
+          CedarResourceType.INSTANCE, id, format, compactParam, c));
     }
     // N-Quads is the representation format=rdf-nquad names, so an Accept preferring it asks for that.
     Optional<MediaType> responseType =
@@ -139,9 +149,9 @@ public class TemplateInstancesResource extends AbstractResourceServerResource {
       Response nquads = ArtifactProxy.executeResourceGetByProxyFromArtifactServer(cedarConfig, response,
           CedarResourceType.INSTANCE, id, Optional.of(OutputFormatType.RDF_NQUAD.getValue()), c);
       response.setHeader(HttpHeaders.VARY, HttpHeaders.ACCEPT);
-      return Response.fromResponse(nquads).header(HttpHeaders.VARY, HttpHeaders.ACCEPT).build();
+      return conditionalRead(Response.fromResponse(nquads).header(HttpHeaders.VARY, HttpHeaders.ACCEPT).build());
     }
-    return executeArtifactGetNegotiated(c, CedarResourceType.INSTANCE, tiid, compactParam);
+    return conditionalRead(executeArtifactGetNegotiated(c, CedarResourceType.INSTANCE, tiid, compactParam));
   }
 
 
@@ -220,7 +230,8 @@ public class TemplateInstancesResource extends AbstractResourceServerResource {
       + "YAML, selected via the Content-Type header. A YAML body must be the full or minimal form: "
       + "the compact form is a lossy read-time convenience and is rejected.",
       parameters = @Parameter(ref = "#/components/parameters/IfMatchForCreateOrReplace"))
-  @RequestBody(description = "The template instance to be updated", required = true, content = @Content(schema = @Schema(implementation = InstanceArtifactDocument.class)))
+  @RequestBody(description = "The template instance to be updated. "
+      + BOOLEAN_EXAMPLE, required = true, content = @Content(schema = @Schema(implementation = InstanceArtifactDocument.class)))
   @ApiResponses({
       @ApiResponse(responseCode = "200", description = "A template instance",
           content = @Content(mediaType = MediaType.APPLICATION_JSON, schema = @Schema(ref = "#/components/schemas/ArtifactRecord")),
