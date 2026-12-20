@@ -34,6 +34,9 @@ class TerminologyVersionResolverTest {
     assertEquals(Optional.of("Bearer user"), seen.get().headers().firstValue("Authorization"));
     seen.set(null);
     org.junit.jupiter.api.Assertions.assertFalse(resolver.hasRelease("MY ONT", "display"));
+    org.junit.jupiter.api.Assertions.assertFalse(resolver.hasRelease("MY ONT", "latest"));
+    org.junit.jupiter.api.Assertions.assertFalse(resolver.hasRelease("MY ONT", "LATEST"));
+    org.junit.jupiter.api.Assertions.assertFalse(resolver.hasRelease("MY ONT", " previous "));
     org.junit.jupiter.api.Assertions.assertNull(seen.get());
   }
 

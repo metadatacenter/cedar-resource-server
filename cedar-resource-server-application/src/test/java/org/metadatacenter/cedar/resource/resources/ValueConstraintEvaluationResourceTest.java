@@ -368,6 +368,26 @@ public class ValueConstraintEvaluationResourceTest {
     assertEquals(Set.of("system", "code", "version", "valueConstraints"), fieldNames(sent));
     assertEquals("CL:9000004", sent.path("code").asText());
     assertEquals("2026-01-01", sent.path("version").asText());
+
+    EVALUATIONS.clear();
+    String mappingId = "a".repeat(64);
+    HttpResponse<String> byCodeWithMappingId = post(path(id) + "/validate-term",
+        "{\"system\": \"CL\", \"code\": \"CL:9000004\", \"codeMapping\": \"" + mappingId + "\"}", ownerAuth);
+    assertEquals(200, byCodeWithMappingId.statusCode(), byCodeWithMappingId.body());
+    sent = onlyEvaluation("/bioportal/validate-term").body();
+    assertEquals(Set.of("system", "code", "codeMapping", "valueConstraints"), fieldNames(sent));
+    assertEquals(mappingId, sent.path("codeMapping").asText());
+
+    EVALUATIONS.clear();
+    HttpResponse<String> byCodeWithFullMapping = post(path(id) + "/validate-term",
+        "{\"system\": \"CL\", \"code\": \"CL:9000004\", \"codeMapping\": {\"id\": \"" + mappingId
+            + "\", \"snapshotId\": \"s1\", \"notationsCaptured\": true, \"caseSensitive\": false}}", ownerAuth);
+    assertEquals(200, byCodeWithFullMapping.statusCode(), byCodeWithFullMapping.body());
+    sent = onlyEvaluation("/bioportal/validate-term").body();
+    assertEquals(Set.of("system", "code", "codeMapping", "valueConstraints"), fieldNames(sent));
+    assertEquals(mappingId, sent.at("/codeMapping/id").asText());
+    assertEquals("s1", sent.at("/codeMapping/snapshotId").asText());
+    assertTrue(sent.at("/codeMapping/notationsCaptured").asBoolean());
   }
 
   @Test
