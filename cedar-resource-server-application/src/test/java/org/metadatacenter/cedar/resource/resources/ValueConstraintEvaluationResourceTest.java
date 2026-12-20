@@ -370,24 +370,37 @@ public class ValueConstraintEvaluationResourceTest {
     assertEquals("2026-01-01", sent.path("version").asText());
 
     EVALUATIONS.clear();
-    String mappingId = "a".repeat(64);
-    HttpResponse<String> byCodeWithMappingId = post(path(id) + "/validate-term",
-        "{\"system\": \"CL\", \"code\": \"CL:9000004\", \"codeMapping\": \"" + mappingId + "\"}", ownerAuth);
+    // Full policy returned by the terminology fixture, including its content and notation identities.
+    JsonNode mapping = JsonMapper.STRICT_MAPPER.readTree("""
+        {
+          "format": "CEDAR-code-mapping-v1",
+          "release": "01d9402fc60135a63be7b9e8f41aea92477d235db9665de02f79576d78e3297d",
+          "notations": "6bd044db6ef88ee02d36426409af88bac22961149b04d264b2f81256eb170da8",
+          "notationsCaptured": true,
+          "caseSensitive": false,
+          "policy": 1,
+          "derivation": "hashFragment https://vocab.example.org/test#",
+          "id": "f79ae5414f0e1ffa4ef43b471f1cf2431687c82e3c3fb76ec7e05f750cf37435"
+        }
+        """);
+    String mappingId = mapping.path("id").asText();
+    ObjectNode request = JsonMapper.STRICT_MAPPER.createObjectNode()
+        .put("system", "https://vocab.example.org/test").put("code", "abc").put("codeMapping", mappingId);
+    HttpResponse<String> byCodeWithMappingId = post(path(id) + "/validate-term", request.toString(), ownerAuth);
     assertEquals(200, byCodeWithMappingId.statusCode(), byCodeWithMappingId.body());
     sent = onlyEvaluation("/bioportal/validate-term").body();
     assertEquals(Set.of("system", "code", "codeMapping", "valueConstraints"), fieldNames(sent));
     assertEquals(mappingId, sent.path("codeMapping").asText());
 
     EVALUATIONS.clear();
-    HttpResponse<String> byCodeWithFullMapping = post(path(id) + "/validate-term",
-        "{\"system\": \"CL\", \"code\": \"CL:9000004\", \"codeMapping\": {\"id\": \"" + mappingId
-            + "\", \"snapshotId\": \"s1\", \"notationsCaptured\": true, \"caseSensitive\": false}}", ownerAuth);
+    request.set("codeMapping", mapping);
+    HttpResponse<String> byCodeWithFullMapping = post(path(id) + "/validate-term", request.toString(), ownerAuth);
     assertEquals(200, byCodeWithFullMapping.statusCode(), byCodeWithFullMapping.body());
     sent = onlyEvaluation("/bioportal/validate-term").body();
     assertEquals(Set.of("system", "code", "codeMapping", "valueConstraints"), fieldNames(sent));
-    assertEquals(mappingId, sent.at("/codeMapping/id").asText());
-    assertEquals("s1", sent.at("/codeMapping/snapshotId").asText());
-    assertTrue(sent.at("/codeMapping/notationsCaptured").asBoolean());
+    assertEquals(mapping, sent.path("codeMapping"));
+    assertEquals(request.path("system"), sent.path("system"));
+    assertEquals(request.path("code"), sent.path("code"));
   }
 
   @Test
