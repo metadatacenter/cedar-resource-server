@@ -106,7 +106,13 @@ final class SchemaBindingWrite implements ValueConstraintResolver {
           "a value constraint it references refers, through others, back to it", "/");
     }
     try {
-      ObjectNode body = trusted(key) ? published.read(key, referenced.get(key)) : source.read(key);
+      // A transitive dependency stated by an already-read revision (and not named directly by the write)
+      // is read as its pinned published revision without requiring the caller's read permission.
+      PublishedSource trustedSource = published;
+      String pinnedVersion = (callerReads != null && !callerReads.contains(key)) ? referenced.get(key) : null;
+      ObjectNode body = (trustedSource != null && pinnedVersion != null)
+          ? trustedSource.read(key, pinnedVersion)
+          : source.read(key);
       if (body == null) return Optional.empty();
       bytes += JsonMapper.STRICT_MAPPER.writeValueAsBytes(body).length;
       if (bytes > MAX_SOURCE_BYTES || System.nanoTime() - started >= TIME_LIMIT) throw unavailable();
@@ -117,14 +123,6 @@ final class SchemaBindingWrite implements ValueConstraintResolver {
     } catch (IOException | CedarException e) {
       throw unavailable();
     }
-  }
-
-  /**
-   * Whether the revision is read without the caller's permission: it is a dependency a revision already read
-   * states, and the write does not name it directly as a new use.
-   */
-  private boolean trusted(String id) {
-    return published != null && callerReads != null && !callerReads.contains(id) && referenced.containsKey(id);
   }
 
   /** Records the references the rules state, so their exact published revisions can be read in turn. */
