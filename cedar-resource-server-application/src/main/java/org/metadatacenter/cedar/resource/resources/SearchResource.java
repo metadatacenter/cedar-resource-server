@@ -105,12 +105,14 @@ public class SearchResource extends AbstractSearchResource {
       @Parameter(description = ModifiedDateQuery.AFTER_DESCRIPTION, schema = @Schema(type = "string", format = "date-time"))
       @QueryParam(QP_MODIFIED_AFTER) List<String> modifiedAfterParam,
       @Parameter(description = ModifiedDateQuery.BEFORE_DESCRIPTION, schema = @Schema(type = "string", format = "date-time"))
-      @QueryParam(QP_MODIFIED_BEFORE) List<String> modifiedBeforeParam) throws CedarException {
+      @QueryParam(QP_MODIFIED_BEFORE) List<String> modifiedBeforeParam,
+      @Parameter(description = DATATYPE_DESCRIPTION, schema = @Schema(type = "string", example = "iri,xsd:string"))
+      @QueryParam(QP_DATATYPE) List<String> datatypeParams) throws CedarException {
 
     Optional<String> continuationParam = Optional.ofNullable(uriInfo.getQueryParameters().getFirst(QP_CONTINUATION));
     return super.search(q, id, resourceTypes, versionParam, publicationStatusParam, isBasedOnParam, booleanPaths,
         booleanAnswers, sortParam,
         limitParam, offsetParam, sharing, mode, categoryIdParam, continuationParam, modifiedAfterParam,
-        modifiedBeforeParam, false);
+        modifiedBeforeParam, datatypeParams, false);
   }
 }

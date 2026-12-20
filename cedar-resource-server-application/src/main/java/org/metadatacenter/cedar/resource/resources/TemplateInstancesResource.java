@@ -95,9 +95,13 @@ public class TemplateInstancesResource extends AbstractResourceServerResource {
   @Path("/{id}")
   @Produces({MediaType.APPLICATION_JSON, HttpConstants.CONTENT_TYPE_APPLICATION_YAML, "application/yaml",
       "application/n-quads"})
+  @Parameter(name = "If-None-Match", in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER,
+      description = "A matching representation tag returns 304.", schema = @Schema(type = "string"))
   @Operation(summary = "Get a template instance", description = "Get a template instance. YAML or N-Quads can be "
       + "requested via the Accept header; the format query parameter takes precedence.")
   @ApiResponses({
+      @ApiResponse(responseCode = "304", description = "The selected representation is unchanged",
+          headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
       @ApiResponse(responseCode = "200", description = "A template instance",
           content = {
               @Content(mediaType = MediaType.APPLICATION_JSON,
@@ -135,7 +139,8 @@ public class TemplateInstancesResource extends AbstractResourceServerResource {
 
     userMustHaveCapabilityOnArtifact(c, tiid, org.metadatacenter.server.security.model.permission.resource.ResourceCapability.READ_RESOURCE);
     if (format.isPresent()) {
-      return ArtifactProxy.executeResourceGetByProxyFromArtifactServer(cedarConfig, response, CedarResourceType.INSTANCE, id, format, compactParam, c);
+      return conditionalRead(ArtifactProxy.executeResourceGetByProxyFromArtifactServer(cedarConfig, response,
+          CedarResourceType.INSTANCE, id, format, compactParam, c));
     }
     // N-Quads is the representation format=rdf-nquad names, so an Accept preferring it asks for that.
     Optional<MediaType> responseType =
@@ -144,9 +149,9 @@ public class TemplateInstancesResource extends AbstractResourceServerResource {
       Response nquads = ArtifactProxy.executeResourceGetByProxyFromArtifactServer(cedarConfig, response,
           CedarResourceType.INSTANCE, id, Optional.of(OutputFormatType.RDF_NQUAD.getValue()), c);
       response.setHeader(HttpHeaders.VARY, HttpHeaders.ACCEPT);
-      return Response.fromResponse(nquads).header(HttpHeaders.VARY, HttpHeaders.ACCEPT).build();
+      return conditionalRead(Response.fromResponse(nquads).header(HttpHeaders.VARY, HttpHeaders.ACCEPT).build());
     }
-    return executeArtifactGetNegotiated(c, CedarResourceType.INSTANCE, tiid, compactParam);
+    return conditionalRead(executeArtifactGetNegotiated(c, CedarResourceType.INSTANCE, tiid, compactParam));
   }
 
 

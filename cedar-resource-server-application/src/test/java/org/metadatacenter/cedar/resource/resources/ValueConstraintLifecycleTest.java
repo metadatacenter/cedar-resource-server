@@ -186,25 +186,17 @@ class ValueConstraintLifecycleTest {
   @Test
   void aSuccessorOfAnExactPublishedRevisionIsAccepted() throws Exception {
     assertNull(ValueConstraintLifecycle.successorRefusal(report("bibo:published", "1.2.2"),
-        document(ID, "bibo:published", "1.2.2"), ID, false));
-  }
-
-  @Test
-  void aSuccessorWithACallerChosenIdentityIsRefused() throws Exception {
-    Response refusal = ValueConstraintLifecycle.successorRefusal(report("bibo:published", "1.2.2"),
-        document(ID, "bibo:published", "1.2.2"), ID, true);
-    assertNotNull(refusal);
-    assertEquals(CedarErrorKey.INVALID_INPUT.getValue(), errorKey(refusal));
+        document(ID, "bibo:published", "1.2.2"), ID));
   }
 
   @Test
   void aSuccessorIsRefusedUnlessBothStoresAgreeOnAnExactPublishedRevision() throws Exception {
     String other = ID.replace("0001", "0009");
     for (Response refusal : new Response[]{
-        ValueConstraintLifecycle.successorRefusal(report("bibo:draft", "1.2.2"), document(ID, "bibo:published", "1.2.2"), ID, false),
-        ValueConstraintLifecycle.successorRefusal(report("bibo:published", "1.2.2"), document(ID, "bibo:draft", "1.2.2"), ID, false),
-        ValueConstraintLifecycle.successorRefusal(report("bibo:published", "1.2.1"), document(ID, "bibo:published", "1.2.2"), ID, false),
-        ValueConstraintLifecycle.successorRefusal(report("bibo:published", "1.2.2"), document(other, "bibo:published", "1.2.2"), ID, false)}) {
+        ValueConstraintLifecycle.successorRefusal(report("bibo:draft", "1.2.2"), document(ID, "bibo:published", "1.2.2"), ID),
+        ValueConstraintLifecycle.successorRefusal(report("bibo:published", "1.2.2"), document(ID, "bibo:draft", "1.2.2"), ID),
+        ValueConstraintLifecycle.successorRefusal(report("bibo:published", "1.2.1"), document(ID, "bibo:published", "1.2.2"), ID),
+        ValueConstraintLifecycle.successorRefusal(report("bibo:published", "1.2.2"), document(other, "bibo:published", "1.2.2"), ID)}) {
       assertNotNull(refusal);
       assertEquals(400, refusal.getStatus());
       assertEquals(CedarErrorKey.CREATE_DRAFT_ONLY_FROM_PUBLISHED.getValue(), errorKey(refusal));

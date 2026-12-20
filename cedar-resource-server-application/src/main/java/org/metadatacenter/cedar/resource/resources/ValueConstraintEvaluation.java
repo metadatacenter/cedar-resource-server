@@ -267,6 +267,46 @@ final class ValueConstraintEvaluation {
   record ExpansionQuery(@Nullable String filter, @Nullable Integer limit, @Nullable Integer count,
                         @Nullable Integer offset, @Nullable Boolean activeOnly, @Nullable String lang) {
 
+    /**
+     * The page a request asks for, from its query parameters as sent. A route that must decide something about the
+     * caller first, such as whether a value constraint is open, reads its parameters as text and parses them here
+     * afterwards, so a malformed value can not answer before that decision does.
+     *
+     * @throws SchemaBindingWrite.Refusal 400 when a number is not an integer, or activeOnly is not true or false,
+     *                                    with the message the bound route gives
+     */
+    static ExpansionQuery parse(@Nullable String filter, @Nullable String limit, @Nullable String count,
+                                @Nullable String offset, @Nullable String activeOnly, @Nullable String lang) {
+      return new ExpansionQuery(filter, integer("limit", limit), integer(QP_COUNT, count), integer("offset", offset),
+          trueOrFalse(QP_ACTIVE_ONLY, activeOnly), lang);
+    }
+
+    private static @Nullable Integer integer(String name, @Nullable String raw) {
+      if (raw == null) {
+        return null;
+      }
+      try {
+        return Integer.valueOf(raw.trim());
+      } catch (NumberFormatException e) {
+        throw new SchemaBindingWrite.Refusal(invalidParameter(name, "The query parameter " + name
+            + " must be an integer from " + Integer.MIN_VALUE + " to " + Integer.MAX_VALUE));
+      }
+    }
+
+    private static @Nullable Boolean trueOrFalse(String name, @Nullable String raw) {
+      if (raw == null) {
+        return null;
+      }
+      if ("true".equalsIgnoreCase(raw)) {
+        return Boolean.TRUE;
+      }
+      if ("false".equalsIgnoreCase(raw)) {
+        return Boolean.FALSE;
+      }
+      throw new SchemaBindingWrite.Refusal(invalidParameter(name, "The query parameter " + name
+          + " must be true or false"));
+    }
+
     /** The refusal of a page the terminology server would refuse, or null. */
     @Nullable Response refusal() {
       if (limit != null && (limit < 1 || limit > MAX_PAGE)) {

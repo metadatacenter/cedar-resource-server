@@ -283,6 +283,10 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
         ((ObjectNode) jsonNode).remove(PAV_PREVIOUS_VERSION);
       }
       if (valueConstraint) {
+        Response composition = compositionRefusal(jsonNode, CedarErrorKey.VALUE_CONSTRAINT_NOT_CREATED);
+        if (composition != null) {
+          return composition;
+        }
         // A copy makes a new use of every revision its rules reference, so the caller must be able to read each.
         Response referenceRefusal = definitionReferenceRefusal(c, jsonNode, null,
             CedarErrorKey.VALUE_CONSTRAINT_NOT_CREATED);
@@ -588,14 +592,16 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
   @Operation(summary = "Create draft artifact.", description = "Create draft artifact out of a published artifact. A new artifact will be created in the supplied "
           + "folder. The version of the new artifact must be set, and must follow the current published version. "
           + "The sharing settings of the old artifact can be copied over to the new artifact. The caller may "
-          + "choose the draft's identifier in draftId; an identifier already in use is refused with 409 before "
-          + "anything is written, so repeating a request whose answer was lost cannot make a second draft.",
+          + "choose the draft's identifier in draftId, for a template, element, field or value constraint alike; "
+          + "an identifier already in use is refused with 409 before anything is written, so repeating a request "
+          + "whose answer was lost cannot make a second draft, and the caller reads the identifier to learn the "
+          + "outcome. A published revision has at most one successor draft: a second is refused with 409.",
       tags = {"Validation", "Command", "Versioning"})
   @RequestBody(description = "Info about the creation process", required = true, content = @Content(schema = @Schema(implementation = org.metadatacenter.cedar.resource.resources.swaggermodel.CreateDraftArtifactRequest.class)))
   @ApiResponses({
       @ApiResponse(responseCode = "201", description = "The draft artifact",
           content = @Content(schema = @Schema(ref = "#/components/schemas/ArtifactRecord")),
-          headers = @io.swagger.v3.oas.annotations.headers.Header(name = "Location", description = "Canonical resource-server read URL of the new template, element or field draft. Identifiers are URL-encoded as needed.",
+          headers = @io.swagger.v3.oas.annotations.headers.Header(name = "Location", description = "Canonical resource-server read URL of the new template, element, field or value-constraint draft. Identifiers are URL-encoded as needed.",
               schema = @Schema(type = "string"))),
       @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
@@ -605,7 +611,8 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
               + "folder, or lacks the permission to update artifacts of its type, is also refused."),
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
       @ApiResponse(responseCode = "409", content = @Content(schema = @Schema(implementation = CedarError.class)),
-          description = "The identifier in draftId already names an artifact; nothing was written"),
+          description = "The identifier in draftId already names an artifact, or the published revision already has "
+              + "a successor; nothing was written"),
       @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })

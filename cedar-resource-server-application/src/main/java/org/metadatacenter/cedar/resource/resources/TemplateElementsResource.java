@@ -89,9 +89,13 @@ public class TemplateElementsResource extends AbstractResourceServerResource {
           + "RDF N-Quads is supported for instances only; schema artifacts return 406.",
       schema = @Schema(type = "string", allowableValues = {"jsonld", "json", "yaml", "rdf-nquad"}))
   @Produces({MediaType.APPLICATION_JSON, HttpConstants.CONTENT_TYPE_APPLICATION_YAML, "application/yaml"})
+  @Parameter(name = "If-None-Match", in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER,
+      description = "A matching representation tag returns 304.", schema = @Schema(type = "string"))
   @Operation(summary = "Get a template element", description = "Get a template element as JSON or YAML, selected via the "
       + "Accept header.")
   @ApiResponses({
+      @ApiResponse(responseCode = "304", description = "The selected representation is unchanged",
+          headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
       @ApiResponse(responseCode = "200", description = "A template element", content = @Content(schema = @Schema(implementation = SchemaArtifactDocument.class)),
           headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
       @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
@@ -116,7 +120,7 @@ public class TemplateElementsResource extends AbstractResourceServerResource {
     CedarElementId eid = CedarElementId.build(id);
 
     userMustHaveCapabilityOnArtifact(c, eid, org.metadatacenter.server.security.model.permission.resource.ResourceCapability.READ_RESOURCE);
-    return executeArtifactGetNegotiated(c, CedarResourceType.ELEMENT, eid, compactParam);
+    return conditionalRead(executeArtifactGetNegotiated(c, CedarResourceType.ELEMENT, eid, compactParam));
   }
 
   @GET

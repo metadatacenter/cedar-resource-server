@@ -244,11 +244,16 @@ paths:
         \ findings, warnings and errors. A completed validation returns 200 whether\
         \ or not the artifact is valid; inspect the report to decide whether to save.\
         \ A value constraint can be sent as JSON, or as YAML in the full or minimal\
-        \ form. The compact YAML form is refused. A field, element or template that\
-        \ holds a value-constraint binding is checked as a new use would be: every\
-        \ binding must identify a published revision the caller can read, at exactly\
-        \ the stated version. A missing and an unreadable revision are refused alike,\
-        \ before anything is validated."
+        \ form. The compact YAML form is refused. A value constraint is checked as\
+        \ its create would be, so a report that it can be saved means a create would\
+        \ store it: while the deployment disables composition, a definition stating\
+        \ an intersection, a reference or an exclusion is refused with 403 (compositionDisabled),\
+        \ and every reference operand must identify a published coded revision the\
+        \ caller can read, at exactly the stated version, without a cycle. A field,\
+        \ element or template that holds a value-constraint binding is checked as\
+        \ a new use would be: every binding must identify a published revision the\
+        \ caller can read, at exactly the stated version. A missing and an unreadable\
+        \ revision are refused alike, before anything is validated."
       operationId: validateResource
       parameters:
       - description: "The type of CEDAR resource. The allowed values are: 'field',\
@@ -305,7 +310,8 @@ paths:
               schema:
                 $ref: "#/components/schemas/CedarError"
           description: "Forbidden, a referenced value constraint is missing or not\
-            \ readable, or binding resolution is disabled on this deployment"
+            \ readable, binding resolution is disabled on this deployment, or composition\
+            \ is disabled and a value constraint states a composite rule (compositionDisabled)"
         "404":
           content:
             application/json:
@@ -1263,9 +1269,12 @@ paths:
         \ will be created in the supplied folder. The version of the new artifact\
         \ must be set, and must follow the current published version. The sharing\
         \ settings of the old artifact can be copied over to the new artifact. The\
-        \ caller may choose the draft's identifier in draftId; an identifier already\
-        \ in use is refused with 409 before anything is written, so repeating a request\
-        \ whose answer was lost cannot make a second draft."
+        \ caller may choose the draft's identifier in draftId, for a template, element,\
+        \ field or value constraint alike; an identifier already in use is refused\
+        \ with 409 before anything is written, so repeating a request whose answer\
+        \ was lost cannot make a second draft, and the caller reads the identifier\
+        \ to learn the outcome. A published revision has at most one successor draft:\
+        \ a second is refused with 409."
       operationId: createDraftArtifact
       requestBody:
         content:
@@ -1284,7 +1293,8 @@ paths:
           headers:
             Location:
               description: "Canonical resource-server read URL of the new template,\
-                \ element or field draft. Identifiers are URL-encoded as needed."
+                \ element, field or value-constraint draft. Identifiers are URL-encoded\
+                \ as needed."
               schema:
                 type: string
               style: simple
@@ -1320,8 +1330,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CedarError"
-          description: The identifier in draftId already names an artifact; nothing
-            was written
+          description: "The identifier in draftId already names an artifact, or the\
+            \ published revision already has a successor; nothing was written"
         "415":
           content:
             application/json:
@@ -3586,7 +3596,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SchemaArtifactDocument"
+                $ref: "#/components/schemas/ValueConstraintDocument"
           description: The open artifact as JSON
         "401":
           content:
@@ -3625,7 +3635,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SchemaArtifactDocument"
+                $ref: "#/components/schemas/ValueConstraintDocument"
           description: The open artifact as JSON
         "401":
           content:
@@ -3708,6 +3718,7 @@ paths:
         name: activeOnly
         schema:
           type: boolean
+          default: false
       - description: "A BCP-47 language tag, such as fr. Each member displays its\
           \ label in that language when its release holds one."
         in: query
@@ -3726,9 +3737,11 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/CedarError"
-          description: "The value constraint is not coded, a reference it states does\
-            \ not resolve, limit or count is outside 1 to 200, limit and count differ,\
-            \ offset is negative, or lang is malformed"
+          description: "The value constraint is open, and it is not coded, a reference\
+            \ it states does not resolve, limit, count or offset is not an integer,\
+            \ activeOnly is not true or false, limit or count is outside 1 to 200,\
+            \ limit and count differ, offset is negative, or lang is malformed. A\
+            \ closed value constraint answers 401 whatever its parameters."
         "401":
           content:
             application/json:
@@ -3898,6 +3911,17 @@ paths:
         schema:
           type: string
           format: date-time
+      - description: "Value-constraint datatypes as comma separated values, such as\
+          \ 'xsd:string' or 'iri,xsd:decimal'. When passed, only value constraints\
+          \ whose datatype is one of them are returned, counted before paging. A value\
+          \ constraint indexed before its datatype was recorded matches none until\
+          \ it is indexed again. It can not be combined with 'id', 'is_based_on' or\
+          \ 'mode'."
+        in: query
+        name: datatype
+        schema:
+          type: string
+          example: "iri,xsd:string"
       responses:
         "200":
           content:
@@ -4102,6 +4126,17 @@ paths:
         schema:
           type: string
           format: date-time
+      - description: "Value-constraint datatypes as comma separated values, such as\
+          \ 'xsd:string' or 'iri,xsd:decimal'. When passed, only value constraints\
+          \ whose datatype is one of them are returned, counted before paging. A value\
+          \ constraint indexed before its datatype was recorded matches none until\
+          \ it is indexed again. It can not be combined with 'id', 'is_based_on' or\
+          \ 'mode'."
+        in: query
+        name: datatype
+        schema:
+          type: string
+          example: "iri,xsd:string"
       responses:
         "200":
           content:
@@ -4481,6 +4516,11 @@ paths:
           - json
           - yaml
           - rdf-nquad
+      - description: A matching representation tag returns 304.
+        in: header
+        name: If-None-Match
+        schema:
+          type: string
       - description: "Template Element identifier. Example: https://repo.metadatacenter.org/template-elements/8bc64ab5-df6b-48c8-8c61-6c016245918e"
         in: path
         name: id
@@ -4505,6 +4545,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/SchemaArtifactDocument"
           description: A template element
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+              style: simple
+        "304":
+          description: The selected representation is unchanged
           headers:
             ETag:
               $ref: "#/components/headers/ETag"
@@ -5692,6 +5738,11 @@ paths:
           - json
           - yaml
           - rdf-nquad
+      - description: A matching representation tag returns 304.
+        in: header
+        name: If-None-Match
+        schema:
+          type: string
       - description: "Template Field identifier. Example: https://repo.metadatacenter.org/template-fields/8bc64ab5-df6b-48c8-8c61-6c016245918e"
         in: path
         name: id
@@ -5716,6 +5767,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/SchemaArtifactDocument"
           description: A template field
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+              style: simple
+        "304":
+          description: The selected representation is unchanged
           headers:
             ETag:
               $ref: "#/components/headers/ETag"
@@ -6894,6 +6951,11 @@ paths:
         Accept header; the format query parameter takes precedence.
       operationId: findTemplateInstance
       parameters:
+      - description: A matching representation tag returns 304.
+        in: header
+        name: If-None-Match
+        schema:
+          type: string
       - description: "Template Instance identifier. Example: https://repo.metadatacenter.org/template-instances/8bc64ab5-df6b-48c8-8c61-6c016245918e"
         in: path
         name: id
@@ -6932,6 +6994,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/InstanceArtifactDocument"
           description: A template instance
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+              style: simple
+        "304":
+          description: The selected representation is unchanged
           headers:
             ETag:
               $ref: "#/components/headers/ETag"
@@ -8086,6 +8154,11 @@ paths:
           - json
           - yaml
           - rdf-nquad
+      - description: A matching representation tag returns 304.
+        in: header
+        name: If-None-Match
+        schema:
+          type: string
       - description: "Template identifier. Example: https://repo.metadatacenter.org/templates/8bc64ab5-df6b-48c8-8c61-6c016245918e"
         in: path
         name: id
@@ -8110,6 +8183,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/SchemaArtifactDocument"
           description: A template
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+              style: simple
+        "304":
+          description: The selected representation is unchanged
           headers:
             ETag:
               $ref: "#/components/headers/ETag"
@@ -9227,13 +9306,13 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/SchemaArtifactDocument"
+              $ref: "#/components/schemas/ValueConstraintDocument"
           application/x-yaml:
             schema:
-              $ref: "#/components/schemas/SchemaArtifactDocument"
+              $ref: "#/components/schemas/ValueConstraintDocument"
           application/yaml:
             schema:
-              $ref: "#/components/schemas/SchemaArtifactDocument"
+              $ref: "#/components/schemas/ValueConstraintDocument"
         description: |-
           The value constraint to be created. Datatype-only YAML example. Defaults and requiredness belong to the field.
 
@@ -9249,13 +9328,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SchemaArtifactDocument"
+                $ref: "#/components/schemas/ValueConstraintDocument"
             application/x-yaml:
               schema:
-                $ref: "#/components/schemas/SchemaArtifactDocument"
+                $ref: "#/components/schemas/ValueConstraintDocument"
             application/yaml:
               schema:
-                $ref: "#/components/schemas/SchemaArtifactDocument"
+                $ref: "#/components/schemas/ValueConstraintDocument"
           description: The created value constraint
           headers:
             ETag:
@@ -9419,7 +9498,13 @@ paths:
       tags:
       - Value Constraints
     get:
-      description: Get a value constraint as JSON or YAML.
+      description: "Get a value constraint as JSON or YAML. With exact_version, get\
+        \ only the published revision with exactly this identifier and that version.\
+        \ A draft, another version, a blank, repeated or malformed selector, and a\
+        \ selector sent with version all answer the same 404, once the caller is shown\
+        \ to be able to read the value constraint, so the answer never says which\
+        \ revisions exist. The representation and If-None-Match are negotiated as\
+        \ for any read."
       operationId: findValueConstraint
       parameters:
       - description: "Output representation; overrides Accept. JSON, JSON-LD and YAML\
@@ -9450,18 +9535,25 @@ paths:
         name: compact
         schema:
           type: boolean
+      - description: "The exact published version to read, such as 1.2.2. Only the\
+          \ published revision with this identifier and version is answered."
+        in: query
+        name: exact_version
+        schema:
+          type: string
+          example: 1.2.2
       responses:
         "200":
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SchemaArtifactDocument"
+                $ref: "#/components/schemas/ValueConstraintDocument"
             application/x-yaml:
               schema:
-                $ref: "#/components/schemas/SchemaArtifactDocument"
+                $ref: "#/components/schemas/ValueConstraintDocument"
             application/yaml:
               schema:
-                $ref: "#/components/schemas/SchemaArtifactDocument"
+                $ref: "#/components/schemas/ValueConstraintDocument"
           description: A value constraint
           headers:
             ETag:
@@ -9516,7 +9608,8 @@ paths:
             application/yaml:
               schema:
                 $ref: "#/components/schemas/CedarError"
-          description: Not found
+          description: "No value constraint has this identifier, or, with exact_version,\
+            \ none of its published revisions has that version"
         "406":
           content:
             application/json:
@@ -9659,13 +9752,13 @@ paths:
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/SchemaArtifactDocument"
+              $ref: "#/components/schemas/ValueConstraintDocument"
           application/x-yaml:
             schema:
-              $ref: "#/components/schemas/SchemaArtifactDocument"
+              $ref: "#/components/schemas/ValueConstraintDocument"
           application/yaml:
             schema:
-              $ref: "#/components/schemas/SchemaArtifactDocument"
+              $ref: "#/components/schemas/ValueConstraintDocument"
         description: The complete value constraint
         required: true
       responses:
@@ -9683,13 +9776,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SchemaArtifactDocument"
+                $ref: "#/components/schemas/ValueConstraintDocument"
             application/x-yaml:
               schema:
-                $ref: "#/components/schemas/SchemaArtifactDocument"
+                $ref: "#/components/schemas/ValueConstraintDocument"
             application/yaml:
               schema:
-                $ref: "#/components/schemas/SchemaArtifactDocument"
+                $ref: "#/components/schemas/ValueConstraintDocument"
           description: A value constraint created with the supplied identifier
           headers:
             ETag:
@@ -9969,13 +10062,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/SchemaArtifactDocument"
+                $ref: "#/components/schemas/ValueConstraintDocument"
             application/x-yaml:
               schema:
-                $ref: "#/components/schemas/SchemaArtifactDocument"
+                $ref: "#/components/schemas/ValueConstraintDocument"
             application/yaml:
               schema:
-                $ref: "#/components/schemas/SchemaArtifactDocument"
+                $ref: "#/components/schemas/ValueConstraintDocument"
           description: The value constraint as an attachment
           headers:
             Content-Disposition:
@@ -10764,6 +10857,15 @@ components:
             $ref: "#/components/schemas/CedarError"
       description: This operation requires the current resource ETag in If-Match.
   schemas:
+    AbsentSummary:
+      type: object
+      description: |
+        The null a summary property holds when there is nothing to summarize. OpenAPI 3.0 admits
+        null only beside a type, so a property that is either a summary or null names this schema
+        beside the summary's.
+      enum:
+      - null
+      nullable: true
     ArtifactCounts:
       type: object
       properties:
@@ -10813,10 +10915,11 @@ components:
           currentUserPermissions:
             $ref: "#/components/schemas/CurrentUserResourcePermissions"
           isBasedOn:
-            allOf:
+            anyOf:
             - $ref: "#/components/schemas/ResourceSummary"
-            description: Summary of the template an instance was filled in against.
-            nullable: true
+            - $ref: "#/components/schemas/AbsentSummary"
+            description: "Summary of the template an instance was filled in against,\
+              \ or null."
         required:
         - currentUserPermissions
       description: An artifact together with what the current user may do with it.
@@ -10924,10 +11027,10 @@ components:
                 $ref: "#/components/schemas/CategoryExtract"
             nullable: true
           derivedFrom:
-            allOf:
+            anyOf:
             - $ref: "#/components/schemas/ResourceSummary"
-            description: Summary of the artifact this one was copied from.
-            nullable: true
+            - $ref: "#/components/schemas/AbsentSummary"
+            description: "Summary of the artifact this one was copied from, or null."
           trustedBy:
             type: string
             description: "The trusted folder the artifact sits under, when it sits\
@@ -11485,6 +11588,7 @@ components:
           - bindingWritesDisabled
           - compactBody
           - compactNeedsYaml
+          - compositionDisabled
           - definitionWritesDisabled
           - dependency-limit
           - dependency-unavailable
@@ -11688,9 +11792,10 @@ components:
         draftId:
           type: string
           description: "The full identifier the draft is to have, in the source artifact's\
-            \ collection. Optional. A caller that may lose the answer chooses it,\
-            \ so that it can read the outcome by it rather than draft again: a repeat\
-            \ finds the identifier taken and answers 412. Example: https://repo.metadatacenter.org/templates/8bc64ab5-df6b-48c8-8c61-6c016245918e.\
+            \ collection, for a template, element, field or value constraint. Optional.\
+            \ A caller that may lose the answer chooses it, so that it can read the\
+            \ outcome by it rather than draft again: a repeat finds the identifier\
+            \ taken and answers 409. Example: https://repo.metadatacenter.org/templates/8bc64ab5-df6b-48c8-8c61-6c016245918e.\
             \ Without it, the server chooses one."
         folderId:
           type: string
@@ -11720,9 +11825,12 @@ components:
         owner:
           type: boolean
         role:
-          allOf:
+          anyOf:
           - $ref: "#/components/schemas/CategoryRole"
-          nullable: true
+          - type: string
+            enum:
+            - null
+            nullable: true
       required:
       - capabilities
       - owner
@@ -11744,9 +11852,12 @@ components:
         owner:
           type: boolean
         role:
-          allOf:
+          anyOf:
           - $ref: "#/components/schemas/ResourceRole"
-          nullable: true
+          - type: string
+            enum:
+            - null
+            nullable: true
       required:
       - availableActions
       - capabilities
@@ -12929,6 +13040,11 @@ components:
         createdOnTS:
           type: integer
           format: int64
+        datatype:
+          type: string
+          description: |
+            The datatype a value constraint states, such as xsd:string or iri. Search results carry it for a
+            value constraint whose search document records it; other summaries, and other kinds, omit it.
         lastUpdatedOnTS:
           type: integer
           format: int64
@@ -13483,6 +13599,105 @@ components:
       required:
       - inactive
       - iri
+    ValueConstraintDocument:
+      type: object
+      additionalProperties: true
+      description: A standalone value constraint. Beyond the common artifact keys
+        it carries the model's versioning keys and its rules under `_valueConstraints`.
+        It has none of a field's JSON Schema keys. The rules under `_valueConstraints`
+        depend on the datatype.
+      properties:
+        '@context':
+          type: object
+          additionalProperties: true
+          description: JSON-LD context for the keys the artifact uses.
+        '@id':
+          type: string
+          format: uri
+          description: "The artifact's IRI. The server mints it on a POST, so a body\
+            \ sent to POST carries none; a body sent to PUT carries the IRI of the\
+            \ path."
+        '@type':
+          type: string
+          format: uri
+          description: IRI of the artifact kind.
+          enum:
+          - https://schema.metadatacenter.org/core/ValueConstraint
+        _annotations:
+          type: object
+          additionalProperties: true
+          description: "Annotations, keyed by property IRI, each a literal under `@value`\
+            \ or an IRI under `@id`."
+          nullable: true
+        _valueConstraints:
+          type: object
+          additionalProperties: true
+          description: "The rules: the datatype under `datatype` and the rule keys\
+            \ that datatype admits, such as a string's length and pattern, a number's\
+            \ range, or a coded constraint's ontologies, classes, branches, value\
+            \ sets, intersections, references and exclusions."
+        bibo:status:
+          type: string
+          description: Publication status. A published revision can no longer be changed.
+          enum:
+          - bibo:draft
+          - bibo:published
+        oslc:modifiedBy:
+          type: string
+          format: uri
+          description: IRI of the user who last changed it.
+        pav:createdBy:
+          type: string
+          format: uri
+          description: IRI of the user who created it.
+        pav:createdOn:
+          type: string
+          format: date-time
+          description: When the artifact was created.
+        pav:derivedFrom:
+          type: string
+          format: uri
+          description: "IRI of the value constraint this one was copied from, when\
+            \ there is one."
+          nullable: true
+        pav:lastUpdatedOn:
+          type: string
+          format: date-time
+          description: When the artifact was last changed.
+        pav:previousVersion:
+          type: string
+          format: uri
+          description: "IRI of the published revision this draft succeeds, when there\
+            \ is one."
+          nullable: true
+        pav:version:
+          type: string
+          description: The value constraint's own version. A new draft is 0.0.1.
+        schema:description:
+          type: string
+          description: Description shown with the name.
+        schema:identifier:
+          type: string
+          description: Caller-assigned identifier.
+          nullable: true
+        schema:name:
+          type: string
+          description: Display name.
+        schema:schemaVersion:
+          type: string
+          description: Version of the CEDAR model the value constraint conforms to.
+        skos:altLabel:
+          type: array
+          description: "Alternate labels, when any are stated."
+          items:
+            type: string
+            description: "Alternate labels, when any are stated."
+            nullable: true
+          nullable: true
+        skos:prefLabel:
+          type: string
+          description: "Preferred label, when one is stated."
+          nullable: true
     ValueConstraintExpansion:
       type: object
       description: "One page of the terms a value constraint admits, read from local\

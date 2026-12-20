@@ -106,7 +106,10 @@ public class ArtifactServerUtil {
   public enum ValueConstraintTransition {
     /** A conditional PUT that publishes a draft, sent with If-Match. */
     PUBLISH("publish"),
-    /** A POST that creates a successor draft whose pav:previousVersion identifies a published revision. */
+    /**
+     * A create of a successor draft whose pav:previousVersion identifies a published revision: a POST that mints
+     * its identity, or a PUT without If-Match at the identity the caller chose.
+     */
     SUCCESSOR("successor"),
     COPY("copy");
 

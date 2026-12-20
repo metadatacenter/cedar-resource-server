@@ -1,5 +1,6 @@
 package org.metadatacenter.cedar.resource.resources;
 
+import org.metadatacenter.error.CedarErrorKey;
 import com.codahale.metrics.annotation.Timed;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -343,7 +344,11 @@ public class CommandGenericResource extends AbstractResourceServerResource {
           + "A completed validation returns 200 "
           + "whether or not the artifact is valid; inspect the report to decide whether to save. "
           + "A value constraint can be sent as JSON, or as YAML in the full or minimal form. "
-          + "The compact YAML form is refused. A field, element or template that "
+          + "The compact YAML form is refused. A value constraint is checked as its create would be, so a report "
+          + "that it can be saved means a create would store it: while the deployment disables composition, a "
+          + "definition stating an intersection, a reference or an exclusion is refused with 403 "
+          + "(compositionDisabled), and every reference operand must identify a published coded revision the caller "
+          + "can read, at exactly the stated version, without a cycle. A field, element or template that "
           + "holds a value-constraint binding is checked as a new use would be: every binding must identify a "
           + "published revision the caller can read, at exactly the stated version. A missing and an unreadable "
           + "revision are refused alike, before anything is validated.", tags = {"Validation", "Command"})
@@ -356,8 +361,9 @@ public class CommandGenericResource extends AbstractResourceServerResource {
               + "errorReasonKey and, where known, the path of the offending key"),
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
       @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)),
-          description = "Forbidden, a referenced value constraint is missing or not readable, or binding resolution "
-              + "is disabled on this deployment"),
+          description = "Forbidden, a referenced value constraint is missing or not readable, binding resolution "
+              + "is disabled on this deployment, or composition is disabled and a value constraint states a "
+              + "composite rule (compositionDisabled)"),
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
       @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error"),
@@ -410,6 +416,13 @@ public class CommandGenericResource extends AbstractResourceServerResource {
         bodyForArtifactServer = ArtifactYamlTranscoder.isYaml(httpHeaders.getMediaType())
             ? ValueConstraintCommandBody.yamlAsJson(requestBody)
             : artifactRequestBodyAsJson(requestBody, kind);
+        // The dependency checks a create runs, so a definition this command accepts is one a create would store.
+        // They only read: nothing is written to either store. A body that does not parse is left to the artifact
+        // server, which refuses it as it always has.
+        Response dependencyRefusal = valueConstraintDependencyRefusal(c, bodyForArtifactServer);
+        if (dependencyRefusal != null) {
+          return dependencyRefusal;
+        }
       } else if (SchemaBindingWrite.schema(kind)) {
         boolean yaml = ArtifactYamlTranscoder.isYaml(httpHeaders.getMediaType());
         String body = yaml ? requestBody : artifactRequestBodyAsJson(requestBody, kind);
@@ -432,6 +445,28 @@ public class CommandGenericResource extends AbstractResourceServerResource {
     } catch (Exception e) {
       throw new CedarProcessingException(e);
     }
+  }
+
+  /**
+   * The refusal a create of this value-constraint definition would give for its composite rules or its references,
+   * or null. While composition is disabled a composite definition is refused. Every reference operand must identify
+   * a published coded revision the caller can read, at exactly the stated version, without a cycle.
+   */
+  private @Nullable Response valueConstraintDependencyRefusal(CedarRequestContext c, String definitionJson) {
+    JsonNode definition;
+    try {
+      definition = JsonMapper.STRICT_MAPPER.readTree(definitionJson);
+    } catch (IOException unreadable) {
+      return null;
+    }
+    if (definition == null || !definition.isObject()) {
+      return null;
+    }
+    Response composition = compositionRefusal(definition, CedarErrorKey.CONTENT_NOT_VALID);
+    if (composition != null) {
+      return composition;
+    }
+    return definitionReferenceRefusal(c, definition, null, CedarErrorKey.CONTENT_NOT_VALID);
   }
 
   /**

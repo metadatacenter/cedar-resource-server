@@ -33,6 +33,7 @@ import org.metadatacenter.server.search.elasticsearch.service.NoOpNodeIndexingSe
 import org.metadatacenter.server.search.util.IndexUtils;
 import org.metadatacenter.util.json.JsonMapper;
 import org.metadatacenter.util.test.EmbeddedCedarNeo4j;
+import org.metadatacenter.util.test.OpenApiResponseContract;
 import org.metadatacenter.util.test.TestAuthUtil;
 import org.metadatacenter.util.test.TestHttpClient;
 
@@ -86,6 +87,8 @@ public class ValueConstraintsResourceTest {
   private static final List<String> WRITES = new CopyOnWriteArrayList<>();
   /** Every revision the stub was asked for as an exact publication, by identifier. */
   private static final List<String> EXACT_READS = new CopyOnWriteArrayList<>();
+  /** Every body the stub was asked to validate. */
+  private static final List<JsonNode> VALIDATIONS = new CopyOnWriteArrayList<>();
   /** Revisions another value constraint references, whose deletion the stub refuses as the artifact server does. */
   private static final Set<String> IN_USE = ConcurrentHashMap.newKeySet();
   /** The last body the stub received on a write. */
@@ -163,6 +166,7 @@ public class ValueConstraintsResourceTest {
   @AfterEach
   public void restoreTheDeploymentSwitch() {
     definitionWrites(true);
+    composition(true);
     REFERENCES.clear();
     IN_USE.clear();
   }
@@ -173,6 +177,14 @@ public class ValueConstraintsResourceTest {
     var flags = cedarConfig.getValueConstraintFeatures();
     try {
       JsonMapper.MAPPER.updateValue(flags, Map.of("definitionWrites", enabled));
+    } catch (IOException ex) {
+      throw new AssertionError(ex);
+    }
+  }
+
+  private static void composition(boolean enabled) {
+    try {
+      JsonMapper.MAPPER.updateValue(cedarConfig.getValueConstraintFeatures(), Map.of("composition", enabled));
     } catch (IOException ex) {
       throw new AssertionError(ex);
     }
@@ -819,19 +831,67 @@ public class ValueConstraintsResourceTest {
     }
   }
 
+  /**
+   * A successor can be drafted at the identity the caller chose, as a field, element or template can, by a PUT with
+   * the resource server's successor transition. A repeat of the command, as after a lost answer, finds the
+   * identity taken and writes nothing, and the predecessor can not gain a second successor at another identity.
+   */
   @Test
-  public void aSuccessorCanNotChooseItsIdentityOrSendTheTransitionItself() throws Exception {
+  public void aSuccessorIsDraftedAtTheIdentityTheCallerChoseAndARepeatFindsItTaken() throws Exception {
+    definitionWrites(true);
+    String id = createdValueConstraint("Chosen successor fixture");
+    markPublished(id);
+    String before = storedState(id);
+
+    String chosen = cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.VALUE_CONSTRAINT);
+    ObjectNode command = (ObjectNode) JsonMapper.STRICT_MAPPER.readTree(draftCommand(id, "0.0.2"));
+    command.put("draftId", chosen);
+    lastWrittenBody = null;
+    lastWriteQuery = null;
+    HttpResponse<String> drafted = send("POST", "/command/create-draft-artifact", command.toString(), ownerAuth, null,
+        JSON, JSON);
+    Assertions.assertEquals(201, drafted.statusCode(), drafted.body());
+    Assertions.assertEquals(chosen, JsonMapper.STRICT_MAPPER.readTree(drafted.body()).path("@id").asText());
+    Assertions.assertTrue(drafted.headers().firstValue("Location").orElseThrow().endsWith(
+        chosen.substring(chosen.lastIndexOf('/') + 1)), drafted.headers().toString());
+    Assertions.assertEquals("PUT " + chosen, WRITES.get(WRITES.size() - 1));
+    Assertions.assertEquals("value_constraint_transition=successor", lastWriteQuery,
+        "only the resource server's successor transition may accompany the create");
+    JsonNode successor = Objects.requireNonNull(lastWrittenBody, "no successor was written");
+    Assertions.assertEquals(chosen, successor.path("@id").asText());
+    Assertions.assertEquals(id, successor.path("pav:previousVersion").asText());
+    Assertions.assertEquals("bibo:draft", successor.path("bibo:status").asText());
+    Assertions.assertEquals("0.0.2", successor.path("pav:version").asText());
+    var node = (org.metadatacenter.model.folderserver.basic.FolderServerSchemaArtifact)
+        ownerFolderSession.findArtifactById(CedarValueConstraintId.build(chosen));
+    Assertions.assertNotNull(node, "the successor was not registered in the graph");
+    Assertions.assertEquals(id, Objects.requireNonNull(node.getPreviousVersion()).getId());
+    Assertions.assertEquals(before, storedState(id), "the published predecessor must not change");
+
+    int writes = WRITES.size();
+    HttpResponse<String> repeated = send("POST", "/command/create-draft-artifact", command.toString(), ownerAuth,
+        null, JSON, JSON);
+    assertRefused(repeated, 409, "nodeAlreadyPresent");
+    String elsewhere = cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.VALUE_CONSTRAINT);
+    command.put("draftId", elsewhere);
+    int second = send("POST", "/command/create-draft-artifact", command.toString(), ownerAuth, null, JSON, JSON)
+        .statusCode();
+    Assertions.assertTrue(second >= 400 && second < 500, "a second successor answered " + second);
+    String field = cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.FIELD);
+    command.put("draftId", field);
+    assertRefused(send("POST", "/command/create-draft-artifact", command.toString(), ownerAuth, null, JSON, JSON),
+        400, "invalidData");
+    Assertions.assertEquals(writes, WRITES.size(), "a refused successor reached the artifact server: " + WRITES);
+    Assertions.assertNull(ownerFolderSession.findArtifactById(CedarValueConstraintId.build(elsewhere)));
+  }
+
+  @Test
+  public void aSuccessorCanNotSendTheTransitionItself() throws Exception {
     definitionWrites(true);
     String id = createdValueConstraint("Successor input fixture");
     markPublished(id);
     String before = storedState(id);
     int writes = WRITES.size();
-
-    String chosen = cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.VALUE_CONSTRAINT);
-    ObjectNode withIdentity = (ObjectNode) JsonMapper.STRICT_MAPPER.readTree(draftCommand(id, "0.0.2"));
-    withIdentity.put("draftId", chosen);
-    assertRefused(send("POST", "/command/create-draft-artifact", withIdentity.toString(), ownerAuth, null, JSON, JSON),
-        400, "invalidInput");
 
     assertRefused(send("POST", "/command/create-draft-artifact?value_constraint_transition=successor",
         draftCommand(id, "0.0.2"), ownerAuth, null, JSON, JSON), 400, "invalidInput");
@@ -1025,6 +1085,325 @@ public class ValueConstraintsResourceTest {
     IN_USE.remove(referenced);
     Assertions.assertEquals(204, send("DELETE", path(referenced), null, ownerAuth, etagOf(referenced), null, JSON)
         .statusCode());
+  }
+
+  // Exact version reads
+
+  /**
+   * A read with exact_version answers only the published revision with that identifier and version, in the
+   * representation the request negotiates, and 304 when If-None-Match names its tag. Every other selector, a draft
+   * and another version answer one 404, and only once the caller is shown to be able to read the value constraint.
+   */
+  @Test
+  public void anExactVersionReadAnswersOnlyThePublishedRevisionOnceTheCallerMayReadIt() throws Exception {
+    String id = createdValueConstraint("Exact revision fixture");
+    markPublished(id);
+    EXACT_READS.clear();
+
+    HttpResponse<String> exact = send("GET", path(id) + "?exact_version=0.0.1", null, ownerAuth, null, null, JSON);
+    Assertions.assertEquals(200, exact.statusCode(), exact.body());
+    JsonNode revision = JsonMapper.STRICT_MAPPER.readTree(exact.body());
+    Assertions.assertEquals(id, revision.path("@id").asText());
+    Assertions.assertEquals("0.0.1", revision.path("pav:version").asText());
+    Assertions.assertEquals(List.of(id), EXACT_READS, "the selector reaches the artifact server's exact lookup");
+    String tag = exact.headers().firstValue("ETag").orElseThrow();
+    Assertions.assertEquals(304, sendWith("GET", path(id) + "?exact_version=0.0.1", ownerAuth,
+        Map.of("Accept", JSON, "If-None-Match", tag)).statusCode());
+
+    HttpResponse<String> yaml = send("GET", path(id) + "?exact_version=0.0.1", null, ownerAuth, null, null, YAML);
+    Assertions.assertEquals(200, yaml.statusCode(), yaml.body());
+    Assertions.assertTrue(yaml.headers().firstValue("Content-Type").orElse("").startsWith(YAML));
+    Assertions.assertTrue(yaml.body().contains("0.0.1"), yaml.body());
+    String yamlTag = yaml.headers().firstValue("ETag").orElseThrow();
+    Assertions.assertNotEquals(tag, yamlTag, "each representation has its own validator");
+    Assertions.assertEquals(304, sendWith("GET", path(id) + "?exact_version=0.0.1", ownerAuth,
+        Map.of("Accept", YAML, "If-None-Match", yamlTag)).statusCode());
+    Assertions.assertEquals(200, send("GET", path(id) + "?exact_version=0.0.1&format=json", null, ownerAuth, null,
+        null, YAML).statusCode());
+    Assertions.assertEquals(406, send("GET", path(id) + "?exact_version=0.0.1&format=rdf-nquad", null, ownerAuth,
+        null, null, JSON).statusCode());
+    Assertions.assertEquals(400, send("GET", path(id) + "?exact_version=0.0.1&format=bogus", null, ownerAuth,
+        null, null, JSON).statusCode());
+
+    String draft = createdValueConstraint("Exact draft fixture");
+    HttpResponse<String> missing = send("GET", path(id) + "?exact_version=9.8.7", null, ownerAuth, null, null, JSON);
+    assertRefused(missing, 404, "valueConstraintNotFound");
+    for (String query : List.of("exact_version=", "exact_version=%20", "exact_version=0.0.1&exact_version=0.0.1",
+        "exact_version=0.0.1&version=1.0.0", "exact_version=latest", "exact_version=0.0")) {
+      HttpResponse<String> refused = send("GET", path(id) + "?" + query, null, ownerAuth, null, null, JSON);
+      assertRefused(refused, 404, "valueConstraintNotFound");
+      Assertions.assertEquals(JsonMapper.STRICT_MAPPER.readTree(missing.body()).path("message"),
+          JsonMapper.STRICT_MAPPER.readTree(refused.body()).path("message"), query + " is refused as a missing version is");
+    }
+    assertRefused(send("GET", path(draft) + "?exact_version=0.0.1", null, ownerAuth, null, null, JSON), 404,
+        "valueConstraintNotFound");
+
+    // Authorization comes first: a caller who may not read the value constraint learns nothing from the selector.
+    int strangerPlain = send("GET", path(id), null, strangerAuth, null, null, JSON).statusCode();
+    Assertions.assertNotEquals(200, strangerPlain);
+    for (String query : List.of("?exact_version=0.0.1", "?exact_version=9.8.7", "?exact_version=")) {
+      Assertions.assertEquals(strangerPlain, send("GET", path(id) + query, null, strangerAuth, null, null, JSON)
+          .statusCode(), query);
+      Assertions.assertEquals(401, send("GET", path(id) + query, null, null, null, null, JSON).statusCode(), query);
+    }
+  }
+
+  // The composition switch
+
+  /**
+   * With composition disabled, a create, a replacement, a successor, a publication and a standalone validation of a
+   * definition stating a reference, an intersection or an exclusion are refused with 403 compositionDisabled before
+   * the artifact server is asked. Flat definitions are still written and validated, and every definition is read.
+   */
+  @Test
+  public void withCompositionDisabledCompositeDefinitionsAreRefusedAndFlatOnesAndReadsWork() throws Exception {
+    Assertions.assertTrue(cedarConfig.getValueConstraintFeatures().isComposition(), "composition is on by default");
+    String target = ownersPublished("Composition target", classes("9000211"));
+    String storedComposite = ownersPublished("Stored composite", list(reference(target, "1.0.0")));
+    ObjectNode referencing = composed("Refers while disabled", list(reference(target, "1.0.0")));
+    ObjectNode intersecting = composed("Intersects while disabled",
+        list(intersection(classOperand("9000212"), classOperand("9000213"))));
+    ObjectNode excluding = composed("Excludes while disabled", classes("9000214"));
+    ((ObjectNode) excluding.get("_valueConstraints")).set("exclude", classes("9000215"));
+    String draft = createdValueConstraint("Flat draft while disabled");
+    String compositeDraft = createdValueConstraint("Composite draft while disabled");
+    ((ObjectNode) storedDocument(compositeDraft).putObject("_valueConstraints").put("datatype", "iri"))
+        .set("values", list(reference(target, "1.0.0")));
+    REVISION_OF.compute(compositeDraft, (key, old) -> old + 1);
+
+    composition(false);
+    int writes = WRITES.size();
+    int validations = VALIDATIONS.size();
+    for (ObjectNode body : List.of(referencing, intersecting, excluding)) {
+      HttpResponse<String> refused = send("POST", "/value-constraints", json(body), ownerAuth, null, JSON, JSON);
+      assertRefused(refused, 403, "valueConstraintNotCreated");
+      Assertions.assertEquals("compositionDisabled", reason(refused));
+      HttpResponse<String> notValidated = send("POST", "/artifact-validations/value-constraint", json(body), ownerAuth,
+          null, JSON, JSON);
+      Assertions.assertEquals(403, notValidated.statusCode(), notValidated.body());
+      Assertions.assertEquals("compositionDisabled", reason(notValidated));
+    }
+    ObjectNode replacement = referencing.deepCopy().put("@id", draft);
+    HttpResponse<String> replaced = send("PUT", path(draft), json(replacement), ownerAuth, etagOf(draft), JSON, JSON);
+    assertRefused(replaced, 403, "valueConstraintNotUpdated");
+    Assertions.assertEquals("compositionDisabled", reason(replaced));
+    HttpResponse<String> published = send("PATCH", path(compositeDraft) + "/publication", "{\"newVersion\": \"1.0.0\"}",
+        ownerAuth, etagOf(compositeDraft), JSON, JSON);
+    assertRefused(published, 403, "valueConstraintNotUpdated");
+    Assertions.assertEquals("compositionDisabled", reason(published));
+    HttpResponse<String> successor = send("POST", "/command/create-draft-artifact", draftCommand(storedComposite,
+        "1.1.0"), ownerAuth, null, JSON, JSON);
+    assertRefused(successor, 403, "valueConstraintNotCreated");
+    Assertions.assertEquals("compositionDisabled", reason(successor));
+    Assertions.assertEquals(writes, WRITES.size(), "a refused composite write reached the artifact server: " + WRITES);
+    Assertions.assertEquals(validations, VALIDATIONS.size(), "a refused validation reached the artifact server");
+
+    Assertions.assertEquals(200, send("GET", path(storedComposite), null, ownerAuth, null, null, JSON).statusCode(),
+        "a stored composite definition is still read");
+    Assertions.assertEquals(201, send("POST", "/value-constraints", json(minimalJson("Flat while disabled")),
+        ownerAuth, null, JSON, JSON).statusCode());
+    Assertions.assertEquals(200, send("POST", "/artifact-validations/value-constraint",
+        json(minimalJson("Flat validation")), ownerAuth, null, JSON, JSON).statusCode());
+    Assertions.assertEquals(validations + 1, VALIDATIONS.size());
+  }
+
+  // Standalone validation
+
+  /**
+   * The validation command runs the dependency checks a create runs before it forwards a value constraint, so a
+   * definition it reports as saveable is one a create would store. It writes nothing to either store.
+   */
+  @Test
+  public void standaloneValidationRunsTheDependencyChecksOfACreateWithoutWriting() throws Exception {
+    String readable = ownersPublished("Validation target", classes("9000221"));
+    String hidden = strangersPublished("Validation private target", classes("9000222"));
+    String draft = createdValueConstraint("Validation draft target");
+    String missing = cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.VALUE_CONSTRAINT);
+    int writes = WRITES.size();
+    int stored = STORED.size();
+    int validations = VALIDATIONS.size();
+
+    HttpResponse<String> accepted = validate(composed("Validates", list(intersection(classOperand("9000223"),
+        reference(readable, "1.0.0")))));
+    Assertions.assertEquals(200, accepted.statusCode(), accepted.body());
+    Assertions.assertEquals(validations + 1, VALIDATIONS.size(), "a definition whose references resolve is judged");
+    Assertions.assertEquals(readable, VALIDATIONS.get(VALIDATIONS.size() - 1)
+        .at("/_valueConstraints/values/0/of/1/id").asText());
+
+    HttpResponse<String> privateTarget = validate(composed("Refers to a private target", list(reference(hidden, "1.0.0"))));
+    HttpResponse<String> missingTarget = validate(composed("Refers to a private target", list(reference(missing, "1.0.0"))));
+    for (HttpResponse<String> refused : List.of(privateTarget, missingTarget)) {
+      assertRefused(refused, 403, "contentNotValid");
+      Assertions.assertEquals("dependency-unavailable", reason(refused), refused.body());
+      Assertions.assertFalse(refused.body().contains(hidden), "the refusal names the hidden revision");
+    }
+    Assertions.assertEquals(JsonMapper.STRICT_MAPPER.readTree(missingTarget.body()),
+        JsonMapper.STRICT_MAPPER.readTree(privateTarget.body()), "a private revision is refused as a missing one is");
+    HttpResponse<String> toDraft = validate(composed("Refers to a draft", list(reference(draft, "0.0.1"))));
+    assertRefused(toDraft, 400, "contentNotValid");
+    Assertions.assertEquals("not-published", reason(toDraft));
+    HttpResponse<String> mismatch = validate(composed("Refers to another version", list(reference(readable, "2.0.0"))));
+    assertRefused(mismatch, 400, "contentNotValid");
+    Assertions.assertEquals("version-mismatch", reason(mismatch));
+
+    Assertions.assertEquals(validations + 1, VALIDATIONS.size(), "a refused definition reached the validator");
+    Assertions.assertEquals(writes, WRITES.size(), "validation wrote to the artifact server: " + WRITES);
+    Assertions.assertEquals(stored, STORED.size());
+  }
+
+  /** A malformed datatype filter, or one combined with a selector it can not narrow, is refused before searching. */
+  @Test
+  public void aSearchDatatypeFilterIsValidatedBeforeTheIndexIsAsked() throws Exception {
+    for (String route : List.of("/search", "/search-deep")) {
+      for (String query : List.of("?q=specimen&datatype=xsd:", "?q=specimen&datatype=", "?q=specimen&datatype=iri,",
+          "?id=" + encode(cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.FIELD))
+              + "&datatype=iri", "?mode=special-folders&datatype=iri")) {
+        HttpResponse<String> refused = send("GET", route + query, null, ownerAuth, null, null, JSON);
+        Assertions.assertEquals(400, refused.statusCode(), route + query + ": " + refused.body());
+      }
+    }
+  }
+
+  private static HttpResponse<String> validate(ObjectNode body) throws Exception {
+    return send("POST", "/artifact-validations/value-constraint", json(body), ownerAuth, null, JSON, JSON);
+  }
+
+  // Reverse references
+
+  /**
+   * The references of a value constraint are authorized and described in one batch: every readable referrer is
+   * listed with its metadata, and every referrer the caller can not read, or the graph does not hold, is only
+   * counted. Nothing of an unreadable referrer is disclosed.
+   */
+  @Test
+  public void referencesAreAuthorizedAndDescribedInOneBatchWithoutDisclosingTheRest() throws Exception {
+    String id = createdValueConstraint("Batched references");
+    List<String> readable = new java.util.ArrayList<>();
+    for (int i = 0; i < 6; i++) {
+      String field = cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.FIELD);
+      var node = new org.metadatacenter.model.folderserver.basic.FolderServerField();
+      node.setId(field);
+      node.setName("Readable referrer " + i);
+      node.setVersion("1.0." + i);
+      node.setPublicationStatus(i % 2 == 0 ? "bibo:published" : "bibo:draft");
+      Assertions.assertNotNull(ownerFolderSession.createResourceAsChildOfId(node, homeFolderId));
+      readable.add(field);
+    }
+    List<String> hidden = List.of(strangersPublished("Hidden referrer one", classes("9000241")),
+        strangersPublished("Hidden referrer two", classes("9000242")));
+    List<String> absent = List.of(cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.TEMPLATE),
+        cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.ELEMENT));
+    List<String> all = new java.util.ArrayList<>();
+    all.addAll(readable);
+    all.addAll(hidden);
+    all.addAll(absent);
+    java.util.Collections.sort(all);
+    REFERENCES.put(id, all);
+
+    HttpResponse<String> response = send("GET", path(id) + "/references", null, ownerAuth, null, null, JSON);
+    Assertions.assertEquals(200, response.statusCode(), response.body());
+    JsonNode answer = JsonMapper.STRICT_MAPPER.readTree(response.body());
+    Assertions.assertEquals(all.size(), answer.path("totalCount").asInt());
+    Assertions.assertEquals(hidden.size() + absent.size(), answer.path("restrictedCount").asInt());
+    List<String> listed = new java.util.ArrayList<>();
+    answer.path("references").forEach(reference -> listed.add(reference.path("@id").asText()));
+    Assertions.assertEquals(all.stream().filter(readable::contains).toList(), listed, "in the inventory's order");
+    for (JsonNode reference : answer.path("references")) {
+      int i = readable.indexOf(reference.path("@id").asText());
+      Assertions.assertEquals("field", reference.path("resourceType").asText());
+      Assertions.assertEquals("Readable referrer " + i, reference.path("schema:name").asText());
+      Assertions.assertEquals("1.0." + i, reference.path("pav:version").asText());
+      Assertions.assertEquals(i % 2 == 0 ? "bibo:published" : "bibo:draft", reference.path("bibo:status").asText());
+    }
+    for (String undisclosed : List.of(hidden.get(0), hidden.get(1), absent.get(0), absent.get(1), "Hidden referrer")) {
+      Assertions.assertFalse(response.body().contains(undisclosed), undisclosed + " leaked");
+    }
+    Assertions.assertEquals("no-store", response.headers().firstValue("Cache-Control").orElse(""));
+  }
+
+  // The OpenAPI response contract
+
+  /**
+   * Real value-constraint responses satisfy the schemas the generated OpenAPI document gives them: a draft, a
+   * published revision read whole and by its exact version, and a composed definition, with their details and
+   * reports. The composed definition does not satisfy the schema-artifact schema value constraints used to be
+   * documented with.
+   */
+  @Test
+  public void valueConstraintResponsesSatisfyTheOpenApiContract() throws Exception {
+    OpenApiResponseContract contract = OpenApiResponseContract.ofService(getClass());
+    contract.assertEveryResponseSchemaCompiles();
+    String draft = createdValueConstraint("Contract draft");
+    String leaf = ownersPublished("Contract leaf", classes("9000231"));
+    String composite = ownersPublished("Contract composite",
+        list(intersection(classOperand("9000232"), reference(leaf, "1.0.0"))));
+    ((ObjectNode) storedDocument(composite).get("_valueConstraints")).set("exclude", classes("9000233"));
+    for (String id : List.of(draft, leaf, composite)) {
+      withStoredProvenance(id);
+      JsonNode read = readJson("GET", path(id), 200);
+      contract.assertSatisfied("get", "/value-constraints/{id}", 200, read);
+      contract.assertSatisfied("get", "/value-constraints/{id}/details", 200,
+          readJson("GET", path(id) + "/details", 200));
+      contract.assertSatisfied("get", "/value-constraints/{id}/report", 200,
+          readJson("GET", path(id) + "/report", 200));
+    }
+    contract.assertSatisfied("get", "/value-constraints/{id}", 200,
+        readJson("GET", path(leaf) + "?exact_version=1.0.0", 200));
+    Assertions.assertNotNull(contract.componentProblem("SchemaArtifactDocument", readJson("GET", path(composite), 200)),
+        "a value constraint is not a schema artifact, and the schema-artifact schema refuses it");
+  }
+
+  /** The details and the report of every versioned kind satisfy the shared schemas, which now compile. */
+  @Test
+  public void detailsAndReportsOfEveryVersionedKindSatisfyTheOpenApiContract() throws Exception {
+    OpenApiResponseContract contract = OpenApiResponseContract.ofService(getClass());
+    for (CedarResourceType kind : List.of(CedarResourceType.TEMPLATE, CedarResourceType.ELEMENT,
+        CedarResourceType.FIELD, CedarResourceType.VALUE_CONSTRAINT)) {
+      String id = cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(kind);
+      var node = org.metadatacenter.model.GraphDbObjectBuilder.forResourceType(kind,
+          org.metadatacenter.id.CedarUntypedSchemaArtifactId.build(id), "Contract " + kind.getValue(),
+          "Details and report fixture", null, org.metadatacenter.model.ResourceVersion.forValue("1.0.0"),
+          org.metadatacenter.model.BiboStatus.PUBLISHED);
+      if (node instanceof org.metadatacenter.model.folderserver.basic.FolderServerSchemaArtifact schemaArtifact) {
+        schemaArtifact.setLatestVersion(true);
+        schemaArtifact.setLatestDraftVersion(false);
+        schemaArtifact.setLatestPublishedVersion(true);
+      }
+      Assertions.assertNotNull(ownerFolderSession.createResourceAsChildOfId(node, homeFolderId));
+      String route = "/" + kind.getPrefix() + "/" + encode(id);
+      contract.assertSatisfied("get", "/" + kind.getPrefix() + "/{id}/details", 200,
+          readJson("GET", route + "/details", 200));
+      contract.assertSatisfied("get", "/" + kind.getPrefix() + "/{id}/report", 200,
+          readJson("GET", route + "/report", 200));
+    }
+  }
+
+  /** The provenance the artifact server stamps on every stored document, which this stub does not. */
+  private static void withStoredProvenance(String id) {
+    String user = TestAuthUtil.getTestUser1(cedarConfig).getId();
+    storedDocument(id).put("pav:createdOn", "2026-12-19T10:00:00-08:00").put("pav:createdBy", user)
+        .put("pav:lastUpdatedOn", "2026-12-19T10:00:00-08:00").put("oslc:modifiedBy", user);
+  }
+
+  private static JsonNode readJson(String method, String path, int status) throws Exception {
+    HttpResponse<String> response = send(method, path, null, ownerAuth, null, null, JSON);
+    Assertions.assertEquals(status, response.statusCode(), path + ": " + response.body());
+    return JsonMapper.STRICT_MAPPER.readTree(response.body());
+  }
+
+  private static HttpResponse<String> sendWith(String method, String path, @Nullable String auth,
+                                               Map<String, String> headers) throws Exception {
+    String requestId = UUID.randomUUID().toString();
+    REQUEST_IDS.add(requestId);
+    HttpRequest.Builder request = HttpRequest.newBuilder()
+        .header(CedarHeaderParameters.GLOBAL_REQUEST_ID_KEY, requestId)
+        .uri(URI.create("http://localhost:" + SERVER.getLocalPort() + path));
+    if (auth != null) {
+      request.header("Authorization", auth);
+    }
+    headers.forEach(request::header);
+    request.method(method, HttpRequest.BodyPublishers.noBody());
+    return TestHttpClient.send(request.build());
   }
 
   // Composition fixtures
@@ -1228,6 +1607,13 @@ public class ValueConstraintsResourceTest {
     byte[] requestBody = exchange.getRequestBody().readAllBytes();
     String method = exchange.getRequestMethod();
     String path = exchange.getRequestURI().getPath();
+    if ("POST".equals(method) && path.endsWith("/artifact-validations/value-constraint")) {
+      // As the artifact server does: a validation stores nothing and answers its report.
+      VALIDATIONS.add(JsonMapper.STRICT_MAPPER.readTree(requestBody));
+      respond(exchange, 200, JsonMapper.STRICT_MAPPER.readTree(
+          "{\"validates\":\"true\",\"canSave\":true,\"isValid\":true,\"warnings\":[],\"errors\":[]}"), null);
+      return;
+    }
     if (!path.startsWith(COLLECTION.substring(0, COLLECTION.length() - 1))) {
       // A reused fork can relay pending writes to other collections from earlier suites.
       // Keep cross-collection writes from our requests, and count every constraint write below
@@ -1277,6 +1663,26 @@ public class ValueConstraintsResourceTest {
       lastWrittenBody = replacement.deepCopy();
       boolean creates = !STORED.containsKey(id);
       String ifMatch = exchange.getRequestHeaders().getFirst("If-Match");
+      if ("value_constraint_transition=successor".equals(query)) {
+        // As the artifact server does: a successor at a chosen identity only creates, names no revision, and
+        // follows a predecessor that has no successor yet.
+        String previous = replacement.path("pav:previousVersion").asText("");
+        boolean taken = STORED.values().stream().anyMatch(stored -> previous.equals(
+            stored.path("pav:previousVersion").asText(null)));
+        if (ifMatch != null) {
+          respondRefusal(exchange, 412, "A successor names no revision");
+        } else if (!creates) {
+          respondRefusal(exchange, 409, "The identifier already names an artifact");
+        } else if (previous.isEmpty() || !id.equals(replacement.path("@id").asText())) {
+          respondRefusal(exchange, 400, "A successor names its predecessor and its own identity");
+        } else if (taken) {
+          respondRefusal(exchange, 409, "The predecessor already has a successor");
+        } else {
+          store(id, replacement);
+          respond(exchange, 201, replacement, id);
+        }
+        return;
+      }
       if (!creates && ifMatch != null && !matches(ifMatch, Objects.requireNonNull(REVISION_OF.get(id)))) {
         respondRefusal(exchange, 412, "The document has moved on");
         return;

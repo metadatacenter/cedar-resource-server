@@ -253,22 +253,13 @@ final class ValueConstraintLifecycle {
   }
 
   /**
-   * The refusal of a successor draft that does not name an exact published predecessor, or null. The
-   * caller may not choose the successor's identity, because the artifact server creates successors only
-   * by POST. The stored document must identify the requested revision exactly, and both stores must agree
-   * that it is published at the same version.
+   * The refusal of a successor draft that does not name an exact published predecessor, or null. The stored
+   * document must identify the requested revision exactly, and both stores must agree that it is published at the
+   * same version. The successor's own identity is minted by the artifact server, or chosen by the caller in
+   * {@code draftId} exactly as for a field, element or template.
    */
   static @Nullable Response successorRefusal(FolderServerArtifactCurrentUserReport report, JsonNode sourceDocument,
-                                             String id, boolean identityRequested) {
-    if (identityRequested) {
-      return CedarResponse.badRequest()
-          .id(id)
-          .errorKey(CedarErrorKey.INVALID_INPUT)
-          .message("A value-constraint successor's identity is minted by the artifact server, so draftId is not "
-              + "accepted; nothing was created")
-          .parameter("id", id)
-          .build();
-    }
+                                             String id) {
     JsonNode storedId = sourceDocument.get(ModelNodeNames.JSON_LD_ID);
     JsonNode storedStatus = sourceDocument.get(ModelNodeNames.BIBO_STATUS);
     JsonNode storedVersion = sourceDocument.get(ModelNodeNames.PAV_VERSION);

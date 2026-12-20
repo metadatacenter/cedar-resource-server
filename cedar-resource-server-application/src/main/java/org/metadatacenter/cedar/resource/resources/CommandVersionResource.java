@@ -458,6 +458,11 @@ public class CommandVersionResource extends AbstractResourceServerResource {
   private Response publishValueConstraint(CedarRequestContext c, CedarUntypedSchemaArtifactId aid,
                                           ResourceVersion newVersion, ObjectNode storedDraft, String draftEtag, FolderServerArtifactCurrentUserReport report,
                                           AtomicReference<Undo> undo) throws Exception {
+    // A publication writes the definition, so it is refused like any write while composition is disabled.
+    Response compositionRefusal = compositionRefusal(storedDraft, CedarErrorKey.VALUE_CONSTRAINT_NOT_UPDATED);
+    if (compositionRefusal != null) {
+      return compositionRefusal;
+    }
     String terminologyBase = cedarConfig.getServers().getTerminology().getBase();
     TerminologyVersionResolver resolver = new TerminologyVersionResolver(terminologyBase, c.getAuthorizationHeader());
     ValueConstraintLifecycle.PinVerification pins = ValueConstraintLifecycle.PinVerification.backedBySourceAware(
@@ -641,15 +646,6 @@ public class CommandVersionResource extends AbstractResourceServerResource {
       if (callerTransition != null) {
         return callerTransition;
       }
-      if (requestedDraftId.isPresent()) {
-        // The artifact server creates a successor only by POST, which mints its identity.
-        Response identityRefusal = ValueConstraintLifecycle.successorRefusal(folderServerResourceOld,
-            JsonMapper.STRICT_MAPPER.createObjectNode(), aid.getId(), true);
-        if (identityRefusal == null) {
-          throw new IllegalStateException("A value-constraint successor's requested identity was not refused");
-        }
-        return identityRefusal;
-      }
     }
 
     // A draft at the identity the caller chose can be looked up when the answer is lost. A repeat of the
@@ -735,7 +731,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
 
           if (valueConstraint) {
             Response notExact = ValueConstraintLifecycle.successorRefusal(folderServerResourceOld, getJsonNode,
-                aid.getId(), false);
+                aid.getId());
             if (notExact != null) {
               return notExact;
             }
@@ -752,6 +748,10 @@ public class CommandVersionResource extends AbstractResourceServerResource {
             return bindingRefusal;
           }
           if (valueConstraint) {
+            Response compositionRefusal = compositionRefusal(newDocument, CedarErrorKey.VALUE_CONSTRAINT_NOT_CREATED);
+            if (compositionRefusal != null) {
+              return compositionRefusal;
+            }
             // Like a copy, a successor makes a new use of every revision its rules reference.
             Response referenceRefusal = definitionReferenceRefusal(c, newDocument, null,
                 CedarErrorKey.VALUE_CONSTRAINT_NOT_CREATED);
@@ -764,8 +764,9 @@ public class CommandVersionResource extends AbstractResourceServerResource {
           String storedId = draftId.map(CedarArtifactId::getId).orElse(null);
           boolean registered = false;
           try {
-            // A value-constraint successor is a POST with the resource server's own successor transition; its
-            // pav:previousVersion is the exact published revision checked above.
+            // A value-constraint successor carries the resource server's own successor transition: a POST that mints
+            // its identity, or a PUT at the identity the caller chose. Its pav:previousVersion is the exact published
+            // revision checked above.
             Response artifactServerPostResponse = executeResourceCreateOnArtifactServer(c, artifactType,
                 draftId, artifactServerPostRequestBodyAsString, cleanupJob,
                 valueConstraint ? ArtifactServerUtil.ValueConstraintTransition.SUCCESSOR : null);

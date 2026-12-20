@@ -39,6 +39,13 @@ import org.metadatacenter.exception.CedarException;
 import org.metadatacenter.exception.CedarObjectNotFoundException;
 import org.metadatacenter.http.CedarResponseStatus;
 import org.metadatacenter.id.CedarUntypedArtifactId;
+import org.metadatacenter.id.CedarArtifactId;
+import org.metadatacenter.id.CedarFilesystemResourceId;
+import org.metadatacenter.server.ResourceAccess;
+import org.metadatacenter.server.security.model.permission.resource.ResourceCapabilityPolicy;
+import org.metadatacenter.server.security.model.user.CedarUser;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import org.metadatacenter.id.CedarValueConstraintId;
 import org.metadatacenter.model.CedarResourceType;
 import org.metadatacenter.model.folderserver.basic.FolderServerArtifact;
@@ -49,11 +56,15 @@ import org.metadatacenter.server.ResourcePermissionServiceSession;
 import org.metadatacenter.server.security.model.auth.CedarNodePermissionsWithExtract;
 import org.metadatacenter.server.security.model.auth.CedarPermission;
 import org.metadatacenter.server.security.model.permission.resource.ResourceCapability;
-import org.metadatacenter.util.artifact.SchemaArtifactDocument;
+import org.metadatacenter.util.artifact.ValueConstraintComposition;
+import org.metadatacenter.util.artifact.ValueConstraintDocument;
 import org.metadatacenter.util.http.ArtifactServiceClient;
 import org.metadatacenter.util.http.CedarError;
 import org.metadatacenter.util.http.CedarResponse;
 import org.metadatacenter.util.http.HttpTimeouts;
+import org.metadatacenter.util.http.ValueConstraintQuery;
+import org.metadatacenter.util.artifact.ArtifactYamlTranscoder;
+import org.jspecify.annotations.Nullable;
 import org.metadatacenter.util.json.JsonMapper;
 
 import java.net.URLEncoder;
@@ -74,6 +85,7 @@ import static org.metadatacenter.constant.CedarQueryParameters.QP_LANG;
 import static org.metadatacenter.constant.CedarQueryParameters.QP_LIMIT;
 import static org.metadatacenter.constant.CedarQueryParameters.QP_OFFSET;
 import static org.metadatacenter.constant.CedarQueryParameters.QP_VERBATIM;
+import static org.metadatacenter.constant.CedarQueryParameters.QP_VERSION;
 import static org.metadatacenter.rest.assertion.GenericAssertions.LoggedIn;
 
 /**
@@ -118,10 +130,10 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
       + "definition writes.")
   @RequestBody(description = "The value constraint to be created. "
       + BOOLEAN_EXAMPLE, required = true,
-      content = @Content(schema = @Schema(implementation = SchemaArtifactDocument.class)))
+      content = @Content(schema = @Schema(implementation = ValueConstraintDocument.class)))
   @ApiResponses({
       @ApiResponse(responseCode = "201", description = "The created value constraint",
-          content = @Content(schema = @Schema(implementation = SchemaArtifactDocument.class)),
+          content = @Content(schema = @Schema(implementation = ValueConstraintDocument.class)),
           headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
       @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
@@ -164,16 +176,22 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
   @Produces({MediaType.APPLICATION_JSON, HttpConstants.CONTENT_TYPE_APPLICATION_YAML, "application/yaml"})
   @Parameter(name = "If-None-Match", in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER,
       description = "A matching representation tag returns 304.")
-  @Operation(summary = "Get a value constraint", description = "Get a value constraint as JSON or YAML.")
+  @Operation(summary = "Get a value constraint", description = "Get a value constraint as JSON or YAML. With "
+      + "exact_version, get only the published revision with exactly this identifier and that version. A draft, "
+      + "another version, a blank, repeated or malformed selector, and a selector sent with version all answer the "
+      + "same 404, once the caller is shown to be able to read the value constraint, so the answer never says "
+      + "which revisions exist. The representation and If-None-Match are negotiated as for any read.")
   @ApiResponses({
       @ApiResponse(responseCode = "304", description = "The selected representation is unchanged"),
       @ApiResponse(responseCode = "200", description = "A value constraint",
-          content = @Content(schema = @Schema(implementation = SchemaArtifactDocument.class)),
+          content = @Content(schema = @Schema(implementation = ValueConstraintDocument.class)),
           headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
       @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
       @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
-      @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)),
+          description = "No value constraint has this identifier, or, with exact_version, none of its published "
+              + "revisions has that version"),
       @ApiResponse(responseCode = "406", content = @Content(schema = @Schema(implementation = CedarError.class)),
           description = "The requested representation is not supported for a value constraint"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
@@ -184,13 +202,94 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
       @PathParam(PP_ID) String id,
       @Parameter(description = "Use the compact YAML representation for reading.")
       @QueryParam(QP_COMPACT) Optional<Boolean> compactParam,
+      @Parameter(description = "The exact published version to read, such as 1.2.2. Only the published revision with "
+          + "this identifier and version is answered.", schema = @Schema(type = "string", example = "1.2.2"))
+      @QueryParam(ValueConstraintQuery.EXACT_VERSION) Optional<String> exactVersionParam,
       @jakarta.ws.rs.core.Context jakarta.ws.rs.core.Request request) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
     CedarValueConstraintId vid = valueConstraintId(id);
     c.must(c.user()).have(CedarPermission.VALUE_CONSTRAINT_READ);
     userMustHaveCapabilityOnArtifact(c, vid, ResourceCapability.READ_RESOURCE);
+    // The selector is read from the raw query, since a blank or repeated value must not fall through to an
+    // ordinary read of the latest revision.
+    List<String> selectors = uriInfo.getQueryParameters().get(ValueConstraintQuery.EXACT_VERSION);
+    if (selectors != null) {
+      boolean valid = selectors.size() == 1 && !selectors.get(0).isBlank()
+          && !uriInfo.getQueryParameters().containsKey(QP_VERSION);
+      String version = valid ? selectors.get(0) : null;
+      return conditionalRead(exactPublishedRevision(c, vid, version, compactParam.orElse(false)), request);
+    }
     return conditionalRead(executeArtifactGetNegotiated(c, VALUE_CONSTRAINT, vid, compactParam), request);
+  }
+
+  /**
+   * The published revision of {@code vid} at exactly {@code version}, in the representation the request negotiates.
+   * Every revision that is not it, and a null version, which stands for an unusable selector, answers the same 404.
+   */
+  private Response exactPublishedRevision(CedarRequestContext c, CedarValueConstraintId vid, @Nullable String version,
+                                          boolean compact) throws CedarException {
+    if (version == null) {
+      return exactRevisionNotFound(vid);
+    }
+    Optional<MediaType> representation;
+    List<String> formats = uriInfo.getQueryParameters().get("format");
+    if (formats != null) {
+      String format = formats.size() == 1 ? formats.get(0) : "";
+      representation = switch (format) {
+        case "json", "jsonld" -> Optional.of(MediaType.APPLICATION_JSON_TYPE);
+        case "yaml" -> Optional.of(MediaType.valueOf(HttpConstants.CONTENT_TYPE_APPLICATION_YAML));
+        case "rdf-nquad" -> Optional.empty();
+        default -> throw new org.metadatacenter.exception.CedarBadRequestException(
+            new org.metadatacenter.error.CedarErrorPack().errorKey(CedarErrorKey.INVALID_INPUT)
+                .message("format must be one of jsonld, json or yaml, given once").parameter("format", format));
+      };
+    } else {
+      representation = negotiatedArtifactResponseType();
+    }
+    if (representation.isEmpty()) {
+      return notAcceptableArtifactFormatResponse();
+    }
+    String url = ValueConstraintEvaluation.exactVersionUrl(microserviceUrlUtil, vid, version);
+    try (var upstream = new ArtifactServiceClient(cedarConfig).get(url, c)) {
+      String body = upstream.getEntity() == null ? null
+          : EntityUtils.toString(upstream.getEntity(), StandardCharsets.UTF_8);
+      if (upstream.getCode() == 404) {
+        return exactRevisionNotFound(vid);
+      }
+      if (upstream.getCode() != 200 || body == null) {
+        return Response.status(upstream.getCode()).type(MediaType.APPLICATION_JSON_TYPE).entity(body).build();
+      }
+      JsonNode revision = JsonMapper.STRICT_MAPPER.readTree(body);
+      // The artifact server answers only the exact published revision; a store that answered another is not trusted.
+      if (!vid.getId().equals(revision.path("@id").asText()) || !version.equals(revision.path("pav:version").asText())
+          || !"bibo:published".equals(revision.path("bibo:status").asText())) {
+        return exactRevisionNotFound(vid);
+      }
+      String etag = upstream.getFirstHeader(HttpHeaders.ETAG) == null ? null
+          : upstream.getFirstHeader(HttpHeaders.ETAG).getValue();
+      if (ArtifactYamlTranscoder.isYaml(representation.get())) {
+        return yamlArtifactResponse(vid, VALUE_CONSTRAINT, revision, etag, representation.get(), compact);
+      }
+      CedarResponse.CedarResponseBuilder json = CedarResponse.ok().type(MediaType.APPLICATION_JSON)
+          .header(HttpHeaders.VARY, HttpHeaders.ACCEPT).entity(revision);
+      if (etag != null) {
+        json.header(HttpHeaders.ETAG, etag);
+      }
+      return json.build();
+    } catch (CedarException e) {
+      throw e;
+    } catch (Exception e) {
+      throw new org.metadatacenter.exception.CedarProcessingException(e);
+    }
+  }
+
+  private static Response exactRevisionNotFound(CedarValueConstraintId vid) {
+    return CedarResponse.notFound()
+        .id(vid)
+        .errorKey(CedarErrorKey.VALUE_CONSTRAINT_NOT_FOUND)
+        .message("No published value constraint revision has this identifier and version")
+        .build();
   }
 
   @GET
@@ -207,7 +306,7 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
   @ApiResponses({
       @ApiResponse(responseCode = "304", description = "The selected representation is unchanged"),
       @ApiResponse(responseCode = "200", description = "The value constraint as an attachment",
-          content = @Content(schema = @Schema(implementation = SchemaArtifactDocument.class)),
+          content = @Content(schema = @Schema(implementation = ValueConstraintDocument.class)),
           headers = @Header(name = "Content-Disposition", description = "The response is an attachment named after the "
               + "value constraint's identifier.", schema = @Schema(type = "string"))),
       @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
@@ -267,13 +366,13 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
       + "the deployment enables value-constraint definition writes.",
       parameters = @Parameter(ref = "#/components/parameters/IfMatchForCreateOrReplace"))
   @RequestBody(description = "The complete value constraint", required = true,
-      content = @Content(schema = @Schema(implementation = SchemaArtifactDocument.class)))
+      content = @Content(schema = @Schema(implementation = ValueConstraintDocument.class)))
   @ApiResponses({
       @ApiResponse(responseCode = "200", description = "The replaced value constraint",
           content = @Content(mediaType = MediaType.APPLICATION_JSON, schema = @Schema(ref = "#/components/schemas/ArtifactRecord")),
           headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
       @ApiResponse(responseCode = "201", description = "A value constraint created with the supplied identifier",
-          content = @Content(schema = @Schema(implementation = SchemaArtifactDocument.class)),
+          content = @Content(schema = @Schema(implementation = ValueConstraintDocument.class)),
           headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
       @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
@@ -605,15 +704,33 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
 
     FolderServiceSession folderSession = dataServices.getFolderServiceSession(c);
     ResourcePermissionServiceSession permissionSession = dataServices.getResourcePermissionServiceSession(c);
+    // One graph read settles existence and the caller's authority for every referrer, as a search page is
+    // authorized, and one more reads the metadata of the readable ones. A referrer the graph does not hold, or the
+    // caller can not read, is counted as restricted and disclosed in no other way.
+    Map<String, CedarUntypedArtifactId> candidates = new LinkedHashMap<>();
+    for (String refId : rawIds) {
+      CedarUntypedArtifactId artifactId = CedarUntypedArtifactId.build(refId);
+      if (artifactId != null) {
+        candidates.putIfAbsent(refId, artifactId);
+      }
+    }
+    Map<String, ResourceAccess> access = candidates.isEmpty() ? Map.of()
+        : permissionSession.getResourceAccess(new ArrayList<CedarFilesystemResourceId>(candidates.values()));
+    CedarUser caller = c.requireCedarUser();
+    List<CedarArtifactId> readableIds = new ArrayList<>();
+    for (Map.Entry<String, CedarUntypedArtifactId> candidate : candidates.entrySet()) {
+      ResourceAccess facts = access.get(candidate.getKey());
+      if (facts != null && ResourceCapabilityPolicy.evaluate(facts.authority(), facts.context(), caller)
+          .contains(ResourceCapability.READ_RESOURCE)) {
+        readableIds.add(candidate.getValue());
+      }
+    }
+    Map<String, FolderServerArtifact> artifacts = readableIds.isEmpty() ? Map.of()
+        : folderSession.findArtifactsByIds(readableIds);
     List<ValueConstraintReferencesResponse.ReferencingSchema> readable = new ArrayList<>();
     int restricted = 0;
     for (String refId : rawIds) {
-      CedarUntypedArtifactId artifactId = CedarUntypedArtifactId.build(refId);
-      if (artifactId == null || !permissionSession.userHasCapability(artifactId, ResourceCapability.READ_RESOURCE)) {
-        restricted++;
-        continue;
-      }
-      FolderServerArtifact artifact = folderSession.findArtifactById(artifactId);
+      FolderServerArtifact artifact = artifacts.get(refId);
       if (artifact == null) {
         restricted++;
         continue;

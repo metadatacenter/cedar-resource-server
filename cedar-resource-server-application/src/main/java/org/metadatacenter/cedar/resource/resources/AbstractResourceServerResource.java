@@ -309,8 +309,8 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
   }
 
   /**
-   * As above. A value-constraint successor passes {@code transition}, and is then created by POST with the
-   * resource server's own successor parameter; see
+   * As above. A value-constraint copy or successor passes {@code transition}, and is then created with the
+   * resource server's own transition parameter, by POST or at the caller's chosen identity by PUT; see
    * {@link #sendCreateToArtifactServer(CedarRequestContext, CedarResourceType, Optional, String, String,
    * ArtifactServerUtil.ValueConstraintTransition)}.
    */
@@ -373,9 +373,9 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
   }
 
   /**
-   * As above. A value-constraint successor passes the successor {@code transition}. It is always a POST,
-   * because the artifact server accepts the successor parameter only there, and the parameter is the
-   * resource server's constant, never a value from the caller's request.
+   * As above. A value-constraint copy or successor passes its {@code transition}: a POST when the artifact server
+   * mints the identity, or a PUT without If-Match at the identity the caller chose, which is read back when its
+   * answer is lost. The parameter is the resource server's constant, never a value from the caller's request.
    */
   protected ClassicHttpResponse sendCreateToArtifactServer(CedarRequestContext context, CedarResourceType resourceType,
                                                            Optional<CedarArtifactId> identity, String content,
@@ -384,8 +384,8 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       throws CedarProcessingException {
     if (transition != null && (resourceType != CedarResourceType.VALUE_CONSTRAINT
         || (transition != ArtifactServerUtil.ValueConstraintTransition.COPY
-        && (transition != ArtifactServerUtil.ValueConstraintTransition.SUCCESSOR || identity.isPresent())))) {
-      throw new IllegalArgumentException("Only a copy or a minted value-constraint successor can use a create transition");
+        && transition != ArtifactServerUtil.ValueConstraintTransition.SUCCESSOR))) {
+      throw new IllegalArgumentException("Only a value-constraint copy or successor can use a create transition");
     }
     ArtifactServiceClient client = new ArtifactServiceClient(cedarConfig);
     try {
@@ -534,6 +534,16 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
   }
 
   /**
+   * The refusal of a value-constraint definition that states an intersection, a reference operand or an exclusion
+   * while the deployment disables composition, or null. Every definition write and the standalone validation ask
+   * it before anything else about the definition's rules.
+   */
+  protected final @Nullable Response compositionRefusal(JsonNode definition, CedarErrorKey errorKey) {
+    return org.metadatacenter.util.artifact.ValueConstraintComposition.refusal(
+        cedarConfig.getValueConstraintFeatures().isComposition(), definition, errorKey);
+  }
+
+  /**
    * The refusal of a value-constraint definition whose reference operands do not resolve, or that names a revision
    * the caller can not read, or null. An operand the stored revision already states at the same version is
    * retained: it was authorized when it was written, and is read as the exact published revision it identifies.
@@ -614,6 +624,8 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       }
     }
     if (resourceType == CedarResourceType.VALUE_CONSTRAINT) {
+      Response composition = compositionRefusal(readTreeOrMissing(content), CedarErrorKey.VALUE_CONSTRAINT_NOT_CREATED);
+      if (composition != null) return composition;
       // Every reference of a new definition is a new use of the revision it identifies.
       Response refusal = definitionReferenceRefusal(context, readTreeOrMissing(content), null,
           CedarErrorKey.VALUE_CONSTRAINT_NOT_CREATED);
@@ -880,8 +892,19 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     }
     JsonNode artifactNode = readArtifact(proxyResponse);
     String canonicalEtag = headerValue(proxyResponse, HttpHeaders.ETAG);
+    return yamlArtifactResponse(id, resourceType, artifactNode, canonicalEtag, responseType.get(),
+        compact.isPresent() && compact.get());
+  }
+
+  /**
+   * An artifact's JSON rendered in the YAML media type a read negotiated, with the representation's own ETag. An
+   * artifact the artifact library can not read has no YAML form, so it answers with its JSON where the Accept header
+   * admits JSON, and is refused where it does not.
+   */
+  protected Response yamlArtifactResponse(CedarArtifactId id, CedarResourceType resourceType, JsonNode artifactNode,
+                                          @Nullable String canonicalEtag, MediaType yamlType,
+                                          boolean compactRepresentation) {
     response.setHeader(HttpHeaders.VARY, HttpHeaders.ACCEPT);
-    boolean compactRepresentation = compact.isPresent() && compact.get();
     String yamlContent;
     try {
       yamlContent = ArtifactYamlTranscoder.jsonToYaml(artifactNode, resourceType, compactRepresentation);
@@ -903,7 +926,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     return CedarResponse.ok()
         .header(HttpHeaders.ETAG, yamlEtag)
         .header(HttpHeaders.VARY, HttpHeaders.ACCEPT)
-        .type(responseType.get().toString())
+        .type(yamlType.toString())
         .entity(yamlContent)
         .build();
   }
@@ -937,6 +960,11 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
 
   @jakarta.ws.rs.core.Context
   private jakarta.ws.rs.core.Request downloadRequest;
+
+  /** As below, against the request being served. */
+  protected Response conditionalRead(Response result) throws CedarException {
+    return conditionalRead(result, downloadRequest);
+  }
 
   // Check the selected representation only after the permission and capability checks. The proxy
   // copies a JSON tag to the servlet response while the YAML renderer supplies it on the result.
@@ -1315,6 +1343,8 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     }
     if (resourceType == CedarResourceType.VALUE_CONSTRAINT && !verbatim) {
       JsonNode requested = readTreeOrMissing(content);
+      Response composition = compositionRefusal(requested, CedarErrorKey.VALUE_CONSTRAINT_NOT_UPDATED);
+      if (composition != null) return composition;
       if (ValueConstraintCopy.hasReferenceOperand(requested)) {
         try {
           // A reference the stored revision already states is retained; any other is a new use.

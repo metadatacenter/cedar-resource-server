@@ -99,7 +99,7 @@ public class OpenArtifactsResource extends CedarMicroserviceResource {
   @GET @Timed @Path("/value-constraints/{id}")
   @Operation(summary = "Read an open value constraint anonymously", description = "User credentials never broaden access.")
   @ApiResponse(responseCode = "200", description = "The open artifact as JSON",
-      content = @Content(schema = @Schema(implementation = org.metadatacenter.util.artifact.SchemaArtifactDocument.class)))
+      content = @Content(schema = @Schema(implementation = org.metadatacenter.util.artifact.ValueConstraintDocument.class)))
   public Response valueConstraint(@PathParam(PP_ID) String id) throws CedarException {
     return readOpen(id, CedarResourceType.VALUE_CONSTRAINT);
   }
@@ -107,7 +107,7 @@ public class OpenArtifactsResource extends CedarMicroserviceResource {
   @GET @Timed @Path("/value-constraints/{id}/download")
   @Operation(summary = "Download an open value constraint anonymously", description = "User credentials never broaden access.")
   @ApiResponse(responseCode = "200", description = "The open artifact as JSON",
-      content = @Content(schema = @Schema(implementation = org.metadatacenter.util.artifact.SchemaArtifactDocument.class)))
+      content = @Content(schema = @Schema(implementation = org.metadatacenter.util.artifact.ValueConstraintDocument.class)))
   public Response downloadValueConstraint(@PathParam(PP_ID) String id) throws CedarException {
     Response result = valueConstraint(id);
     if (result.getStatus() != 200) return result;
@@ -129,9 +129,11 @@ public class OpenArtifactsResource extends CedarMicroserviceResource {
   @ApiResponse(responseCode = "200", description = "One page of the expansion, or why it is unavailable",
       content = @Content(schema = @Schema(implementation =
           org.metadatacenter.cedar.resource.resources.swaggermodel.ValueConstraintExpansionResponse.class)))
-  @ApiResponse(responseCode = "400", description = "The value constraint is not coded, a reference it states does "
-      + "not resolve, limit or count is outside 1 to 200, limit and count differ, offset is negative, or lang is "
-      + "malformed", content = @Content(schema = @Schema(implementation = CedarError.class)))
+  @ApiResponse(responseCode = "400", description = "The value constraint is open, and it is not coded, a reference "
+      + "it states does not resolve, limit, count or offset is not an integer, activeOnly is not true or false, limit "
+      + "or count is outside 1 to 200, limit and count differ, offset is negative, or lang is malformed. A closed "
+      + "value constraint answers 401 whatever its parameters.",
+      content = @Content(schema = @Schema(implementation = CedarError.class)))
   @ApiResponse(responseCode = "403", description = "A revision the value constraint references is not available",
       content = @Content(schema = @Schema(implementation = CedarError.class)))
   public Response expandOpenValueConstraint(
@@ -141,18 +143,20 @@ public class OpenArtifactsResource extends CedarMicroserviceResource {
       @Parameter(description = "Keeps only the terms whose displayed label, IRI or code contains this text, "
           + "ignoring case.")
       @QueryParam(ValueConstraintEvaluation.QP_FILTER) Optional<String> filter,
+      // The numbers and the flag are read as text and parsed only once openness is decided, so a malformed value
+      // can not answer for a closed value constraint before its 401 does.
       @Parameter(description = "The most members to return, from 1 to 200. Defaults to 50.",
           schema = @Schema(type = "integer", minimum = "1", maximum = "200", defaultValue = "50"))
-      @QueryParam(QP_LIMIT) Optional<Integer> limit,
+      @QueryParam(QP_LIMIT) Optional<String> limit,
       @Parameter(description = "Another name for limit, from 1 to 200. A request that sends both must give them "
           + "the same value.", schema = @Schema(type = "integer", minimum = "1", maximum = "200"))
-      @QueryParam(ValueConstraintEvaluation.QP_COUNT) Optional<Integer> count,
+      @QueryParam(ValueConstraintEvaluation.QP_COUNT) Optional<String> count,
       @Parameter(description = "How many members of the ordered expansion to skip. Defaults to 0.",
           schema = @Schema(type = "integer", minimum = "0", defaultValue = "0"))
-      @QueryParam(QP_OFFSET) Optional<Integer> offset,
+      @QueryParam(QP_OFFSET) Optional<String> offset,
       @Parameter(description = "Leaves out every term its source marks obsolete. It only narrows what the value "
-          + "constraint admits. Defaults to false.")
-      @QueryParam(ValueConstraintEvaluation.QP_ACTIVE_ONLY) Optional<Boolean> activeOnly,
+          + "constraint admits. Defaults to false.", schema = @Schema(type = "boolean", defaultValue = "false"))
+      @QueryParam(ValueConstraintEvaluation.QP_ACTIVE_ONLY) Optional<String> activeOnly,
       @Parameter(description = "A BCP-47 language tag, such as fr. Each member displays its label in that language "
           + "when its release holds one.")
       @QueryParam(QP_LANG) Optional<String> lang) throws CedarException {
@@ -160,9 +164,13 @@ public class OpenArtifactsResource extends CedarMicroserviceResource {
     CedarArtifactId artifactId = openArtifactId(id, type);
     Response closed = notOpen(artifactId, type);
     if (closed != null) return noStore(closed);
-    ValueConstraintEvaluation.ExpansionQuery query = new ValueConstraintEvaluation.ExpansionQuery(
-        filter.orElse(null), limit.orElse(null), count.orElse(null), offset.orElse(null), activeOnly.orElse(null),
-        lang.orElse(null));
+    ValueConstraintEvaluation.ExpansionQuery query;
+    try {
+      query = ValueConstraintEvaluation.ExpansionQuery.parse(filter.orElse(null), limit.orElse(null),
+          count.orElse(null), offset.orElse(null), activeOnly.orElse(null), lang.orElse(null));
+    } catch (SchemaBindingWrite.Refusal malformed) {
+      return noStore(malformed.response);
+    }
     Response refusal = query.refusal();
     if (refusal != null) return noStore(refusal);
 
