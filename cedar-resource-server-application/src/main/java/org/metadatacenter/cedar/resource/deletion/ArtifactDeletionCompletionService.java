@@ -155,7 +155,8 @@ public final class ArtifactDeletionCompletionService implements AutoCloseable {
           if (!job.artifactDeleted()) {
             String url = cedarConfig.getMicroserviceUrlUtil().getArtifact().getArtifactTypeWithId(
                 job.resourceType(), artifactId(job));
-            try (ClassicHttpResponse response = new ArtifactServiceClient(cedarConfig).delete(url, admin, job.artifactEtag())) {
+            try (ClassicHttpResponse response = new ArtifactServiceClient(cedarConfig)
+                .delete(url, admin, job.artifactEtag(), job.deleteTimeout())) {
               int status = response.getCode();
               String body = response.getEntity() == null ? null
                   : EntityUtils.toString(response.getEntity(), java.nio.charset.StandardCharsets.UTF_8);

@@ -1,6 +1,8 @@
 package org.metadatacenter.cedar.resource.deletion;
 
 import org.metadatacenter.config.CedarConfig;
+import org.metadatacenter.config.OutboundCallClassConfig;
+import org.metadatacenter.config.OutboundHttpConfig;
 import org.metadatacenter.model.CedarResourceType;
 import org.metadatacenter.server.neo4j.GraphTransactionTimeouts;
 import org.metadatacenter.server.neo4j.Neo4jDrivers;
@@ -31,16 +33,21 @@ public final class Neo4jArtifactDeletionOutbox implements AutoCloseable {
       + "e.artifactDeleted AS artifactDeleted, e.graphDeleted AS graphDeleted";
   private final Driver driver;
   private final long initialDelayMillis;
+  private final long batchDelayMillis;
 
   public Neo4jArtifactDeletionOutbox(CedarConfig cedarConfig) {
-    driver = Neo4jDrivers.open(cedarConfig);
-    initialDelayMillis = 30_000;
-    ensureConstraint();
+    this(Neo4jDrivers.open(cedarConfig), 30_000, cedarConfig.getOutboundHttp().getBatch());
   }
 
   Neo4jArtifactDeletionOutbox(Driver driver, long initialDelayMillis) {
+    this(driver, initialDelayMillis, new OutboundHttpConfig().getBatch());
+  }
+
+  Neo4jArtifactDeletionOutbox(Driver driver, long initialDelayMillis, OutboundCallClassConfig batch) {
     this.driver = driver;
     this.initialDelayMillis = initialDelayMillis;
+    this.batchDelayMillis = initialDelayMillis + batch.getLeaseMillis() + batch.getConnectMillis()
+        + batch.getResponseMillis();
     ensureConstraint();
   }
 
@@ -71,7 +78,10 @@ public final class Neo4jArtifactDeletionOutbox implements AutoCloseable {
     parameters.put("graphSnapshotJson", graphSnapshotJson);
     parameters.put("previousVersionId", previousVersionId);
     parameters.put("artifactDeleted", artifactDeleted);
-    parameters.put("initialDelayMillis", initialDelayMillis);
+    // A relay racing the original DELETE can win the content write while the caller sees a 412
+    // and removes the job. Allow the initial batch request to finish before retrying its revision.
+    parameters.put("initialDelayMillis", resourceType == CedarResourceType.VALUE_CONSTRAINT && !artifactDeleted
+        ? batchDelayMillis : initialDelayMillis);
     try (Session session = driver.session()) {
       return session.writeTransaction(tx -> fromRecord(tx.run(query, parameters).single()), GraphTransactionTimeouts.request());
     }

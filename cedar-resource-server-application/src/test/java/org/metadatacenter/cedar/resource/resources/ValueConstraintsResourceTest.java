@@ -728,6 +728,30 @@ public class ValueConstraintsResourceTest {
     }
   }
 
+  @Test
+  public void anUnlandedPublicationExpiresOnlyOnTheLastAttemptWithoutChangingTheDraft() throws Exception {
+    definitionWrites(true);
+    var recovery = Objects.requireNonNull(AbstractResourceServerResource.versionProjectionService).publications();
+    var context = CedarRequestContextFactory.fromUser(TestAuthUtil.getTestUser2(cedarConfig));
+    String id = createdValueConstraint("Delayed publication timeout");
+    String job = recovery.prepare(id, etagOf(id), "1.2.2");
+    int writes = WRITES.size();
+    try (var driver = org.metadatacenter.server.neo4j.Neo4jDrivers.open(cedarConfig);
+         var session = driver.session()) {
+      var params = Map.<String, Object>of("job", job);
+      String match = "MATCH (j:CedarValueConstraintPublication {job:$job}) ";
+      session.run(match + "SET j.attempts=22, j.due=0 RETURN j.job", params).single();
+      recovery.resume(cedarConfig, context);
+      Assertions.assertEquals(23, session.run(match + "RETURN j.attempts AS attempts", params)
+          .single().get("attempts").asInt());
+      makePublicationDue(job);
+      recovery.resume(cedarConfig, context);
+      Assertions.assertEquals(0, session.run(match + "RETURN count(j) AS n", params).single().get("n").asInt());
+    }
+    Assertions.assertEquals(writes, WRITES.size());
+    Assertions.assertEquals("bibo:draft", storedDocument(id).path("bibo:status").asText());
+  }
+
   private static void makePublicationDue(String job) {
     try (var driver = org.metadatacenter.server.neo4j.Neo4jDrivers.open(cedarConfig);
          var session = driver.session()) {

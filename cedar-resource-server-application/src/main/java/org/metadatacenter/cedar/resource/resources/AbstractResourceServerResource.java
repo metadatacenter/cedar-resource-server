@@ -16,6 +16,7 @@ import org.metadatacenter.model.BiboStatus;
 import org.metadatacenter.exception.CedarProcessingException;
 import org.metadatacenter.exception.CedarObjectNotFoundException;
 import org.metadatacenter.exception.CedarException;
+import org.neo4j.driver.exceptions.ClientException;
 import org.metadatacenter.exception.CedarBackendException;
 import org.metadatacenter.util.http.CedarError;
 import io.swagger.v3.oas.annotations.media.Content;
@@ -25,6 +26,7 @@ import org.metadatacenter.server.ArtifactGraphUpdateResult;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.exc.InvalidTypeIdException;
 import com.fasterxml.jackson.databind.node.MissingNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.apache.hc.core5.http.HttpEntity;
@@ -2131,10 +2133,8 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
 
     if (!artifactAlreadyDeleted) {
       try {
-        var deleteTimeout = resourceType == CedarResourceType.VALUE_CONSTRAINT
-            ? org.metadatacenter.util.http.HttpTimeouts.BATCH
-            : org.metadatacenter.util.http.HttpTimeouts.INTERACTIVE;
-        try (ClassicHttpResponse proxyResponse = new ArtifactServiceClient(cedarConfig).delete(url, c, deletion.artifactEtag(), deleteTimeout)) {
+        try (ClassicHttpResponse proxyResponse = new ArtifactServiceClient(cedarConfig)
+            .delete(url, c, deletion.artifactEtag(), deletion.deleteTimeout())) {
           int statusCode = proxyResponse.getCode();
           if (statusCode >= 500) {
             // The artifact server may or may not have deleted the document, and the recorded deletion
@@ -2662,14 +2662,49 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
   protected Response generateArtifactReportResponse(CedarRequestContext c, CedarArtifactId artifactId) throws CedarException {
     FolderServiceSession folderSession = dataServices.getFolderServiceSession(c);
 
-    FolderServerArtifact artifact = folderSession.findArtifactById(artifactId);
-    if (artifact == null) {
-      return CedarResponse.notFound()
-          .errorKey(CedarErrorKey.ARTIFACT_NOT_FOUND)
-          .message("Resource not found")
-          .parameter("id", artifactId)
-          .build();
+    try {
+      return readArtifactReport(c, artifactId, folderSession);
+    } catch (CedarPermissionException denied) {
+      // A deletion between the existence and permission reads also removes the grant.
+      if (folderSession.findArtifactById(artifactId) == null) return missingReportArtifact(artifactId);
+      throw denied;
+    } catch (RuntimeException failure) {
+      // A missing ancestor alone does not prove that the requested artifact is gone.
+      if (couldBeConcurrentDeletion(failure) && folderSession.findArtifactById(artifactId) == null) {
+        return missingReportArtifact(artifactId);
+      }
+      throw failure;
     }
+  }
+
+  private static boolean couldBeConcurrentDeletion(RuntimeException failure) {
+    // Neo4j can lose a path node while streaming the result. The graph adapter wraps driver errors.
+    Throwable cause = failure instanceof ClientException ? failure : failure.getCause();
+    if (cause instanceof ClientException graph) {
+      return "Neo.ClientError.Statement.EntityNotFound".equals(graph.code());
+    }
+    // A node re-read for the report's categories can also lose its properties before decoding.
+    // A present but unknown type is a compatibility error, never evidence of deletion.
+    if (failure instanceof IllegalStateException && cause instanceof InvalidTypeIdException missing
+        && missing.getTypeId() == null && missing.getBaseType() != null) {
+      var type = missing.getBaseType().getRawClass();
+      return FileSystemResource.class.isAssignableFrom(type) || FolderServerResourceExtract.class.isAssignableFrom(type);
+    }
+    return false;
+  }
+
+  private static Response missingReportArtifact(CedarArtifactId artifactId) {
+    return CedarResponse.notFound()
+        .errorKey(CedarErrorKey.ARTIFACT_NOT_FOUND)
+        .message("Resource not found")
+        .parameter("id", artifactId)
+        .build();
+  }
+
+  private Response readArtifactReport(CedarRequestContext c, CedarArtifactId artifactId,
+                                      FolderServiceSession folderSession) throws CedarException {
+    FolderServerArtifact artifact = folderSession.findArtifactById(artifactId);
+    if (artifact == null) return missingReportArtifact(artifactId);
 
     ResourcePermissionServiceSession permissionSession = dataServices.getResourcePermissionServiceSession(c);
 
@@ -2677,6 +2712,8 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
 
     CategoryServiceSession categorySession = dataServices.getCategoryServiceSession(c);
     var access = GraphDbPermissionReader.preparePath(c, folderSession, permissionSession, artifact);
+
+    if (access == null && folderSession.findArtifactById(artifactId) == null) return missingReportArtifact(artifactId);
 
     FolderServerArtifactReport resourceReport = ArtifactReportUtil.getArtifactReport(c, artifact, folderSession, permissionSession,
         categorySession, access);
