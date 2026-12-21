@@ -6,7 +6,9 @@ import com.fasterxml.jackson.databind.node.TextNode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 import org.metadatacenter.artifacts.model.reader.JsonArtifactReader;
+import org.metadatacenter.artifacts.model.valueconstraint.ValueConstraintProjection;
 import org.metadatacenter.model.CedarResourceType;
+import org.mockito.Mockito;
 import org.metadatacenter.util.artifact.ArtifactYamlTranscoder;
 import org.metadatacenter.util.json.JsonMapper;
 
@@ -163,6 +165,34 @@ class SchemaBindingWriteTest {
       assertEquals(Set.of(added), SchemaBindingWrite.newBindingUses(request, prior));
       assertEquals(added.equals(ID) ? Set.of(ID) : Set.of(ID, SECOND), SchemaBindingWrite.newBindingUses(request, null));
     }
+  }
+
+  @Test
+  void anUnrecognizedBindingPathRequiresAccessToEverySource() {
+    var reader = new JsonArtifactReader();
+    var prior = reader.readTemplateSchemaArtifact(json(write().prepare(TEMPLATE, nested(""), true, true, null)));
+    var writer = new SchemaBindingWrite(SchemaBindingWriteTest::definition);
+    var request = reader.readTemplateSchemaArtifact(json(writer.prepare(TEMPLATE,
+        nested(anotherUse(SECOND)), true, true, null)));
+
+    // Simulate the projection library reporting a new occurrence path before this server knows it.
+    try (var projection = Mockito.mockStatic(ValueConstraintProjection.class, Mockito.CALLS_REAL_METHODS)) {
+      projection.when(() -> ValueConstraintProjection.requireRetainedBindings(prior, request))
+          .thenReturn(List.of("/unknown/receipt/"));
+      assertEquals(Set.of(ID, SECOND), SchemaBindingWrite.newBindingUses(request, prior));
+    }
+  }
+
+  @Test
+  void detachingTheLastYamlBindingNeedsPermissionEvenWithoutAnotherLookup() {
+    var field = CedarResourceType.FIELD;
+    var prior = json(write().prepare(field, BOUND_FIELD, true, true, null));
+    String plain = "type: text-field\nname: Plain field\n";
+    var refusal = refused(403, () -> write().prepare(field, plain, true, false, prior, true));
+    assertEquals("bindingWritesDisabled", body(refusal).path("errorReasonKey").asText());
+    String detached = write().prepare(field, plain, true, true, prior, true);
+    assertFalse(json(detached).has("_valueConstraintRef"));
+    assertEquals(detached, write().prepare(field, detached, false, false, json(detached), true));
   }
 
   @Test
