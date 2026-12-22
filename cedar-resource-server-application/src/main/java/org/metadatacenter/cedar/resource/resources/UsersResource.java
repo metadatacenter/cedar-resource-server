@@ -17,6 +17,7 @@ import org.metadatacenter.exception.CedarException;
 import org.metadatacenter.model.folderserver.basic.FolderServerUser;
 import org.metadatacenter.model.response.FolderServerUserListResponse;
 import org.metadatacenter.rest.context.CedarRequestContext;
+import org.metadatacenter.server.ResourcePage;
 import org.metadatacenter.server.UserServiceSession;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -29,11 +30,11 @@ import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import java.util.List;
 import java.util.Optional;
-import java.util.Comparator;
 import org.metadatacenter.util.http.PagedQuery;
 import org.metadatacenter.util.http.PagedListResponse;
 import static org.metadatacenter.constant.CedarQueryParameters.QP_LIMIT;
 import static org.metadatacenter.constant.CedarQueryParameters.QP_OFFSET;
+import static org.metadatacenter.constant.CedarQueryParameters.QP_Q;
 
 import static org.metadatacenter.rest.assertion.GenericAssertions.LoggedIn;
 
@@ -51,9 +52,10 @@ public class UsersResource extends AbstractResourceServerResource {
 
   @GET
   @Timed
-  @Operation(summary = "Users", description = "The Users endpoint returns one page of users, ordered by identifier.")
+  @Operation(summary = "Users", description = "The Users endpoint returns one page of users, ordered by "
+      + "identifier. With q it returns one page of the users whose name contains that text, ordered by name.")
   @ApiResponses({
-      @ApiResponse(responseCode = "200", description = "One page of users, ordered by identifier",
+      @ApiResponse(responseCode = "200", description = "One page of users, ordered by identifier, or by name when q is given",
           content = @Content(schema = @Schema(implementation = UserListResponse.class))),
       @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
@@ -62,6 +64,9 @@ public class UsersResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   public Response findUsers(
+      @Parameter(description = "Text to find in the user's name without regard to case. The name is the display name, "
+          + "or the first and last name separated by a space. Absent or blank, every user is listed")
+      @QueryParam(QP_Q) Optional<String> q,
       @Parameter(description = "Page size, from 1 to 500; defaults to 100",
           schema = @Schema(type = "integer", minimum = "1", maximum = "500", defaultValue = "100"))
       @QueryParam(QP_LIMIT) Optional<Integer> limit,
@@ -76,13 +81,13 @@ public class UsersResource extends AbstractResourceServerResource {
     PagedQuery page = new PagedQuery(100, 500).limit(limit).offset(offset)
         .queryParameters(uriInfo.getQueryParameters());
     page.validate();
-    List<FolderServerUser> users = userSession.findUsers().stream()
-        .sorted(Comparator.comparing(FolderServerUser::getId)).toList();
-    int start = Math.min(page.getOffset(), users.size());
-    int end = start + Math.min(page.getLimit(), users.size() - start);
+    String text = q.orElse("");
+    ResourcePage<FolderServerUser> users = text.isBlank()
+        ? userSession.findUsers(page.getLimit(), page.getOffset())
+        : userSession.findUsersByName(text, page.getLimit(), page.getOffset());
     FolderServerUserListResponse rows = new FolderServerUserListResponse();
-    rows.setUsers(users.subList(start, end));
-    UserPage result = new UserPage(rows, uriInfo.getRequestUri().toString(), users.size(),
+    rows.setUsers(users.resources());
+    UserPage result = new UserPage(rows, uriInfo.getRequestUri().toString(), users.totalCount(),
         page.getLimit(), page.getOffset());
     return Response.ok(result).build();
   }

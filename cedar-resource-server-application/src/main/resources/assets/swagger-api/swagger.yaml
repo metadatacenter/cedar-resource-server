@@ -9221,9 +9221,18 @@ paths:
       - Versioning
   /users:
     get:
-      description: "The Users endpoint returns one page of users, ordered by identifier."
+      description: "The Users endpoint returns one page of users, ordered by identifier.\
+        \ With q it returns one page of the users whose name contains that text, ordered\
+        \ by name."
       operationId: findUsers
       parameters:
+      - description: "Text to find in the user's name without regard to case. The\
+          \ name is the display name, or the first and last name separated by a space.\
+          \ Absent or blank, every user is listed"
+        in: query
+        name: q
+        schema:
+          type: string
       - description: "Page size, from 1 to 500; defaults to 100"
         in: query
         name: limit
@@ -9247,7 +9256,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/UserListResponse"
-          description: "One page of users, ordered by identifier"
+          description: "One page of users, ordered by identifier, or by name when\
+            \ q is given"
         "400":
           content:
             application/json:
@@ -13455,7 +13465,8 @@ components:
           nullable: true
     UserListResponse:
       type: object
-      description: "One page of users, ordered by identifier."
+      description: "One page of users, ordered by identifier, or by name when q is\
+        \ given."
       properties:
         countCapped:
           type: boolean
@@ -13481,7 +13492,7 @@ components:
           description: How many items match. A lower bound when countCapped is true
         users:
           type: array
-          description: "The users, ordered by identifier."
+          description: "The users, ordered by identifier, or by name when q is given."
           items:
             $ref: "#/components/schemas/User"
     ValidationFinding:
