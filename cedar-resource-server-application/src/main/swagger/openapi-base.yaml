@@ -1120,13 +1120,17 @@ components:
     CategoryTree:
       description: |
         A category and the categories beneath it, nested to the full depth of the tree. A leaf
-        carries an empty `children` array.
+        carries an empty `children` array. Each category states what the current user may do with it,
+        so a client can offer only the categories the user may attach.
       allOf:
         - $ref: '#/components/schemas/CategoryExtract'
         - type: object
           required:
             - children
+            - currentUserPermissions
           properties:
+            currentUserPermissions:
+              $ref: '#/components/schemas/CurrentUserCategoryPermissions'
             children:
               type: array
               items:

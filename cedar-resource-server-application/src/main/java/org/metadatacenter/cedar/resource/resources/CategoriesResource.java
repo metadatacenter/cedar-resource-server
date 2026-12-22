@@ -323,7 +323,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
   @GET
   @Timed
   @Path("/tree")
-  @Operation(summary = "Get category tree", description = "Get category tree.")
+  @Operation(summary = "Get category tree", description = "Get every category, nested under the root, with what the current user may do with each one.")
   @ApiResponses({
       @ApiResponse(responseCode = "200", description = "The root category, with every category beneath it",
           content = @Content(schema = @Schema(ref = "#/components/schemas/CategoryTree"))),

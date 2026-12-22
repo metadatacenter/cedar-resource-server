@@ -682,7 +682,7 @@
     },
     "/categories/tree" : {
       "get" : {
-        "description" : "Get category tree.",
+        "description" : "Get every category, nested under the root, with what the current user may do with each one.",
         "operationId" : "findCategoryTree",
         "responses" : {
           "200" : {
@@ -16221,11 +16221,14 @@
               "items" : {
                 "$ref" : "#/components/schemas/CategoryTree"
               }
+            },
+            "currentUserPermissions" : {
+              "$ref" : "#/components/schemas/CurrentUserCategoryPermissions"
             }
           },
-          "required" : [ "children" ]
+          "required" : [ "children", "currentUserPermissions" ]
         } ],
-        "description" : "A category and the categories beneath it, nested to the full depth of the tree. A leaf\ncarries an empty `children` array.\n"
+        "description" : "A category and the categories beneath it, nested to the full depth of the tree. A leaf\ncarries an empty `children` array. Each category states what the current user may do with it,\nso a client can offer only the categories the user may attach.\n"
       },
       "CategoryUpdateRequest" : {
         "type" : "object",

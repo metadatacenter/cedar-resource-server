@@ -14,7 +14,9 @@ import org.metadatacenter.cedar.resource.ResourceServerApplication;
 import org.metadatacenter.cedar.resource.ResourceServerConfiguration;
 import org.metadatacenter.config.CedarConfig;
 import org.metadatacenter.config.environment.CedarEnvironmentVariableProvider;
+import org.metadatacenter.model.CedarResourceType;
 import org.metadatacenter.model.SystemComponent;
+import org.metadatacenter.model.folderserver.basic.FolderServerTemplate;
 import org.metadatacenter.rest.context.CedarRequestContext;
 import org.metadatacenter.rest.context.CedarRequestContextFactory;
 import org.metadatacenter.server.search.elasticsearch.service.NoOpNodeIndexingService;
@@ -62,6 +64,7 @@ public class CategoriesResourceTest {
   private static String authHeaderUser2;
   private static String rootCategoryId;
   private static CedarRequestContext user1Context;
+  private static CedarRequestContext user2Context;
 
   @BeforeAll
   public static void oneTimeSetUp() throws Exception {
@@ -78,6 +81,7 @@ public class CategoriesResourceTest {
         new IndexUtils(cedarConfig).getNodeSearchingService(),
         ClassScopedSearchPermissionServices.open(cedarConfig));
     user1Context = CedarRequestContextFactory.fromUser(TestAuthUtil.getTestUser1(cedarConfig));
+    user2Context = CedarRequestContextFactory.fromUser(TestAuthUtil.getTestUser2(cedarConfig));
     rootCategoryId = CedarDataServices.getInstance().getCategoryServiceSession(user1Context).getRootCategory().getId();
   }
 
@@ -280,6 +284,81 @@ public class CategoriesResourceTest {
     read(get("/categories/" + uuid, authHeaderUser1), 404);
     String id = ownCategory("Opaque category " + UUID.randomUUID());
     read(get("/categories/" + encode(id.replace("/categories/", "/groups/")), authHeaderUser1), 404);
+  }
+
+  /**
+   * Classifier for Everyone opens one category, and what is beneath it, to every user. Tagging still
+   * needs edit access to the artifact, so an open category lets a user tag their own work and nobody
+   * else's. The root cannot be opened, because that would open every category at once.
+   */
+  @Test
+  public void anOpenCategoryLetsAnyUserTagTheArtifactsTheyMayEdit() throws Exception {
+    String open = ownCategory("Open category " + UUID.randomUUID());
+    String beneath = create("Beneath the open category", open);
+    String closed = ownCategory("Closed category " + UUID.randomUUID());
+    String theirs = template(user1Context);
+    String own = template(user2Context);
+    Assertions.assertEquals(List.of("readCategory"), capabilities(open));
+    read(attach(own, open), 403);
+
+    CedarConfig config = CedarConfig.getInstance(CedarEnvironmentVariableProvider.getFor(SystemComponent.SERVER_RESOURCE));
+    String everyone = CedarDataServices.getInstance().getGroupServiceSession(user1Context)
+        .findGroupByName(config.getFolderStructureConfig().getEverybodyGroup().getName()).getId();
+    String grant = JsonMapper.STRICT_MAPPER.writeValueAsString(Map.of("userPermissions", List.of(),
+        "groupPermissions", List.of(Map.of("group", Map.of("@id", everyone), "role", "classifier"))));
+    read(write("PUT", "/categories/" + encode(rootCategoryId) + "/permissions", grant, authHeaderAdmin, "*"), 400);
+    read(write("PUT", "/categories/" + encode(open) + "/permissions", grant, authHeaderUser1, "*"), 200);
+
+    for (String category : List.of(open, beneath)) {
+      Assertions.assertEquals(List.of("attachCategory", "detachCategory", "readCategory"), capabilities(category));
+      read(attach(own, category), 200);
+      read(attach(theirs, category), 403);
+    }
+    Assertions.assertEquals(List.of("readCategory"), capabilities(closed));
+    read(attach(own, closed), 403);
+  }
+
+  /** What the second user may do with a category, as the tree states it. */
+  private static List<String> capabilities(String id) throws Exception {
+    JsonNode node = find(read(get("/categories/tree", authHeaderUser2), 200), id);
+    Assertions.assertNotNull(node, id + " is in the tree");
+    List<String> capabilities = new ArrayList<>();
+    node.path("currentUserPermissions").path("capabilities").forEach(c -> capabilities.add(c.asText()));
+    return capabilities.stream().sorted().toList();
+  }
+
+  private static JsonNode find(JsonNode node, String id) {
+    if (node.path("@id").asText().equals(id)) {
+      return node;
+    }
+    for (JsonNode c : node.path("children")) {
+      JsonNode found = find(c, id);
+      if (found != null) {
+        return found;
+      }
+    }
+    return null;
+  }
+
+  private static HttpResponse<String> attach(String artifactId, String categoryId) throws Exception {
+    return write("POST", "/command/attach-categories", JsonMapper.STRICT_MAPPER.writeValueAsString(
+        Map.of("artifactId", artifactId, "categoryIds", List.of(categoryId))), authHeaderUser2, null);
+  }
+
+  /** A template in its owner's home folder, recorded in the graph, which is all that tagging reads. */
+  private static String template(CedarRequestContext owner) {
+    CedarConfig config = CedarConfig.getInstance(CedarEnvironmentVariableProvider.getFor(SystemComponent.SERVER_RESOURCE));
+    var folders = CedarDataServices.getInstance().getFolderServiceSession(owner);
+    var template = new FolderServerTemplate();
+    template.setId(config.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.TEMPLATE));
+    template.setName("Tagged template " + UUID.randomUUID());
+    template.setDescription("Created by the category test");
+    template.setVersion("0.0.1");
+    template.setPublicationStatus("bibo:draft");
+    template.setLatestVersion(true);
+    template.setLatestDraftVersion(true);
+    template.setLatestPublishedVersion(false);
+    return folders.createResourceAsChildOfId(template, folders.findHomeFolderOf().getResourceId()).getId();
   }
 
   private static HttpResponse<String> write(String method, String path, String body, String auth, String etag)
