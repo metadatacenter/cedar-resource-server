@@ -332,22 +332,19 @@ public class CommandVersionResource extends AbstractResourceServerResource {
           ((ObjectNode) getJsonNode).put(PAV_VERSION, newVersion.getValue());
           ((ObjectNode) getJsonNode).put(BIBO_STATUS, BiboStatus.PUBLISHED.getValue());
 
-          // Freeze-on-publish (VERSIONING-ROADMAP "The Model" §7): pin every unpinned controlled-term constraint to
-          // its vocabulary's current version, so the published artifact reproduces its exact term
-          // state instead of drifting with "latest". Fully fail-safe -- a resolver error, or an
-          // unreachable/off terminology store, leaves the artifact unchanged and never blocks publish.
+          // Both publication paths require positive evidence before recording a source as unversioned.
           try {
-            String terminologyBase = cedarConfig.getServers().getTerminology().getBase();
-            TerminologyVersionResolver resolver =
-                new TerminologyVersionResolver(terminologyBase, c.getAuthorizationHeader());
+            TerminologyVersionResolver resolver = new TerminologyVersionResolver(
+                cedarConfig.getServers().getTerminology().getBase(), c.getAuthorizationHeader());
             TemplateVersionFreezer.freeze(getJsonNode, resolver);
-            if (resolver.getSkippedResolutionCount() > 0) {
-              log.warn("Freeze-on-publish skipped {} terminology version lookup(s) for {}; publishing without those pins",
-                  resolver.getSkippedResolutionCount(), aid.getId());
-            }
-          } catch (Exception freezeSkipped) {
-            log.warn("Freeze-on-publish skipped for {}; publishing without terminology version pins: {}",
-                aid.getId(), freezeSkipped.toString());
+            if (resolver.getSkippedResolutionCount() > 0)
+              throw new IllegalStateException("Unresolved terminology sources");
+          } catch (Exception failure) {
+            log.warn("Refusing publication of {} after terminology lookup failure", aid.getId(), failure);
+            return CedarResponse.status(CedarResponseStatus.SERVICE_UNAVAILABLE)
+                .errorKey(CedarErrorKey.PINNED_VERSION_UNAVAILABLE)
+                .message("Publication stopped because a terminology source could not be verified. The draft is unchanged.")
+                .build();
           }
 
           String content = JsonMapper.STRICT_MAPPER.writeValueAsString(getJsonNode);

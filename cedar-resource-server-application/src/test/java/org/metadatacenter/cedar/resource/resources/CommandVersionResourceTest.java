@@ -324,7 +324,7 @@ public class CommandVersionResourceTest {
     var publishOntologies = publishTemplateDocument.putObject("_valueConstraints")
         .putArray("ontologies");
     publishOntologies.addObject().put("acronym", "DOID");
-    publishOntologies.addObject().put("acronym", UNRESOLVED_ONTOLOGY);
+    publishOntologies.addObject().put("acronym", "GAZ");
     draftStatusMismatchDocument = publishTemplateDocument.deepCopy();
     draftStatusMismatchDocument.put("@id", draftStatusMismatchTemplateId.getId());
     draftStatusMismatchDocument.put("schema:name", "Draft status guard fixture");
@@ -440,8 +440,26 @@ public class CommandVersionResourceTest {
     Assertions.assertEquals(404, response.statusCode(), response.body());
   }
 
+  private void assertFailedFreezeLeavesDraftUntouched() throws Exception {
+    publishingArtifact = true;
+    ObjectNode source = (ObjectNode)publishTemplateDocument.at("/_valueConstraints/ontologies/1");
+    String original = source.path("acronym").asText();
+    try {
+      source.put("acronym", UNRESOLVED_ONTOLOGY);
+      int sent = SENT_REQUESTS.size();
+      var response = patchPublication(new com.fasterxml.jackson.databind.ObjectMapper().createObjectNode()
+          .put("@id", publishTemplateId.getId()).put("newVersion", "1.0.1").toString());
+      Assertions.assertEquals(503, response.statusCode(), response.body());
+      Assertions.assertEquals(0, artifactWritesSince(sent));
+    } finally {
+      source.put("acronym", original);
+    }
+  }
+
   @Test
-  public void publishPinsResolvableTerminologyAndLeavesUnresolvedConstraintsUnpinned() throws Exception {
+  public void publishPinsResolvableTerminologyAndPreservesConfirmedUnversionedSources() throws Exception {
+    assertFailedFreezeLeavesDraftUntouched();
+    terminologyRequests = 0;
     publishingArtifact = true;
     String body = "{\"@id\":\"" + publishTemplateId.getId() + "\",\"newVersion\":\"1.0.1\"}";
     int sent = SENT_REQUESTS.size();
@@ -458,7 +476,9 @@ public class CommandVersionResourceTest {
             .path("version").path("id").asText());
     Assertions.assertFalse(
         lastPublishedTemplate.path("_valueConstraints").path("ontologies").path(1).has("version"),
-        "an unresolved ontology was stamped with a version");
+        "an unversioned ontology was stamped with a version");
+    Assertions.assertEquals("bioportal-current",
+        lastPublishedTemplate.at("/_valueConstraints/ontologies/1/sourceSystem").asText());
     Assertions.assertEquals("bibo:published", lastPublishedTemplate.path("bibo:status").asText());
   }
 
@@ -1258,7 +1278,11 @@ public class CommandVersionResourceTest {
       exchange.close();
       return;
     }
-    byte[] response = ("{\"id\":\"" + TERMINOLOGY_VERSION_ID + "\"}")
+    byte[] response = ("source_acronym=GAZ".equals(exchange.getRequestURI().getQuery())
+        ? """
+          {"mode":"unversioned","sourceSystem":"bioportal-current","sourceAcronym":"GAZ"}
+          """
+        : "{\"id\":\"" + TERMINOLOGY_VERSION_ID + "\"}")
         .getBytes(StandardCharsets.UTF_8);
     exchange.getResponseHeaders().set("Content-Type", "application/json");
     exchange.sendResponseHeaders(200, response.length);
