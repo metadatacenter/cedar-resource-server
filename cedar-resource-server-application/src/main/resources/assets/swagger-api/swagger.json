@@ -3152,6 +3152,13 @@
             "type" : "string",
             "format" : "date-time"
           }
+        }, {
+          "description" : "Category identifier. Only the artifacts in the category, or in any category beneath it, are returned. Folders have no category.",
+          "in" : "query",
+          "name" : "category_id",
+          "schema" : {
+            "type" : "string"
+          }
         } ],
         "responses" : {
           "200" : {
@@ -3307,6 +3314,13 @@
           "schema" : {
             "type" : "string",
             "format" : "date-time"
+          }
+        }, {
+          "description" : "Category identifier. Only the artifacts in the category, or in any category beneath it, are returned. Folders have no category.",
+          "in" : "query",
+          "name" : "category_id",
+          "schema" : {
+            "type" : "string"
           }
         } ],
         "responses" : {

@@ -104,7 +104,10 @@ public class FolderContentsResource extends AbstractResourceServerResource {
       @Parameter(description = ModifiedDateQuery.AFTER_DESCRIPTION, schema = @Schema(type = "string", format = "date-time"))
       @QueryParam(QP_MODIFIED_AFTER) List<String> modifiedAfterParam,
       @Parameter(description = ModifiedDateQuery.BEFORE_DESCRIPTION, schema = @Schema(type = "string", format = "date-time"))
-      @QueryParam(QP_MODIFIED_BEFORE) List<String> modifiedBeforeParam) throws CedarException {
+      @QueryParam(QP_MODIFIED_BEFORE) List<String> modifiedBeforeParam,
+      @Parameter(description = "Category identifier. Only the artifacts in the category, or in any category beneath it, "
+          + "are returned. Folders have no category.")
+      @QueryParam(QP_CATEGORY_ID) Optional<String> categoryIdParam) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
     id = linkedDataUtil.resolveResourceId(org.metadatacenter.model.CedarResourceType.FOLDER, id);
@@ -124,6 +127,7 @@ public class FolderContentsResource extends AbstractResourceServerResource {
         .resourceTypes(resourceTypes)
         .version(versionParam)
         .publicationStatus(publicationStatusParam)
+        .categoryId(categoryIdParam)
         .sort(sortParam)
         .limit(limitParam)
         .offset(offsetParam);
@@ -156,6 +160,7 @@ public class FolderContentsResource extends AbstractResourceServerResource {
     UriBuilder builder = uriInfo.getAbsolutePathBuilder();
     if (pagedSortedTypedQuery.getModified().after() != null) builder.queryParam(QP_MODIFIED_AFTER, ModifiedDateQuery.format(pagedSortedTypedQuery.getModified().after()));
     if (pagedSortedTypedQuery.getModified().before() != null) builder.queryParam(QP_MODIFIED_BEFORE, ModifiedDateQuery.format(pagedSortedTypedQuery.getModified().before()));
+    if (pagedSortedTypedQuery.getCategoryId() != null) builder.queryParam(QP_CATEGORY_ID, pagedSortedTypedQuery.getCategoryId());
     URI absoluteURI = builder
         .queryParam(QP_RESOURCE_TYPES, pagedSortedTypedQuery.getResourceTypesAsString())
         .queryParam(QP_VERSION, pagedSortedTypedQuery.getVersionAsString())
@@ -230,7 +235,10 @@ public class FolderContentsResource extends AbstractResourceServerResource {
       @Parameter(description = ModifiedDateQuery.AFTER_DESCRIPTION, schema = @Schema(type = "string", format = "date-time"))
       @QueryParam(QP_MODIFIED_AFTER) List<String> modifiedAfterParam,
       @Parameter(description = ModifiedDateQuery.BEFORE_DESCRIPTION, schema = @Schema(type = "string", format = "date-time"))
-      @QueryParam(QP_MODIFIED_BEFORE) List<String> modifiedBeforeParam) throws CedarException {
+      @QueryParam(QP_MODIFIED_BEFORE) List<String> modifiedBeforeParam,
+      @Parameter(description = "Category identifier. Only the artifacts in the category, or in any category beneath it, "
+          + "are returned. Folders have no category.")
+      @QueryParam(QP_CATEGORY_ID) Optional<String> categoryIdParam) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
     id = linkedDataUtil.resolveResourceId(org.metadatacenter.model.CedarResourceType.FOLDER, id);
@@ -250,6 +258,7 @@ public class FolderContentsResource extends AbstractResourceServerResource {
         .resourceTypes(resourceTypes)
         .version(versionParam)
         .publicationStatus(publicationStatusParam)
+        .categoryId(categoryIdParam)
         .sort(sortParam)
         .limit(limitParam)
         .offset(offsetParam);
@@ -283,6 +292,7 @@ public class FolderContentsResource extends AbstractResourceServerResource {
     fieldNamesParam.ifPresent(value -> builder.queryParam(QP_FIELD_NAMES, value));
     if (pagedSortedTypedQuery.getModified().after() != null) builder.queryParam(QP_MODIFIED_AFTER, ModifiedDateQuery.format(pagedSortedTypedQuery.getModified().after()));
     if (pagedSortedTypedQuery.getModified().before() != null) builder.queryParam(QP_MODIFIED_BEFORE, ModifiedDateQuery.format(pagedSortedTypedQuery.getModified().before()));
+    if (pagedSortedTypedQuery.getCategoryId() != null) builder.queryParam(QP_CATEGORY_ID, pagedSortedTypedQuery.getCategoryId());
     URI absoluteURI = builder
         .queryParam(QP_RESOURCE_TYPES, pagedSortedTypedQuery.getResourceTypesAsString())
         .queryParam(QP_VERSION, pagedSortedTypedQuery.getVersionAsString())

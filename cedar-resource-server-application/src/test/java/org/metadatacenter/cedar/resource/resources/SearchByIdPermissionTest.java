@@ -14,6 +14,7 @@ import org.metadatacenter.cedar.resource.ResourceServerApplication;
 import org.metadatacenter.cedar.resource.ResourceServerConfiguration;
 import org.metadatacenter.config.CedarConfig;
 import org.metadatacenter.config.environment.CedarEnvironmentVariableProvider;
+import org.metadatacenter.id.CedarCategoryId;
 import org.metadatacenter.id.CedarFolderId;
 import org.metadatacenter.id.CedarTemplateId;
 import org.metadatacenter.model.folderserver.basic.FolderServerArtifact;
@@ -24,6 +25,7 @@ import org.metadatacenter.model.folderserver.basic.FolderServerFolder;
 import org.metadatacenter.model.folderserver.basic.FolderServerTemplate;
 import org.metadatacenter.rest.context.CedarRequestContext;
 import org.metadatacenter.rest.context.CedarRequestContextFactory;
+import org.metadatacenter.server.CategoryServiceSession;
 import org.metadatacenter.server.FolderServiceSession;
 import org.metadatacenter.server.result.BackendCallResult;
 import org.metadatacenter.server.search.elasticsearch.service.NoOpNodeIndexingService;
@@ -298,6 +300,60 @@ public class SearchByIdPermissionTest {
   }
 
   private record Listing(String name, String path, String id, String authHeader) {}
+
+  /**
+   * A category lists the folder's artifacts in it or beneath it, counts them, and is carried by the paging links. No
+   * folder has a category, so none is listed, among the special folders either. A category nothing is in lists nothing.
+   */
+  @Test
+  public void aCategoryNarrowsFolderContentsAndListsNoFolder() throws Exception {
+    CategoryServiceSession categories = CedarDataServices.getInstance().getCategoryServiceSession(user1Context);
+    String suffix = java.util.UUID.randomUUID().toString();
+    CedarCategoryId parent = categories.createCategory(categories.getRootCategory().getResourceId(),
+        "SBI category " + suffix, "Created by SearchByIdPermissionTest", null).getResourceId();
+    CedarCategoryId child = categories.createCategory(parent, "SBI subcategory", "Created by SearchByIdPermissionTest",
+        null).getResourceId();
+    categories.attachCategoryToArtifact(parent, CedarTemplateId.build(sharedTemplateId));
+    categories.attachCategoryToArtifact(child, CedarTemplateId.build(everybodyTemplateId));
+
+    String home = CedarDataServices.getInstance().getFolderServiceSession(user1Context).findHomeFolderOf().getId();
+    String folder = "/folders/" + URLEncoder.encode(home, StandardCharsets.UTF_8);
+    for (String listing : java.util.List.of(folder + "/contents", folder + "/contents-extract")) {
+      Assertions.assertEquals(java.util.Set.of(sharedTemplateId, everybodyTemplateId),
+          identifiers(get(listing + "?category_id=" + encoded(parent), authHeaderUser1), 2), listing);
+      Assertions.assertEquals(java.util.Set.of(everybodyTemplateId),
+          identifiers(get(listing + "?category_id=" + encoded(child), authHeaderUser1), 1), listing);
+      Assertions.assertEquals(java.util.Set.of(),
+          identifiers(get(listing + "?resource_types=folder&category_id=" + encoded(parent), authHeaderUser1), 0), listing);
+
+      JsonNode first = get(listing + "?limit=1&category_id=" + encoded(parent), authHeaderUser1);
+      JsonNode second = JsonMapper.STRICT_MAPPER.readTree(CLIENT.send(HttpRequest.newBuilder(
+          URI.create(first.path("paging").path("next").asText())).header("Authorization", authHeaderUser1).GET().build(),
+          HttpResponse.BodyHandlers.ofString()).body());
+      java.util.Set<String> paged = new java.util.HashSet<>(identifiers(first, 2));
+      paged.addAll(identifiers(second, 2));
+      Assertions.assertEquals(java.util.Set.of(sharedTemplateId, everybodyTemplateId), paged, listing);
+
+      HttpResponse<String> blank = send(listing + "?category_id=%20", authHeaderUser1);
+      Assertions.assertEquals(400, blank.statusCode(), blank.body());
+    }
+    String special = "/search?mode=special-folders";
+    Assertions.assertNotNull(rowFor(get(special, authHeaderUser1), specialFolderId));
+    Assertions.assertEquals(java.util.Set.of(),
+        identifiers(get(special + "&category_id=" + encoded(parent), authHeaderUser1), 0));
+  }
+
+  private static String encoded(CedarCategoryId id) {
+    return URLEncoder.encode(id.getId(), StandardCharsets.UTF_8);
+  }
+
+  /** The identifiers a page lists, whose listing counts the given number in all. */
+  private static java.util.Set<String> identifiers(JsonNode listing, long total) {
+    Assertions.assertEquals(total, listing.path("totalCount").asLong(), listing.toString());
+    java.util.Set<String> ids = new java.util.HashSet<>();
+    listing.path("resources").forEach(row -> ids.add(row.path("@id").asText()));
+    return ids;
+  }
 
   /** A bound in the form the routes take: an ISO-8601 instant in UTC. */
   private static String iso(long milliseconds) {
