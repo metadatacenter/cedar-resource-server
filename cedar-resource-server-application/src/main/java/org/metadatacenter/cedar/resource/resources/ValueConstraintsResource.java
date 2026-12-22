@@ -133,7 +133,7 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
       content = @Content(schema = @Schema(implementation = ValueConstraintDocument.class)))
   @ApiResponses({
       @ApiResponse(responseCode = "201", description = "The created value constraint",
-          content = @Content(schema = @Schema(implementation = ValueConstraintDocument.class)),
+          content = @Content(schema = @Schema(ref = "#/components/schemas/StoredValueConstraint")),
           headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
       @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
@@ -184,7 +184,7 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
   @ApiResponses({
       @ApiResponse(responseCode = "304", description = "The selected representation is unchanged"),
       @ApiResponse(responseCode = "200", description = "A value constraint",
-          content = @Content(schema = @Schema(implementation = ValueConstraintDocument.class)),
+          content = @Content(schema = @Schema(ref = "#/components/schemas/ValueConstraintRead")),
           headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
       @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
@@ -311,7 +311,7 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
   @ApiResponses({
       @ApiResponse(responseCode = "304", description = "The selected representation is unchanged"),
       @ApiResponse(responseCode = "200", description = "The value constraint as an attachment",
-          content = @Content(schema = @Schema(implementation = ValueConstraintDocument.class)),
+          content = @Content(schema = @Schema(ref = "#/components/schemas/ValueConstraintRead")),
           headers = @Header(name = "Content-Disposition", description = "The response is an attachment named after the "
               + "value constraint's identifier.", schema = @Schema(type = "string"))),
       @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
@@ -377,7 +377,7 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
           content = @Content(mediaType = MediaType.APPLICATION_JSON, schema = @Schema(ref = "#/components/schemas/ArtifactRecord")),
           headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
       @ApiResponse(responseCode = "201", description = "A value constraint created with the supplied identifier",
-          content = @Content(schema = @Schema(implementation = ValueConstraintDocument.class)),
+          content = @Content(schema = @Schema(ref = "#/components/schemas/StoredValueConstraint")),
           headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
       @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
@@ -973,7 +973,7 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
       org.metadatacenter.cedar.resource.resources.swaggermodel.PublishArtifactRequest.class)))
   @ApiResponses({
       @ApiResponse(responseCode = "200", description = "Published revision",
-          content = @Content(schema = @Schema(ref = "#/components/schemas/ArtifactRecord")),
+          content = @Content(schema = @Schema(ref = "#/components/schemas/PublishedValueConstraintRecord")),
           headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
       @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Invalid revision, version or release"),
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Authentication required"),

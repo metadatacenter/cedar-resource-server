@@ -713,6 +713,162 @@ components:
         isOpen:
           type: boolean
       additionalProperties: false
+    # The validate-term relay returns the terminology service’s code resolution evidence unchanged.
+    CodeEvidence:
+      type: object
+      description: What a code was resolved from and under. Send the release id as
+        version and the codeMapping back to resolve the code the same way again.
+      nullable: true
+      properties:
+        code:
+          type: string
+          description: The code as submitted.
+        codeMapping:
+          $ref: "#/components/schemas/CodeMapping"
+        matchedBy:
+          type: string
+          description: "How the term was found: notation, notationIgnoringCase, derived\
+            \ or derivedIgnoringCase."
+          nullable: true
+        release:
+          $ref: "#/components/schemas/VersionTriple"
+        system:
+          type: string
+          description: "The code system as submitted, or its canonical URI."
+    CodeMapping:
+      type: object
+      description: The code mapping a code was resolved under. Send it back as codeMapping
+        to resolve the code under the same mapping again.
+      nullable: true
+      properties:
+        caseSensitive:
+          type: boolean
+          description: Whether codes compare case-sensitively; null where the code
+            system says nothing.
+          nullable: true
+        derivation:
+          type: string
+          description: "The rule deriving an IRI from a code: a code style and an\
+            \ IRI prefix. Null when the code system derives none."
+          nullable: true
+        format:
+          type: string
+          description: The mapping's format.
+        id:
+          type: string
+          description: "The mapping's identifier: a SHA-256 over the other fields."
+        notations:
+          type: string
+          description: The digest of the release's notation map.
+        notationsCaptured:
+          type: boolean
+          description: "Whether the release's declared codes were captured. When false,\
+            \ only the IRI the code system derives from the code was checked."
+        policy:
+          type: string
+          description: The revision of the resolution policy.
+        release:
+          type: string
+          description: The content identity of the release the code was resolved in.
+    VersionTriple:
+      type: object
+      description: The release the code was resolved in.
+      nullable: true
+      properties:
+        declaredVersion:
+          type: string
+          nullable: true
+        effectiveDate:
+          type: string
+          nullable: true
+        id:
+          type: string
+    ValueConstraintResponseBody:
+      type: object
+      required: ['schema:name', 'pav:version', 'bibo:status', _valueConstraints]
+      properties:
+        'schema:name':
+          type: string
+        'pav:version':
+          type: string
+        'bibo:status':
+          type: string
+          enum: ['bibo:draft', 'bibo:published']
+        _valueConstraints:
+          type: object
+          additionalProperties: true
+          required: [datatype]
+          properties:
+            datatype:
+              type: string
+              enum:
+                - iri
+                - xsd:string
+                - xsd:boolean
+                - xsd:duration
+                - xsd:date
+                - xsd:time
+                - xsd:dateTime
+                - xsd:decimal
+                - xsd:int
+                - xsd:long
+                - xsd:byte
+                - xsd:short
+                - xsd:float
+                - xsd:double
+                - http://www.w3.org/2001/XMLSchema#string
+                - http://www.w3.org/2001/XMLSchema#boolean
+                - http://www.w3.org/2001/XMLSchema#duration
+                - http://www.w3.org/2001/XMLSchema#date
+                - http://www.w3.org/2001/XMLSchema#time
+                - http://www.w3.org/2001/XMLSchema#dateTime
+                - http://www.w3.org/2001/XMLSchema#decimal
+                - http://www.w3.org/2001/XMLSchema#int
+                - http://www.w3.org/2001/XMLSchema#long
+                - http://www.w3.org/2001/XMLSchema#byte
+                - http://www.w3.org/2001/XMLSchema#short
+                - http://www.w3.org/2001/XMLSchema#float
+                - http://www.w3.org/2001/XMLSchema#double
+    StoredValueConstraint:
+      description: A saved JSON-LD definition with its assigned identity and lifecycle.
+      allOf:
+        - $ref: '#/components/schemas/ValueConstraintDocument'
+        - $ref: '#/components/schemas/ValueConstraintResponseBody'
+        - type: object
+          required: ['@id', '@type']
+          properties:
+            '@id':
+              type: string
+              format: uri
+            '@type':
+              type: string
+              enum: ['https://schema.metadatacenter.org/core/ValueConstraint']
+    ValueConstraintRead:
+      description: The stored JSON-LD definition by default. Only format=json strips JSON-LD metadata.
+      oneOf:
+        - $ref: '#/components/schemas/StoredValueConstraint'
+        - allOf:
+            - $ref: '#/components/schemas/ValueConstraintResponseBody'
+            - type: object
+              not:
+                anyOf:
+                  - required: ['@id']
+                  - required: ['@type']
+                  - required: ['@context']
+    PublishedValueConstraintRecord:
+      allOf:
+        - $ref: '#/components/schemas/ArtifactRecord'
+        - type: object
+          required: ['@id', 'pav:version', 'bibo:status']
+          properties:
+            '@id':
+              type: string
+              format: uri
+            'pav:version':
+              type: string
+            'bibo:status':
+              type: string
+              enum: ['bibo:published']
     ArtifactRecord:
       description: |
         An artifact as the workspace graph holds it. Templates, elements and fields carry the

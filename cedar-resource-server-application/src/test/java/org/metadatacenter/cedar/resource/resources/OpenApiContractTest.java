@@ -234,9 +234,15 @@ class OpenApiContractTest {
     String document = "#/components/schemas/ValueConstraintDocument";
     for (String path : new String[]{"/value-constraints/{id}", "/value-constraints/{id}/download",
         "/open/value-constraints/{id}", "/open/value-constraints/{id}/download"}) {
-      assertEquals(document, spec.path("paths").path(path).path("get").path("responses").path("200").path("content")
+      String response = path.startsWith("/open/") ? "StoredValueConstraint" : "ValueConstraintRead";
+      assertEquals("#/components/schemas/" + response, spec.path("paths").path(path).path("get").path("responses").path("200").path("content")
           .path("application/json").path("schema").path("$ref").asText(), path);
     }
+    assertEquals("#/components/schemas/StoredValueConstraint",
+        spec.at("/paths/~1value-constraints/post/responses/201/content/application~1json/schema/$ref").asText());
+    assertEquals("#/components/schemas/PublishedValueConstraintRecord",
+        spec.at("/paths/~1value-constraints~1{id}~1publication/patch/responses/200/content/application~1json/schema/$ref").asText());
+    spec.at("/components/schemas/ValueConstraintDocument/required").forEach(key -> assertFalse("@id".equals(key.asText())));
     assertEquals(document, spec.at("/paths/~1value-constraints/post/requestBody/content/application~1json/schema/$ref")
         .asText());
     assertEquals(document, spec.at("/paths/~1value-constraints~1{id}/put/requestBody/content/application~1json/schema/$ref")

@@ -137,6 +137,25 @@ class ValueConstraintLifecycleTest {
     assertEquals(0, lookups.get(), "a text rule needs no terminology lookup");
   }
 
+  @Test
+  void aLegacyPinVerifierMustStillVerifyThePinBeforePublication() throws Exception {
+    ObjectNode draft = (ObjectNode) JsonMapper.STRICT_MAPPER.readTree("""
+        {"@id":"%s","bibo:status":"bibo:draft","pav:version":"0.0.1",
+         "_valueConstraints":{"datatype":"iri","values":[{"type":"ontology","sourceAcronym":"CL",
+           "sourceName":"Cell Ontology","sourceSystem":"bioportal","version":{"id":"%s"}}]}}
+        """.formatted(ID, "a".repeat(64)));
+    AtomicInteger pins = new AtomicInteger();
+    assertThrows(IllegalStateException.class, () -> ValueConstraintLifecycle.publicationCandidate(draft,
+        ResourceVersion.forValue("1.2.2"), countingResolver(new AtomicInteger()), (source, version) -> {
+          assertEquals("CL", source);
+          assertEquals("a".repeat(64), version);
+          pins.incrementAndGet();
+          return false;
+        }, candidate -> { throw new AssertionError("an unverified pin reached the dependency check"); }));
+    assertEquals(1, pins.get());
+    assertEquals("bibo:draft", draft.path("bibo:status").asText());
+  }
+
   // The internal transition parameter
 
   @Test

@@ -31,7 +31,7 @@ info:
     See the [CEDAR REST APIs guide](https://metadatacenter.readthedocs.io/en/latest/developer-guide/cedar-rest-apis/)
     for authentication, request examples, and complete ETag guidance.
   title: CEDAR Resource Server API
-  version: 3.0.10
+  version: 3.0.11
 tags:
 - name: Templates
 - name: Template Elements
@@ -3596,7 +3596,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ValueConstraintDocument"
+                $ref: "#/components/schemas/StoredValueConstraint"
           description: The open artifact as JSON
         "401":
           content:
@@ -3635,7 +3635,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ValueConstraintDocument"
+                $ref: "#/components/schemas/StoredValueConstraint"
           description: The open artifact as JSON
         "401":
           content:
@@ -9328,13 +9328,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ValueConstraintDocument"
+                $ref: "#/components/schemas/StoredValueConstraint"
             application/x-yaml:
               schema:
-                $ref: "#/components/schemas/ValueConstraintDocument"
+                $ref: "#/components/schemas/StoredValueConstraint"
             application/yaml:
               schema:
-                $ref: "#/components/schemas/ValueConstraintDocument"
+                $ref: "#/components/schemas/StoredValueConstraint"
           description: The created value constraint
           headers:
             ETag:
@@ -9547,13 +9547,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ValueConstraintDocument"
+                $ref: "#/components/schemas/ValueConstraintRead"
             application/x-yaml:
               schema:
-                $ref: "#/components/schemas/ValueConstraintDocument"
+                $ref: "#/components/schemas/ValueConstraintRead"
             application/yaml:
               schema:
-                $ref: "#/components/schemas/ValueConstraintDocument"
+                $ref: "#/components/schemas/ValueConstraintRead"
           description: A value constraint
           headers:
             ETag:
@@ -9776,13 +9776,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ValueConstraintDocument"
+                $ref: "#/components/schemas/StoredValueConstraint"
             application/x-yaml:
               schema:
-                $ref: "#/components/schemas/ValueConstraintDocument"
+                $ref: "#/components/schemas/StoredValueConstraint"
             application/yaml:
               schema:
-                $ref: "#/components/schemas/ValueConstraintDocument"
+                $ref: "#/components/schemas/StoredValueConstraint"
           description: A value constraint created with the supplied identifier
           headers:
             ETag:
@@ -10062,13 +10062,13 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ValueConstraintDocument"
+                $ref: "#/components/schemas/ValueConstraintRead"
             application/x-yaml:
               schema:
-                $ref: "#/components/schemas/ValueConstraintDocument"
+                $ref: "#/components/schemas/ValueConstraintRead"
             application/yaml:
               schema:
-                $ref: "#/components/schemas/ValueConstraintDocument"
+                $ref: "#/components/schemas/ValueConstraintRead"
           description: The value constraint as an attachment
           headers:
             Content-Disposition:
@@ -10501,7 +10501,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/ArtifactRecord"
+                $ref: "#/components/schemas/PublishedValueConstraintRecord"
           description: Published revision
           headers:
             ETag:
@@ -11079,6 +11079,16 @@ components:
       required:
       - event
       - eventUser
+    Candidate:
+      type: object
+      description: "When a code names several terms: each of them, with the status\
+        \ it would receive. Absent otherwise."
+      nullable: true
+      properties:
+        iri:
+          type: string
+        status:
+          type: string
     CategoryAclUpdateRequest:
       type: object
       additionalProperties: false
@@ -11750,6 +11760,62 @@ components:
           description: Family name of the user.
       required:
       - '@id'
+    CodeEvidence:
+      type: object
+      description: What a code was resolved from and under. Send the release id as
+        version and the codeMapping back to resolve the code the same way again.
+      nullable: true
+      properties:
+        code:
+          type: string
+          description: The code as submitted.
+        codeMapping:
+          $ref: "#/components/schemas/CodeMapping"
+        matchedBy:
+          type: string
+          description: "How the term was found: notation, notationIgnoringCase, derived\
+            \ or derivedIgnoringCase."
+          nullable: true
+        release:
+          $ref: "#/components/schemas/VersionTriple"
+        system:
+          type: string
+          description: "The code system as submitted, or its canonical URI."
+    CodeMapping:
+      type: object
+      description: The code mapping a code was resolved under. Send it back as codeMapping
+        to resolve the code under the same mapping again.
+      nullable: true
+      properties:
+        caseSensitive:
+          type: boolean
+          description: Whether codes compare case-sensitively; null where the code
+            system says nothing.
+          nullable: true
+        derivation:
+          type: string
+          description: "The rule deriving an IRI from a code: a code style and an\
+            \ IRI prefix. Null when the code system derives none."
+          nullable: true
+        format:
+          type: string
+          description: The mapping's format.
+        id:
+          type: string
+          description: "The mapping's identifier: a SHA-256 over the other fields."
+        notations:
+          type: string
+          description: The digest of the release's notation map.
+        notationsCaptured:
+          type: boolean
+          description: "Whether the release's declared codes were captured. When false,\
+            \ only the IRI the code system derives from the code was checked."
+        policy:
+          type: string
+          description: The revision of the resolution policy.
+        release:
+          type: string
+          description: The content identity of the release the code was resolved in.
     Confirmation:
       type: object
       additionalProperties: false
@@ -12833,6 +12899,24 @@ components:
           $ref: "#/components/schemas/SchemaArtifactDocument"
       required:
       - template
+    PublishedValueConstraintRecord:
+      allOf:
+      - $ref: "#/components/schemas/ArtifactRecord"
+      - type: object
+        properties:
+          '@id':
+            type: string
+            format: uri
+          bibo:status:
+            type: string
+            enum:
+            - bibo:published
+          pav:version:
+            type: string
+        required:
+        - '@id'
+        - bibo:status
+        - pav:version
     ReferencingSchema:
       type: object
       description: Referencing schemas the caller is permitted to read.
@@ -12847,6 +12931,9 @@ components:
           type: string
         schema:name:
           type: string
+      required:
+      - '@id'
+      - resourceType
     RenameRequest:
       type: object
       additionalProperties: false
@@ -13194,6 +13281,23 @@ components:
             DOI is refused.
       required:
       - doi
+    StoredValueConstraint:
+      allOf:
+      - $ref: "#/components/schemas/ValueConstraintDocument"
+      - $ref: "#/components/schemas/ValueConstraintResponseBody"
+      - type: object
+        properties:
+          '@id':
+            type: string
+            format: uri
+          '@type':
+            type: string
+            enum:
+            - https://schema.metadatacenter.org/core/ValueConstraint
+        required:
+        - '@id'
+        - '@type'
+      description: A saved JSON-LD definition with its assigned identity and lifecycle.
     TemplateReferencesResponse:
       type: object
       description: Permission-scoped list of metadata instances based on a template.
@@ -13249,6 +13353,13 @@ components:
         \ from structural validity and from any save policy. An unavailable release,\
         \ an incomplete lookup or an outage answers unavailable, never failed."
       properties:
+        candidates:
+          type: array
+          description: "When a code names several terms: each of them, with the status\
+            \ it would receive. Absent otherwise."
+          items:
+            $ref: "#/components/schemas/Candidate"
+          nullable: true
         code:
           type: string
           description: "A code for the outcome, such as controlledTermVerified, controlledTermCodeNotFound,\
@@ -13261,6 +13372,8 @@ components:
         message:
           type: string
           description: A description of the outcome.
+        resolution:
+          $ref: "#/components/schemas/CodeEvidence"
         status:
           type: string
           description: "passed when the value constraint admits the term, failed when\
@@ -13873,6 +13986,25 @@ components:
       - afterInactive
       - beforeInactive
       - iri
+    ValueConstraintRead:
+      description: The stored JSON-LD definition by default. Only format=json strips
+        JSON-LD metadata.
+      oneOf:
+      - $ref: "#/components/schemas/StoredValueConstraint"
+      - allOf:
+        - $ref: "#/components/schemas/ValueConstraintResponseBody"
+        - type: object
+          not:
+            anyOf:
+            - type: object
+              required:
+              - '@id'
+            - type: object
+              required:
+              - '@type'
+            - type: object
+              required:
+              - '@context'
     ValueConstraintReferencesResponse:
       type: object
       description: Permission-scoped list of saved schemas referencing a value-constraint
@@ -13888,11 +14020,70 @@ components:
           format: int32
           description: Number of referencing schemas the caller does not have permission
             to read.
+          minimum: 0
         totalCount:
           type: integer
           format: int32
           description: Total number of saved schemas referencing this value-constraint
             revision.
+          minimum: 0
+      required:
+      - references
+      - restrictedCount
+      - totalCount
+    ValueConstraintResponseBody:
+      type: object
+      properties:
+        _valueConstraints:
+          type: object
+          additionalProperties: true
+          properties:
+            datatype:
+              type: string
+              enum:
+              - iri
+              - xsd:string
+              - xsd:boolean
+              - xsd:duration
+              - xsd:date
+              - xsd:time
+              - xsd:dateTime
+              - xsd:decimal
+              - xsd:int
+              - xsd:long
+              - xsd:byte
+              - xsd:short
+              - xsd:float
+              - xsd:double
+              - http://www.w3.org/2001/XMLSchema#string
+              - http://www.w3.org/2001/XMLSchema#boolean
+              - http://www.w3.org/2001/XMLSchema#duration
+              - http://www.w3.org/2001/XMLSchema#date
+              - http://www.w3.org/2001/XMLSchema#time
+              - http://www.w3.org/2001/XMLSchema#dateTime
+              - http://www.w3.org/2001/XMLSchema#decimal
+              - http://www.w3.org/2001/XMLSchema#int
+              - http://www.w3.org/2001/XMLSchema#long
+              - http://www.w3.org/2001/XMLSchema#byte
+              - http://www.w3.org/2001/XMLSchema#short
+              - http://www.w3.org/2001/XMLSchema#float
+              - http://www.w3.org/2001/XMLSchema#double
+          required:
+          - datatype
+        bibo:status:
+          type: string
+          enum:
+          - bibo:draft
+          - bibo:published
+        pav:version:
+          type: string
+        schema:name:
+          type: string
+      required:
+      - _valueConstraints
+      - bibo:status
+      - pav:version
+      - schema:name
     ValueConstraintTermSelector:
       type: object
       additionalProperties: false
@@ -13968,6 +14159,19 @@ components:
       - request
       - resources
       - totalCount
+    VersionTriple:
+      type: object
+      description: The release the code was resolved in.
+      nullable: true
+      properties:
+        declaredVersion:
+          type: string
+          nullable: true
+        effectiveDate:
+          type: string
+          nullable: true
+        id:
+          type: string
     WarningItem:
       type: object
       description: "Everything the artifact should change but need not, in the order\

@@ -22,6 +22,45 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /** Hermetic tests for request construction, response parsing, and fail-safe resolution. */
 class TerminologyVersionResolverTest {
 
+  @Test void missingPinsFailInInlineAndBoundRulesWithoutRewritingTheCache() throws Exception {
+    var resolver = resolver("https://terms.example", null, new AtomicReference<>(), 200,
+        "[{\"versionId\":\"retained\"}]");
+    var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+    for (String json : List.of(
+        """
+        {"_valueConstraints":{"ontologies":[{"acronym":"GAZ","version":{"id":"gone"}}]}}
+        """,
+        """
+        {"_valueConstraintRef":{"version":"1.0.0"},"_valueConstraints":{"values":[{"type":"reference",
+          "resolved":{"exclude":[{"type":"intersection","of":[{"type":"branch","sourceAcronym":"GAZ",
+          "version":{"id":"gone"}}]}]}}]}}
+        """)) {
+      var document = mapper.readTree(json);
+      org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+          () -> org.metadatacenter.artifacts.util.TemplateVersionFreezer.freeze(document, resolver));
+      assertEquals(mapper.readTree(json), document);
+      var retained = mapper.readTree(json.replace("gone", "retained"));
+      var copy = retained.deepCopy();
+      org.metadatacenter.artifacts.util.TemplateVersionFreezer.freeze(retained, resolver);
+      assertEquals(copy, retained);
+    }
+  }
+
+  @Test void onlyExactPositiveEvidenceConfirmsCurrentDistribution() {
+    String body = """
+        {"mode":"unversioned","sourceSystem":"bioportal-current","sourceAcronym":"GAZ"}
+        """;
+    var resolver = resolver("https://terms.example", null, new AtomicReference<>(), 200, body);
+    assertTrue(resolver.servesUnversioned("bioportal", "GAZ"));
+    assertTrue(resolver.servesUnversioned("bioportal-current", "GAZ"));
+    org.junit.jupiter.api.Assertions.assertFalse(resolver.servesUnversioned("other", "GAZ"));
+    org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+        () -> resolver.servesUnversioned("bioportal", "HHEARVS"));
+    var offline = resolver("https://terms.example", null, new AtomicReference<>(), 503, body);
+    org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+        () -> offline.servesUnversioned("bioportal", "GAZ"));
+  }
+
   @Test
   void historicalPinsUseContentIdentityWithinTheRequestedOntology() {
     AtomicReference<HttpRequest> seen = new AtomicReference<>();
@@ -30,10 +69,14 @@ class TerminologyVersionResolverTest {
         [{"versionId":"new","version":"display","latest":true},{"versionId":"previous","latest":false}]
         """);
     assertTrue(resolver.hasRelease("MY ONT", "previous"));
-    assertEquals("https://terms.example/api/bioportal/ontologies/MY%20ONT/versions", seen.get().uri().toString());
+    assertEquals("https://terms.example/api/bioportal/ontologies/MY%20ONT/versions?version_id=previous", seen.get().uri().toString());
     assertEquals(Optional.of("Bearer user"), seen.get().headers().firstValue("Authorization"));
     seen.set(null);
+    assertTrue(resolver.hasRelease("MY ONT", "previous"));
+    org.junit.jupiter.api.Assertions.assertNull(seen.get());
     org.junit.jupiter.api.Assertions.assertFalse(resolver.hasRelease("MY ONT", "display"));
+    assertEquals("version_id=display", seen.get().uri().getQuery());
+    seen.set(null);
     org.junit.jupiter.api.Assertions.assertFalse(resolver.hasRelease("MY ONT", "latest"));
     org.junit.jupiter.api.Assertions.assertFalse(resolver.hasRelease("MY ONT", "LATEST"));
     org.junit.jupiter.api.Assertions.assertFalse(resolver.hasRelease("MY ONT", " previous "));
@@ -81,7 +124,7 @@ class TerminologyVersionResolverTest {
     TerminologyVersionResolver pinResolver = resolver("https://terms.example/api", null, seen, 200,
         "[{\"versionId\":\"v-agro\",\"latest\":true}]");
     assertTrue(pinResolver.hasRelease("agroportal", "AGROVOC", "v-agro"));
-    assertEquals("https://terms.example/api/bioportal/ontologies/AGROVOC/versions?source_system=agroportal",
+    assertEquals("https://terms.example/api/bioportal/ontologies/AGROVOC/versions?version_id=v-agro&source_system=agroportal",
         seen.get().uri().toString());
   }
 

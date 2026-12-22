@@ -5,7 +5,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.metadatacenter.cedar.resource.ScratchNeo4j;
+import org.metadatacenter.config.OutboundCallClassConfig;
 import org.metadatacenter.model.CedarResourceType;
+import org.metadatacenter.util.http.HttpTimeouts;
 import org.neo4j.driver.AuthTokens;
 import org.neo4j.driver.GraphDatabase;
 
@@ -14,6 +16,7 @@ import java.util.concurrent.Executors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @Tag("integration")
@@ -31,6 +34,30 @@ class Neo4jArtifactDeletionOutboxTest {
     ScratchNeo4j.clear();
   }
 
+
+  @Test
+  void relayWaitsForTheInitialValueConstraintDeleteButDoesNotDelayGraphCleanup() {
+    var batch = new OutboundCallClassConfig(2_000, 4_000, 90_000, 10, 20);
+    var driver = GraphDatabase.driver(ScratchNeo4j.boltURI(), AuthTokens.none());
+    try (var outbox = new Neo4jArtifactDeletionOutbox(driver, 30_000, batch);
+         var session = driver.session()) {
+      var definition = outbox.prepare("definition", CedarResourceType.VALUE_CONSTRAINT, "\"3\"", "{}", null, false);
+      var ordinary = outbox.prepare("template", CedarResourceType.TEMPLATE, "\"2\"", "{}", null, false);
+      outbox.prepare("graph-only", CedarResourceType.VALUE_CONSTRAINT, "\"1\"", "{}", null, true);
+      assertSame(HttpTimeouts.BATCH, definition.deleteTimeout());
+      assertSame(HttpTimeouts.INTERACTIVE, ordinary.deleteTimeout());
+      var delays = session.run("MATCH (e:CedarArtifactDeletionOutbox) RETURN e.resourceId AS id, "
+          + "e.nextAttemptAt - e.createdAt AS delay ORDER BY id").list(r -> r.get("delay").asLong());
+      assertEquals(List.of(126_000L, 30_000L, 30_000L), delays);
+
+      // Advance each job by the same amount without a wall-clock sleep.
+      session.run("MATCH (e:CedarArtifactDeletionOutbox) SET e.nextAttemptAt = e.nextAttemptAt - 35000").consume();
+      assertEquals(List.of("graph-only", "template"),
+          outbox.pending(10).stream().map(ArtifactDeletionJob::resourceId).sorted().toList());
+      session.run("MATCH (e:CedarArtifactDeletionOutbox) SET e.nextAttemptAt = e.nextAttemptAt - 100000").consume();
+      assertEquals(3, outbox.pending(10).size());
+    }
+  }
 
   @Test
   void deletionSurvivesRestartAndRetainsEachCompletedStage() {

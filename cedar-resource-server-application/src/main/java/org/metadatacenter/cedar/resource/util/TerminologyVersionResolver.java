@@ -16,22 +16,16 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 
 /**
  * A {@link ControlledTermVersionFreezer.VersionResolver} that calls the terminology server's
  * resolve-current endpoints so {@link org.metadatacenter.artifacts.util.TemplateVersionFreezer} can
  * pin a template's controlled-term constraints at publish time.
  *
- * <b>Fail-safe by design.</b> Any non-200 response, timeout, or parse/network error yields empty, so
- * freeze-on-publish can never block or break a publish. So does an answer whose {@code id} is missing,
- * not a string, empty or blank. A published template cannot be changed, and readers refuse a pin with
- * an empty id, so stamping one would leave the template unreadable. When the terminology local store
- * is off (the production default), resolve-current returns 404 and nothing is pinned — the published
- * artifact is unchanged.
+ * Failed lookups are counted so the publication command can refuse an incomplete freeze.
+ * Unversioned service requires an explicit matching response. Existing pins are checked independently.
  */
 public class TerminologyVersionResolver implements ControlledTermVersionFreezer.VersionResolver {
 
@@ -41,7 +35,45 @@ public class TerminologyVersionResolver implements ControlledTermVersionFreezer.
   private final @Nullable String authorization; // the publishing user's Authorization header (or null)
   private final RequestSender sender;
   private int skippedResolutionCount;
-  private final Map<String, Set<String>> releaseIds = new HashMap<>();
+  private final Map<String, Boolean> confirmed = new HashMap<>();
+
+  @Override
+  public boolean servesUnversioned(String system, String acronym) {
+    if (!ControlledTermVersionFreezer.reviewedSource(system, acronym)) return false;
+    return confirmed.computeIfAbsent(system + ":" + acronym, ignored -> {
+      try {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(base + "versions/current?source_acronym="
+            + enc(acronym) + sourceSystemParam(system))).timeout(Duration.ofSeconds(3)).GET();
+        if (authorization != null) request.header("Authorization", authorization);
+        HttpResponse<String> result = sender.send(request.build());
+        if (result.statusCode() == 200) {
+          JsonNode body = MAPPER.readTree(result.body());
+          if (body != null && body.isObject() && !body.has("id")
+              && "unversioned".equals(body.path("mode").textValue())
+              && ControlledTermVersionFreezer.CURRENT_SOURCE.equals(body.path("sourceSystem").textValue())
+              && acronym.equals(body.path("sourceAcronym").textValue())) return true;
+          if (body != null && body.path("id").isTextual() && !body.path("id").asText().isBlank()
+              && isDefaultSystem(normalizeSystem(system))) return false;
+        }
+      } catch (InterruptedException interrupted) {
+        Thread.currentThread().interrupt();
+      } catch (Exception failure) {
+        throw new IllegalStateException("Cannot check distribution for " + acronym, failure);
+      }
+      skippedResolutionCount++;
+      throw new IllegalStateException("No confirmed distribution for " + acronym);
+    });
+  }
+
+  @Override
+  public void verifyExistingPin(String system, String acronym, String id) {
+    if (ControlledTermVersionFreezer.CURRENT_SOURCE.equals(normalizeSystem(system))
+        || !hasRelease(system, acronym, id))
+      throw new IllegalStateException("Cannot verify pinned release for " + acronym);
+  }
+
+  private record Pin(String system, String acronym, String id) {}
+  private final Map<Pin, Boolean> verifiedPins = new HashMap<>();
 
   @FunctionalInterface
   interface RequestSender {
@@ -94,20 +126,21 @@ public class TerminologyVersionResolver implements ControlledTermVersionFreezer.
   /** Source-explicit release check for {@code (sourceSystem, acronym, versionId)}. */
   public boolean hasRelease(String sourceSystem, String acronym, String versionId) {
     if (acronym == null || acronym.isBlank() || acronym.equals(".") || acronym.equals("..")
-        || versionId == null || versionId.isBlank()) {
+        || versionId == null || versionId.isBlank() || !versionId.equals(versionId.strip())
+        || "latest".equalsIgnoreCase(versionId)) {
       return false;
     }
-    String normalizedSystem = normalizeSystem(sourceSystem);
-    String cacheKey = normalizedSystem + "\0" + acronym;
-    return releaseIds.computeIfAbsent(cacheKey, ignored -> loadReleaseIds(normalizedSystem, acronym))
-        .contains(versionId);
+    Pin pin = new Pin(normalizeSystem(sourceSystem), acronym, versionId);
+    return verifiedPins.computeIfAbsent(pin, this::checkPin);
   }
 
-  private Set<String> loadReleaseIds(String sourceSystem, String acronym) {
-    if (releaseIds.size() >= 128) throw new IllegalStateException("Too many release catalogues");
+  private boolean checkPin(Pin pin) {
+    if (verifiedPins.size() >= 128) throw new IllegalStateException("Too many release lookups");
     try {
-      String segment = enc(acronym).replace("+", "%20");
-      String query = isDefaultSystem(sourceSystem) ? "" : "?source_system=" + enc(sourceSystem);
+      // The picker lists one extraction per publisher release. Older saved IDs require
+      // an exact check against the same source, even after a newer extraction is installed.
+      String segment = enc(pin.acronym()).replace("+", "%20");
+      String query = "?version_id=" + enc(pin.id()) + sourceSystemParam(pin.system());
       HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(base + "bioportal/ontologies/" + segment
           + "/versions" + query)).timeout(Duration.ofSeconds(3)).GET();
       if (authorization != null) request.header("Authorization", authorization);
@@ -116,13 +149,13 @@ public class TerminologyVersionResolver implements ControlledTermVersionFreezer.
       JsonNode versions = MAPPER.readTree(response.body());
       if (versions == null || !versions.isArray() || versions.isEmpty())
         throw new IllegalStateException("Missing release catalogue");
-      Set<String> ids = new HashSet<>();
+      boolean matched = false;
       for (JsonNode version : versions) {
         JsonNode id = version.path("versionId");
         if (!id.isTextual() || id.asText().isBlank()) throw new IllegalStateException("Invalid release identity");
-        ids.add(id.asText());
+        if (pin.id().equals(id.asText())) matched = true;
       }
-      return Set.copyOf(ids);
+      return matched;
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
       throw new IllegalStateException("Release lookup interrupted", e);
@@ -150,7 +183,8 @@ public class TerminologyVersionResolver implements ControlledTermVersionFreezer.
       }
       JsonNode triple = MAPPER.readTree(response.body());
       JsonNode id = triple.get("id");
-      if (id == null || !id.isTextual() || id.asText().isBlank()) {
+      if (id == null || !id.isTextual() || id.asText().isBlank() || "latest".equalsIgnoreCase(id.asText())
+          || !id.asText().equals(id.asText().strip()) || "unversioned".equals(triple.path("mode").textValue())) {
         skippedResolutionCount++;
         return Optional.empty();
       }
@@ -158,7 +192,7 @@ public class TerminologyVersionResolver implements ControlledTermVersionFreezer.
           text(triple, "effectiveDate"), text(triple, "declaredVersion")));
     } catch (Exception failSafe) {
       skippedResolutionCount++;
-      return Optional.empty(); // never block or break publish
+      return Optional.empty();
     }
   }
 

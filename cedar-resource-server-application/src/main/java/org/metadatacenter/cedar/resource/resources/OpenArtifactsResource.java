@@ -99,7 +99,7 @@ public class OpenArtifactsResource extends CedarMicroserviceResource {
   @GET @Timed @Path("/value-constraints/{id}")
   @Operation(summary = "Read an open value constraint anonymously", description = "User credentials never broaden access.")
   @ApiResponse(responseCode = "200", description = "The open artifact as JSON",
-      content = @Content(schema = @Schema(implementation = org.metadatacenter.util.artifact.ValueConstraintDocument.class)))
+      content = @Content(schema = @Schema(ref = "#/components/schemas/StoredValueConstraint")))
   public Response valueConstraint(@PathParam(PP_ID) String id) throws CedarException {
     return readOpen(id, CedarResourceType.VALUE_CONSTRAINT);
   }
@@ -107,7 +107,7 @@ public class OpenArtifactsResource extends CedarMicroserviceResource {
   @GET @Timed @Path("/value-constraints/{id}/download")
   @Operation(summary = "Download an open value constraint anonymously", description = "User credentials never broaden access.")
   @ApiResponse(responseCode = "200", description = "The open artifact as JSON",
-      content = @Content(schema = @Schema(implementation = org.metadatacenter.util.artifact.ValueConstraintDocument.class)))
+      content = @Content(schema = @Schema(ref = "#/components/schemas/StoredValueConstraint")))
   public Response downloadValueConstraint(@PathParam(PP_ID) String id) throws CedarException {
     Response result = valueConstraint(id);
     if (result.getStatus() != 200) return result;
