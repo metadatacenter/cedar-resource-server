@@ -18241,7 +18241,7 @@
       },
       "User" : {
         "type" : "object",
-        "description" : "A CEDAR user.",
+        "description" : "A CEDAR user as the users listing shows it, without an email address.",
         "properties" : {
           "@id" : {
             "type" : "string",
@@ -18251,10 +18251,6 @@
             "type" : "integer",
             "format" : "int64",
             "description" : "Creation time as Unix timestamp."
-          },
-          "email" : {
-            "type" : "string",
-            "description" : "Email."
           },
           "firstName" : {
             "type" : "string",

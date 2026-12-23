@@ -208,6 +208,19 @@ public class FoldersResourceTest {
   }
 
   @Test
+  public void neitherTheUserListingNorASearchReturnsAnEmailAddress() throws Exception {
+    for (String path : List.of("/users", "/users?q=e")) {
+      String body = request("GET", path, null, authHeaderUser1).body();
+      JsonNode users = JsonMapper.STRICT_MAPPER.readTree(body).path("users");
+      Assertions.assertTrue(users.size() > 0, body);
+      for (JsonNode user : users) {
+        Assertions.assertFalse(user.has("email"), user.toString());
+        Assertions.assertTrue(user.has("@id") && user.has("schema:name"), user.toString());
+      }
+    }
+  }
+
+  @Test
   public void aUserSearchCarriesItsTextToEveryPageAndOrdersByName() throws Exception {
     List<String> names = new ArrayList<>();
     String query = "q=e&limit=1";
