@@ -16613,12 +16613,12 @@
         "properties" : {
           "additionalInfo" : {
             "type" : "object",
-            "additionalProperties" : {
-              "type" : "object"
-            }
+            "additionalProperties" : true,
+            "description" : "Additional diagnostic key-value pairs for the validation finding."
           },
           "location" : {
-            "type" : "string"
+            "type" : "string",
+            "nullable" : true
           },
           "message" : {
             "type" : "string"
