@@ -53,6 +53,7 @@ import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.core.HttpHeaders;
 import org.metadatacenter.constant.HttpConstants;
 import org.metadatacenter.model.CedarResourceType;
+import org.metadatacenter.model.ModelNodeNames;
 import org.metadatacenter.util.artifact.ArtifactYamlTranscoder;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
@@ -431,6 +432,19 @@ public class CommandGenericResource extends AbstractResourceServerResource {
       } else {
         bodyForArtifactServer = artifactRequestBodyAsJson(requestBody, kind,
             kind == CedarResourceType.INSTANCE ? templateResolverFor(c) : null);
+        if (kind == CedarResourceType.INSTANCE) {
+          JsonNode payload = readTreeOrMissing(bodyForArtifactServer);
+          boolean composite = payload.isObject() && !payload.has("@context")
+              && !payload.has(ModelNodeNames.SCHEMA_IS_BASED_ON)
+              && (payload.has("instance") || payload.has("schema"));
+          if (!(composite && payload.hasNonNull("schema"))) {
+            JsonNode instanceObject = composite ? payload.path("instance") : payload;
+            JsonNode isBasedOnNode = instanceObject.path(ModelNodeNames.SCHEMA_IS_BASED_ON);
+            if (isBasedOnNode.isTextual()) {
+              requireReadableBasedOnTemplate(c, isBasedOnNode.asText());
+            }
+          }
+        }
       }
     } catch (SchemaBindingWrite.Refusal refusal) {
       return refusal.response;

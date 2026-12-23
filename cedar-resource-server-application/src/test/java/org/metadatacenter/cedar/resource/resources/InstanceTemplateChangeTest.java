@@ -109,10 +109,24 @@ public class InstanceTemplateChangeTest {
     CedarRequestContext userContext = CedarRequestContextFactory.fromUser(TestAuthUtil.getTestUser1(cedarConfig));
     folderSession = CedarDataServices.getInstance().getFolderServiceSession(userContext);
     homeFolderId = folderSession.findHomeFolderOf().getResourceId();
-    firstTemplateId = URI.create(
-        cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.TEMPLATE));
-    secondTemplateId = URI.create(
-        cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.TEMPLATE));
+    firstTemplateId = URI.create(registerTemplate(cedarConfig, "First host template"));
+    secondTemplateId = URI.create(registerTemplate(cedarConfig, "Second host template"));
+  }
+
+  private static String registerTemplate(CedarConfig cedarConfig, String name) {
+    org.metadatacenter.model.folderserver.basic.FolderServerTemplate template =
+        new org.metadatacenter.model.folderserver.basic.FolderServerTemplate();
+    template.setId(cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.TEMPLATE));
+    template.setName(name);
+    template.setDescription(name);
+    template.setVersion("0.0.1");
+    template.setPublicationStatus(org.metadatacenter.model.BiboStatus.DRAFT.getValue());
+    template.setLatestVersion(true);
+    template.setLatestDraftVersion(true);
+    template.setLatestPublishedVersion(false);
+    FolderServerArtifact created = folderSession.createResourceAsChildOfId(template, homeFolderId);
+    Assertions.assertNotNull(created, "host template should be registered in graph");
+    return created.getId();
   }
 
   @AfterAll

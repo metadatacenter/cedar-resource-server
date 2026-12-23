@@ -422,7 +422,7 @@ public class CommandFileSystemResourceTest {
   @Order(9)
   public void authenticatedCreatesReachArtifactGraphAndIndexServices() throws Exception {
     JsonArtifactRenderer renderer = new JsonArtifactRenderer();
-    URI templateId = URI.create("https://repo.metadatacenter.org/templates/write-path-fixture");
+    URI templateId = URI.create(sourceArtifact.getId());
     Map<String, ObjectNode> artifacts = Map.of(
         "/templates", renderer.renderTemplateSchemaArtifact(
             TemplateSchemaArtifact.builder().withName("Created template").build()),

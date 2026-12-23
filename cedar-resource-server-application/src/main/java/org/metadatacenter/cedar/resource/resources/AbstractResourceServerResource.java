@@ -658,6 +658,13 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
           .build();
     }
 
+    if (resourceType == CedarResourceType.INSTANCE) {
+      JsonNode isBasedOnNode = readTreeOrMissing(content).path(ModelNodeNames.SCHEMA_IS_BASED_ON);
+      if (isBasedOnNode.isTextual()) {
+        requireReadableBasedOnTemplate(context, isBasedOnNode.asText());
+      }
+    }
+
     AtomicReference<Undo> undo = new AtomicReference<>();
     try {
       return describeUndo(createThenRegister(context, resourceType, artifactId, content, fid, undo), undo.get());
@@ -1137,12 +1144,47 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
   }
 
   /**
+   * Verifies that the caller may read the template an instance references via {@code schema:isBasedOn}.
+   * Without this check, {@link #templateResolverFor} and the artifact server's validation and creation
+   * endpoints would read a private template directly from storage using the internal service key,
+   * leaking its field structure and allowing cross-tenant instantiation.
+   */
+  protected void requireReadableBasedOnTemplate(CedarRequestContext context, @Nullable String templateRef)
+      throws CedarException {
+    if (templateRef == null || templateRef.isBlank()) {
+      return;
+    }
+    CedarTemplateId templateId = CedarTemplateId.build(templateRef);
+    ResourcePermissionServiceSession permissionSession = dataServices.getResourcePermissionServiceSession(context);
+    if (permissionSession.userHasCapability(templateId, ResourceCapability.READ_RESOURCE)) {
+      return;
+    }
+    FolderServiceSession folderSession = dataServices.getFolderServiceSession(context);
+    if (folderSession.findArtifactById(templateId) != null) {
+      throw new CedarPermissionException("You do not have the required capability on the artifact")
+          .errorKey(CedarErrorKey.NO_READ_ACCESS_TO_ARTIFACT)
+          .parameter("requiredCapability", ResourceCapability.READ_RESOURCE)
+          .parameter("resourceId", templateId);
+    }
+    throw new CedarBadRequestException(
+        new CedarErrorPack()
+            .message("The artifact that this instance is based on can not be found.")
+            .parameter(ModelNodeNames.SCHEMA_IS_BASED_ON, templateRef)
+            .errorKey(CedarErrorKey.INVALID_INPUT));
+  }
+
+  /**
    * Reads a template from the artifact server, for completing a YAML instance against it. Returns
    * null when the artifact server does not answer with one, which the transcoder reports as the
    * instance naming a template that can not be found.
    */
   protected ArtifactYamlTranscoder.TemplateResolver templateResolverFor(CedarRequestContext context) {
     return templateIri -> {
+      try {
+        requireReadableBasedOnTemplate(context, templateIri);
+      } catch (CedarException e) {
+        throw new IOException(e);
+      }
       String url = microserviceUrlUtil.getArtifact()
           .getArtifactTypeWithId(CedarResourceType.TEMPLATE, templateIri, Optional.empty());
       try {
@@ -1277,7 +1319,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
   }
 
   /** The JSON tree of a request body, or a missing node when it is not JSON; the write refuses it later. */
-  private static JsonNode readTreeOrMissing(String content) {
+  protected static JsonNode readTreeOrMissing(String content) {
     try {
       JsonNode tree = JsonMapper.STRICT_MAPPER.readTree(content);
       return tree == null ? MissingNode.getInstance() : tree;
@@ -1402,6 +1444,19 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
             .parameter("doiInRequest", doiInRequest)
             .parameter("storedDoi", storedDoi)
             .build();
+      }
+    }
+
+    if (resourceType == CedarResourceType.INSTANCE && !verbatim) {
+      JsonNode isBasedOnNode = readTreeOrMissing(content).path(ModelNodeNames.SCHEMA_IS_BASED_ON);
+      if (isBasedOnNode.isTextual()) {
+        String requestedTemplate = isBasedOnNode.asText();
+        String currentTemplate = (folderServerOldResource instanceof FolderServerInstanceArtifact existing
+            && existing.getIsBasedOn() != null)
+            ? existing.getIsBasedOn().getId() : null;
+        if (!Objects.equals(currentTemplate, requestedTemplate)) {
+          requireReadableBasedOnTemplate(context, requestedTemplate);
+        }
       }
     }
 
