@@ -29,7 +29,6 @@ import org.metadatacenter.error.CedarErrorPack;
 import org.metadatacenter.exception.CedarBadRequestException;
 import org.metadatacenter.exception.CedarException;
 import org.metadatacenter.id.CedarTypedSchemaArtifactId;
-import org.metadatacenter.id.CedarUntypedSchemaArtifactId;
 import org.metadatacenter.model.request.inclusionsubgraph.InclusionSubgraphRequest;
 import org.metadatacenter.model.request.inclusionsubgraph.InclusionSubgraphResponse;
 import org.metadatacenter.model.request.inclusionsubgraph.InclusionSubgraphTodoElement;
@@ -107,7 +106,13 @@ public class CommandInclusionSubgraphResource extends AbstractResourceServerReso
           .message("@id not provided for the inclusion subgraph request")
           .build();
     }
-    CedarUntypedSchemaArtifactId aid = CedarUntypedSchemaArtifactId.build(id);
+    CedarTypedSchemaArtifactId aid = CedarResourceTypeUtil.buildTypedArtifactId(id);
+    if (aid == null) {
+      return CedarResponse.badRequest()
+          .errorKey(CedarErrorKey.INVALID_DATA)
+          .message("@id is not a schema artifact id: " + id)
+          .build();
+    }
 
     userMustHaveCapabilityOnArtifact(c, aid, org.metadatacenter.server.security.model.permission.resource.ResourceCapability.READ_RESOURCE);
 
@@ -138,7 +143,13 @@ public class CommandInclusionSubgraphResource extends AbstractResourceServerReso
           .message("@id not provided for the inclusion subgraph request")
           .build();
     }
-    CedarUntypedSchemaArtifactId aid = CedarUntypedSchemaArtifactId.build(id);
+    CedarTypedSchemaArtifactId aid = CedarResourceTypeUtil.buildTypedArtifactId(id);
+    if (aid == null) {
+      return CedarResponse.badRequest()
+          .errorKey(CedarErrorKey.INVALID_DATA)
+          .message("@id is not a schema artifact id: " + id)
+          .build();
+    }
 
     userMustHaveCapabilityOnArtifact(c, aid, org.metadatacenter.server.security.model.permission.resource.ResourceCapability.READ_RESOURCE);
 

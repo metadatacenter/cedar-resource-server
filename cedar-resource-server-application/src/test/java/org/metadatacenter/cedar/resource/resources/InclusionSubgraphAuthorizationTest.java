@@ -160,6 +160,16 @@ public class InclusionSubgraphAuthorizationTest {
     }
   }
 
+  @Test
+  void nonArtifactIdsAreRefusedWithBadRequest() throws Exception {
+    String userBody = "{\"@id\":\"" + user1.getId() + "\"}";
+    for (String path : List.of("/inclusion-subgraphs/query", "/command/update-inclusion-subgraph")) {
+      HttpResponse<String> response = post(path, userBody);
+      Assertions.assertEquals(400, response.statusCode(), path + ": " + response.body());
+      Assertions.assertEquals(400, JsonMapper.STRICT_MAPPER.readTree(response.body()).path("statusCode").asInt());
+    }
+  }
+
   /**
    * The preview must show user 2 only what they may read. The unreadable template still includes the
    * element, so its absence here shows that the permission conditions omit it.
