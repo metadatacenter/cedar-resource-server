@@ -112,7 +112,9 @@ public class CommandGenericResource extends AbstractResourceServerResource {
     try {
       return new JsonLdDocument(resourceNode).asRdf();
     } catch (RdfConversionException e) {
-      throw new CedarProcessingException("Error while converting the instance to RDF", e);
+      throw new CedarBadRequestException(new CedarErrorPack()
+          .errorKey(CedarErrorKey.INVALID_DATA)
+          .message("The request body could not be converted to RDF: " + e.getMessage()));
     }
   }
 
@@ -310,6 +312,10 @@ public class CommandGenericResource extends AbstractResourceServerResource {
       }
 
       JsonNode resourceNode = ValueConstraintCommandBody.json(requestBody);
+      if (resourceNode == null || !resourceNode.isObject()) {
+        throw ValueConstraintCommandBody.refusal(org.metadatacenter.http.CedarResponseStatus.BAD_REQUEST, null, null,
+            "The request body must be a JSON object");
+      }
       if (ValueConstraintCommandBody.isValueConstraint(resourceNode) && resourceNode instanceof ObjectNode definition) {
         return convertValueConstraint(definition, format, compactParam);
       }
