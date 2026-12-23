@@ -9,6 +9,7 @@ import io.dropwizard.testing.ResourceHelpers;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
@@ -17,6 +18,7 @@ import org.metadatacenter.cedar.resource.ClassScopedSearchPermissionServices;
 import org.metadatacenter.cedar.resource.ResourceServerApplication;
 import org.metadatacenter.cedar.resource.ResourceServerConfiguration;
 import org.metadatacenter.cedar.resource.deletion.ArtifactDeletionCompletionService;
+import org.metadatacenter.cedar.resource.version.VersionProjectionService;
 import org.metadatacenter.config.CedarConfig;
 import org.metadatacenter.config.environment.CedarEnvironmentVariableProvider;
 import org.metadatacenter.id.CedarArtifactId;
@@ -27,13 +29,19 @@ import org.metadatacenter.id.CedarUntypedSchemaArtifactId;
 import org.metadatacenter.model.CedarResourceType;
 import org.metadatacenter.model.SystemComponent;
 import org.metadatacenter.model.folderserver.basic.*;
+import org.metadatacenter.rest.context.CedarRequestContext;
 import org.metadatacenter.rest.context.CedarRequestContextFactory;
 import org.metadatacenter.server.FolderServiceSession;
+import org.metadatacenter.server.neo4j.Neo4jConfig;
+import org.metadatacenter.server.neo4j.VersionChainTransaction;
 import org.metadatacenter.server.search.elasticsearch.service.NoOpNodeIndexingService;
 import org.metadatacenter.server.search.util.IndexUtils;
 import org.metadatacenter.util.json.JsonMapper;
 import org.metadatacenter.util.test.EmbeddedCedarNeo4j;
 import org.metadatacenter.util.test.TestAuthUtil;
+import org.neo4j.driver.AuthTokens;
+import org.neo4j.driver.Driver;
+import org.neo4j.driver.GraphDatabase;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -95,6 +103,7 @@ class RecursiveDeletionMatrixTest {
   private static CedarFolderId home;
   private static String authorization;
   private static ArtifactDeletionCompletionService completion;
+  private static VersionProjectionService projections;
   private static final HttpClient client = HttpClient.newHttpClient();
   private static final DropwizardTestSupport<ResourceServerConfiguration> server =
       new DropwizardTestSupport<>(ResourceServerApplication.class, ResourceHelpers.resourceFilePath("test-config.yml"));
@@ -122,6 +131,13 @@ class RecursiveDeletionMatrixTest {
     completion = new ArtifactDeletionCompletionService(config,
         CedarDataServices.getInstance().getNeoUserService(), new NoOpNodeIndexingService(config));
     AbstractResourceServerResource.injectArtifactDeletionCompletionService(completion);
+    // A deletion leaves a version link to whoever holds that artifact's projection. The scheduled
+    // relay can hold it when a deletion ends, and a relay pass here always fails, since it writes to
+    // a search index nothing serves. The link would then still be unwritten when a test reads it.
+    Objects.requireNonNull(AbstractResourceServerResource.versionProjectionService).close();
+    projections = new VersionProjectionService(config, CedarDataServices.getInstance().getNeoUserService(),
+        new NoOpNodeIndexingService(config));
+    AbstractResourceServerResource.injectVersionProjectionService(projections);
     AbstractResourceServerResource.injectServices(new NoOpNodeIndexingService(config),
         new IndexUtils(config).getNodeSearchingService(), ClassScopedSearchPermissionServices.open(config));
   }
@@ -129,6 +145,7 @@ class RecursiveDeletionMatrixTest {
   @AfterAll
   static void stop() {
     completion.close();
+    projections.close();
     server.after();
     artifactServer.stop(0);
     artifactThreads.shutdownNow();
@@ -248,6 +265,47 @@ class RecursiveDeletionMatrixTest {
   }
 
   static Stream<Order> orders() { return Stream.of(Order.values()); }
+
+  /**
+   * The relay, or another request, can hold the projection of the version outside the folder when a
+   * deletion ends. The deletion completes without waiting for it. The job recorded with the graph
+   * change still removes the link once that writer lets go.
+   */
+  @Test
+  void aDeletionLeavesALinkAnotherWriterHoldsToTheRecordedJob() throws Exception {
+    deleted.clear();
+    var root = folder("Held link root ", home);
+    String gone = schemaArtifact(CedarResourceType.TEMPLATE, "a0-", "1.0.0", "published", null, false, root);
+    String kept = schemaArtifact(CedarResourceType.TEMPLATE, "a1-", "1.0.1", "draft", gone, true, home);
+    CedarArtifactId keptId = CedarArtifactId.build(kept, CedarResourceType.TEMPLATE);
+    var neo = Neo4jConfig.fromCedarConfig(config);
+    try (Driver graph = GraphDatabase.driver(neo.getUri(), AuthTokens.basic(neo.getUserName(), neo.getUserPassword()));
+         var session = graph.session()) {
+      session.writeTransaction(tx -> {
+        VersionChainTransaction.lock(tx);
+        VersionChainTransaction.enqueue(tx, kept, false);
+        return tx.run("MATCH (j:CedarVersionProjection {resourceId:$id}) "
+            + "SET j.claim='another writer', j.claimedAt=timestamp()", Map.of("id", kept)).consume();
+      });
+      var reply = call(root, plan(root).path("token").asText());
+      JsonNode outcome = JsonMapper.STRICT_MAPPER.readTree(reply.body());
+      assertEquals("completed", outcome.path("status").asText(), outcome.toString());
+      assertFalse(documents.containsKey(gone));
+      assertNull(folders.findSchemaArtifactById(CedarSchemaArtifactId.build(kept, CedarResourceType.TEMPLATE))
+          .getPreviousVersion());
+      assertEquals(gone, documents.get(kept).body().path("pav:previousVersion").asText(),
+          "the link belongs to the writer that holds it");
+
+      session.run("MATCH (j:CedarVersionProjection {resourceId:$id}) REMOVE j.claim, j.claimedAt",
+          Map.of("id", kept)).consume();
+      CedarRequestContext admin = CedarRequestContextFactory.fromAdminUser(config,
+          CedarDataServices.getInstance().getNeoUserService());
+      assertTrue(projections.complete(kept, new NoOpNodeIndexingService(config), admin));
+      assertFalse(documents.get(kept).body().has("pav:previousVersion"));
+    }
+    folders.deleteResourceById(keptId);
+    documents.remove(kept);
+  }
 
   private static String countKey(CedarResourceType type) {
     return switch (type) {
