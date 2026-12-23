@@ -727,6 +727,12 @@ public class CommandFileSystemResourceTest {
     HttpResponse<String> misspelled = postCommand("move-resource-to-folder", withAMisspelling, "*");
     Assertions.assertEquals(400, misspelled.statusCode(), misspelled.body());
     Assertions.assertTrue(misspelled.body().contains("targetFolderid"), misspelled.body());
+
+    // Moving a folder into itself or into a descendant must be refused with 400 rather than 500.
+    String selfMove = "{\"@id\":\"" + moveDestinationId.getId() + "\","
+        + "\"targetFolderId\":\"" + moveDestinationId.getId() + "\"}";
+    HttpResponse<String> selfResp = postCommand("move-resource-to-folder", selfMove, "*");
+    Assertions.assertEquals(400, selfResp.statusCode(), selfResp.body());
   }
 
   /**

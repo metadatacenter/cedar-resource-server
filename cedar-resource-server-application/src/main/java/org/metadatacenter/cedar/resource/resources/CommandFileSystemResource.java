@@ -504,9 +504,10 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
     c.must(c.user()).have(permissionDelete);
 
     String sourceName;
+    FolderServerFolder sourceFolder = null;
     // Check if the source resource exists
     if (sourceResourceType == CedarResourceType.FOLDER) {
-      FolderServerFolder sourceFolder = folderSession.findFolderById(sourceId.asFolderId());
+      sourceFolder = folderSession.findFolderById(sourceId.asFolderId());
       if (sourceFolder == null) {
         return CedarResponse.badRequest()
             .errorKey(CedarErrorKey.SOURCE_FOLDER_NOT_FOUND)
@@ -535,6 +536,30 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
           .message("The target folder can not be found:" + targetFolderId)
           .parameter("targetFolderId", targetFolderId)
           .build();
+    }
+
+    if (sourceResourceType == CedarResourceType.FOLDER) {
+      if (sourceId.getId().equals(targetFolderId.getId())) {
+        return CedarResponse.badRequest()
+            .errorKey(CedarErrorKey.INVALID_INPUT)
+            .message("A folder cannot be moved into itself")
+            .parameter("@id", sourceId)
+            .parameter("targetFolderId", targetFolderId)
+            .build();
+      }
+      folderSession.addPathAndParentId(sourceFolder);
+      folderSession.addPathAndParentId(targetFolder);
+      String sourcePath = sourceFolder.getPath();
+      String targetPath = targetFolder.getPath();
+      if (sourcePath != null && targetPath != null
+          && (targetPath.equals(sourcePath) || targetPath.startsWith(sourcePath + "/"))) {
+        return CedarResponse.badRequest()
+            .errorKey(CedarErrorKey.INVALID_INPUT)
+            .message("A folder cannot be moved into one of its descendants")
+            .parameter("@id", sourceId)
+            .parameter("targetFolderId", targetFolderId)
+            .build();
+      }
     }
 
     userMustHaveCapabilityOnFolder(c, targetFolderId,
@@ -568,6 +593,28 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
           .build();
     }
     if (moved == null) {
+      if (folderSession.findFolderById(targetFolderId) == null) {
+        return CedarResponse.badRequest()
+            .errorKey(CedarErrorKey.TARGET_FOLDER_NOT_FOUND)
+            .message("The target folder can not be found:" + targetFolderId)
+            .parameter("targetFolderId", targetFolderId)
+            .build();
+      }
+      if (folderSession.findResourceById(sourceId) == null) {
+        return CedarResponse.notFound()
+            .errorKey(CedarErrorKey.SOURCE_RESOURCE_NOT_FOUND)
+            .message("The source resource can not be found:" + sourceId)
+            .parameter("@id", sourceId)
+            .build();
+      }
+      if (sourceResourceType == CedarResourceType.FOLDER) {
+        return CedarResponse.badRequest()
+            .errorKey(CedarErrorKey.INVALID_INPUT)
+            .message("The folder cannot be moved to the requested target folder")
+            .parameter("@id", sourceId)
+            .parameter("targetFolderId", targetFolderId)
+            .build();
+      }
       BackendCallResult<?> backendCallResult = new BackendCallResult<>();
       backendCallResult.addError(CedarErrorType.SERVER_ERROR)
           .errorKey(CedarErrorKey.NODE_NOT_MOVED)
