@@ -538,7 +538,7 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
           .build();
     }
 
-    if (sourceResourceType == CedarResourceType.FOLDER) {
+    if (sourceFolder != null) {
       if (sourceId.getId().equals(targetFolderId.getId())) {
         return CedarResponse.badRequest()
             .errorKey(CedarErrorKey.INVALID_INPUT)
