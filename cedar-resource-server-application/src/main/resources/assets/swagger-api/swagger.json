@@ -1482,7 +1482,7 @@
     },
     "/command/attach-categories" : {
       "post" : {
-        "description" : "Attach a list of existing categories to an existing artifact. The user must have the updateResource capability on the artifact and the attachCategory capability on every category. Authorization is completed before any category is attached.",
+        "description" : "Attach a list of existing categories to an existing artifact. The user must have the updateResource capability on the artifact and the attachCategory capability on every category. Authorization is completed before any category is attached. An artifact can carry a category together with its subcategories. The root category cannot be attached.",
         "operationId" : "attachCategoriesToArtifact",
         "requestBody" : {
           "content" : {
@@ -1554,7 +1554,7 @@
                 }
               }
             },
-            "description" : "Category already attached or conflicts with an attached subcategory"
+            "description" : "Category already attached"
           },
           "415" : {
             "content" : {

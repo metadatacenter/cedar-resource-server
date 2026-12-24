@@ -28,8 +28,8 @@ import org.metadatacenter.model.folderserver.currentuserpermissions.FolderServer
 import org.metadatacenter.rest.assertion.noun.CedarInPlaceParameter;
 import org.metadatacenter.rest.assertion.noun.CedarParameter;
 import org.metadatacenter.rest.context.CedarRequestContext;
+import org.metadatacenter.server.CategoryAttachmentException;
 import org.metadatacenter.server.CategoryPermissionServiceSession;
-import org.metadatacenter.server.CategoryHierarchyConflictException;
 import org.metadatacenter.server.CategoryServiceSession;
 import org.metadatacenter.server.FolderServiceSession;
 import org.metadatacenter.server.RevisionConflictException;
@@ -170,7 +170,8 @@ public class CommandCategoriesResource extends AbstractResourceServerResource {
   @Timed
   @Path("/attach-categories")
   @Operation(summary = "Attach multiple categories to an artifact", description = "Attach a list of existing categories to an existing artifact. The user must have the updateResource capability on "
-          + "the artifact and the attachCategory capability on every category. Authorization is completed before any category is attached.",
+          + "the artifact and the attachCategory capability on every category. Authorization is completed before any category is attached. "
+          + "An artifact can carry a category together with its subcategories. The root category cannot be attached.",
       tags = {"Command", "Categories", "Category Operations"})
   @RequestBody(description = "Parameters of the attach operation", required = true, content = @Content(schema = @Schema(implementation = org.metadatacenter.cedar.resource.resources.swaggermodel.CategoryAttachListRequest.class)))
   @ApiResponses({
@@ -180,7 +181,7 @@ public class CommandCategoriesResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
       @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
-      @ApiResponse(responseCode = "409", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Category already attached or conflicts with an attached subcategory"),
+      @ApiResponse(responseCode = "409", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Category already attached"),
       @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
@@ -229,27 +230,20 @@ public class CommandCategoriesResource extends AbstractResourceServerResource {
     boolean changed;
     try {
       changed = categorySession.attachCategoriesToArtifact(categoryIds, aid);
-    } catch (CategoryHierarchyConflictException e) {
+    } catch (CategoryAttachmentException e) {
       return switch (e.getReason()) {
         case ROOT_CATEGORY -> CedarResponse.badRequest()
             .errorKey(CedarErrorKey.UNABLE_TO_ATTACH_CATEGORY)
             .message(e.getMessage())
             .parameter("categoryId", e.getCategoryId())
             .build();
-        case DUPLICATE_IN_REQUEST, HIERARCHY_CONFLICT_IN_REQUEST -> CedarResponse.badRequest()
+        case DUPLICATE_IN_REQUEST -> CedarResponse.badRequest()
             .errorKey(CedarErrorKey.CATEGORY_HIERARCHY_CONFLICT)
             .message(e.getMessage())
             .parameter("categoryId", e.getCategoryId())
-            .parameter("conflictingCategoryId", e.getConflictingCategoryId())
             .build();
-        case ALREADY_ATTACHED, ANCESTOR_OF_ATTACHED -> CedarResponse.conflict()
+        case ALREADY_ATTACHED -> CedarResponse.conflict()
             .errorKey(CedarErrorKey.CATEGORY_HIERARCHY_CONFLICT)
-            .message(e.getMessage())
-            .parameter("categoryId", e.getCategoryId())
-            .parameter("conflictingCategoryId", e.getConflictingCategoryId())
-            .build();
-        case DETACH_PERMISSION_REQUIRED -> CedarResponse.forbidden()
-            .errorKey(CedarErrorKey.NO_WRITE_ACCESS_TO_CATEGORY)
             .message(e.getMessage())
             .parameter("categoryId", e.getCategoryId())
             .build();
