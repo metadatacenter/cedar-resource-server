@@ -27,9 +27,6 @@ public class CategoryCreateRequest {
   @Schema(name = "schema:identifier", description = "Identifier, used for identifying this object in outside-to-CEDAR systems.")
   private @Nullable String identifier;
 
-  @Schema(name = "attachable", description = "Whether this category can be attached directly to artifacts. Defaults to true on create.")
-  private @Nullable Boolean attachable;
-
   public @Nullable String getName() {
     return name;
   }
@@ -60,13 +57,5 @@ public class CategoryCreateRequest {
 
   public void setIdentifier(String identifier) {
     this.identifier = identifier;
-  }
-
-  public @Nullable Boolean getAttachable() {
-    return attachable;
-  }
-
-  public void setAttachable(@Nullable Boolean attachable) {
-    this.attachable = attachable;
   }
 }

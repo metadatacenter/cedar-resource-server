@@ -31,7 +31,6 @@ import org.metadatacenter.rest.context.CedarRequestContext;
 import org.metadatacenter.server.CategoryPermissionServiceSession;
 import org.metadatacenter.server.CategoryHierarchyConflictException;
 import org.metadatacenter.server.CategoryServiceSession;
-import org.metadatacenter.model.folderserver.basic.FolderServerCategory;
 import org.metadatacenter.server.FolderServiceSession;
 import org.metadatacenter.server.RevisionConflictException;
 import org.metadatacenter.server.VersionedCategoryPermissions;
@@ -223,20 +222,6 @@ public class CommandCategoriesResource extends AbstractResourceServerResource {
       CedarParameter categoryIdParam = new CedarInPlaceParameter("categoryId", categoryId);
       c.must(categoryIdParam).be(NonEmpty);
       CedarCategoryId ccid = CedarCategoryId.build(categoryId);
-      FolderServerCategory category = categorySession.getCategoryById(ccid);
-      if (category != null && category.getParentCategoryId() != null && !category.isAttachable()) {
-        // Check that the user would at least have Classifier/detach authority before revealing
-        // state, or return 400 when an authorized classifier/admin attempts to attach a grouping
-        // or retired category.
-        if (dataServices.getCategoryPermissionServiceSession(c)
-            .userHasCapability(ccid, CategoryCapability.DETACH_CATEGORY)) {
-          return CedarResponse.badRequest()
-              .errorKey(CedarErrorKey.CATEGORY_NOT_ATTACHABLE)
-              .message("Category \"" + category.getName() + "\" cannot be attached to artifacts")
-              .parameter("categoryId", ccid.getId())
-              .build();
-        }
-      }
       userMustHaveCategoryCapability(c, ccid, CategoryCapability.ATTACH_CATEGORY);
       categoryIds.add(ccid);
     }
@@ -246,8 +231,8 @@ public class CommandCategoriesResource extends AbstractResourceServerResource {
       changed = categorySession.attachCategoriesToArtifact(categoryIds, aid);
     } catch (CategoryHierarchyConflictException e) {
       return switch (e.getReason()) {
-        case NOT_ATTACHABLE -> CedarResponse.badRequest()
-            .errorKey(CedarErrorKey.CATEGORY_NOT_ATTACHABLE)
+        case ROOT_CATEGORY -> CedarResponse.badRequest()
+            .errorKey(CedarErrorKey.UNABLE_TO_ATTACH_CATEGORY)
             .message(e.getMessage())
             .parameter("categoryId", e.getCategoryId())
             .build();

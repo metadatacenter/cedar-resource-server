@@ -319,61 +319,6 @@ public class CategoriesResourceTest {
   }
 
   @Test
-  public void groupingAndRetiredCategoriesRejectNewAttachmentsWhileKeepingExistingAndDetach() throws Exception {
-    String stem = "Attachable " + UUID.randomUUID();
-    String groupingBody = JsonMapper.STRICT_MAPPER.writeValueAsString(Map.of(
-        "schema:name", stem + " Group",
-        "schema:description", "Groups children only",
-        "parentCategoryId", rootCategoryId,
-        "attachable", false));
-    JsonNode grouping = read(write("POST", "/categories", groupingBody, authHeaderAdmin, null), 201);
-    String groupId = grouping.get("@id").asText();
-    Assertions.assertFalse(grouping.get("attachable").asBoolean());
-    Assertions.assertFalse(capabilitiesFor(groupId, authHeaderAdmin).contains("attachCategory"));
-
-    String leaf = read(write("POST", "/categories", body(stem + " Leaf", groupId), authHeaderAdmin, null), 201).get("@id").asText();
-    JsonNode leafDetails = read(get("/categories/" + encode(leaf), authHeaderAdmin), 200);
-    Assertions.assertTrue(leafDetails.get("attachable").asBoolean());
-
-    String doc = template(user1Context);
-    // Grouping category cannot be attached even by admin.
-    HttpResponse<String> groupAttach = write("POST", "/command/attach-categories",
-        JsonMapper.STRICT_MAPPER.writeValueAsString(Map.of("artifactId", doc, "categoryIds", List.of(groupId))),
-        authHeaderAdmin, null);
-    Assertions.assertEquals(400, groupAttach.statusCode(), groupAttach.body());
-    Assertions.assertEquals("categoryNotAttachable",
-        JsonMapper.STRICT_MAPPER.readTree(groupAttach.body()).get("errorKey").asText());
-
-    // Attach leaf, then retire it (attachable=false) while in use: allowed, existing remains, new attach rejected, detach still works.
-    read(write("POST", "/command/attach-categories",
-        JsonMapper.STRICT_MAPPER.writeValueAsString(Map.of("artifactId", doc, "categoryIds", List.of(leaf))),
-        authHeaderAdmin, null), 200);
-    String leafEtag = get("/categories/" + encode(leaf), authHeaderAdmin).headers().firstValue("ETag").orElseThrow();
-    HttpResponse<String> retired = CLIENT.send(HttpRequest.newBuilder()
-        .uri(URI.create("http://localhost:" + SERVER.getLocalPort() + "/categories/" + encode(leaf)))
-        .header("Authorization", authHeaderAdmin)
-        .header("Content-Type", "application/merge-patch+json")
-        .header("If-Match", leafEtag)
-        .method("PATCH", HttpRequest.BodyPublishers.ofString("{\"attachable\":false}")).build(),
-        HttpResponse.BodyHandlers.ofString());
-    Assertions.assertEquals(200, retired.statusCode(), retired.body());
-    Assertions.assertFalse(JsonMapper.STRICT_MAPPER.readTree(retired.body()).get("attachable").asBoolean());
-    Assertions.assertTrue(capabilitiesFor(leaf, authHeaderAdmin).contains("detachCategory"));
-    Assertions.assertFalse(capabilitiesFor(leaf, authHeaderAdmin).contains("attachCategory"));
-
-    String otherDoc = template(user1Context);
-    HttpResponse<String> afterRetire = write("POST", "/command/attach-categories",
-        JsonMapper.STRICT_MAPPER.writeValueAsString(Map.of("artifactId", otherDoc, "categoryIds", List.of(leaf))),
-        authHeaderAdmin, null);
-    Assertions.assertEquals(400, afterRetire.statusCode(), afterRetire.body());
-
-    // Detaching the retired category from the first artifact still succeeds.
-    read(write("POST", "/command/detach-categories",
-        JsonMapper.STRICT_MAPPER.writeValueAsString(Map.of("artifactId", doc, "categoryIds", List.of(leaf))),
-        authHeaderAdmin, null), 200);
-  }
-
-  @Test
   public void attachingAChildReplacesItsAttachedParentAndRefusesParentOrDuplicate() throws Exception {
     String stem = "Hierarchy " + UUID.randomUUID();
     String parent = ownCategory(stem + " Parent");
@@ -414,14 +359,6 @@ public class CategoriesResourceTest {
     Assertions.assertEquals(409, anc.statusCode(), anc.body());
     Assertions.assertEquals("categoryHierarchyConflict",
         JsonMapper.STRICT_MAPPER.readTree(anc.body()).get("errorKey").asText());
-  }
-
-  private static List<String> capabilitiesFor(String id, String auth) throws Exception {
-    JsonNode node = find(read(get("/categories/tree", auth), 200), id);
-    Assertions.assertNotNull(node, id + " is in the tree");
-    List<String> capabilities = new ArrayList<>();
-    node.path("currentUserPermissions").path("capabilities").forEach(c -> capabilities.add(c.asText()));
-    return capabilities.stream().sorted().toList();
   }
 
   /** What the second user may do with a category, as the tree states it. */
