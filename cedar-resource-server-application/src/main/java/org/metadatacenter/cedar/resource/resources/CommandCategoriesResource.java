@@ -238,12 +238,12 @@ public class CommandCategoriesResource extends AbstractResourceServerResource {
             .parameter("categoryId", e.getCategoryId())
             .build();
         case DUPLICATE_IN_REQUEST -> CedarResponse.badRequest()
-            .errorKey(CedarErrorKey.CATEGORY_HIERARCHY_CONFLICT)
+            .errorKey(CedarErrorKey.CATEGORY_ALREADY_ATTACHED)
             .message(e.getMessage())
             .parameter("categoryId", e.getCategoryId())
             .build();
         case ALREADY_ATTACHED -> CedarResponse.conflict()
-            .errorKey(CedarErrorKey.CATEGORY_HIERARCHY_CONFLICT)
+            .errorKey(CedarErrorKey.CATEGORY_ALREADY_ATTACHED)
             .message(e.getMessage())
             .parameter("categoryId", e.getCategoryId())
             .build();

@@ -348,12 +348,12 @@ public class CategoriesResourceTest {
     String doc = template(user1Context);
 
     JsonNode repeated = read(attachAll(doc, category, category), 400);
-    Assertions.assertEquals("categoryHierarchyConflict", repeated.get("errorKey").asText());
+    Assertions.assertEquals("categoryAlreadyAttached", repeated.get("errorKey").asText());
     Assertions.assertEquals(Set.of(), attachedTo(doc));
 
     read(attachAll(doc, category), 200);
     JsonNode again = read(attachAll(doc, category), 409);
-    Assertions.assertEquals("categoryHierarchyConflict", again.get("errorKey").asText());
+    Assertions.assertEquals("categoryAlreadyAttached", again.get("errorKey").asText());
     Assertions.assertEquals(Set.of(category), attachedTo(doc));
   }
 

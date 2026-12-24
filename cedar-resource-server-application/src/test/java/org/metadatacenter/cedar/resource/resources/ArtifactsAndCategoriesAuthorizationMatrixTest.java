@@ -661,7 +661,7 @@ public class ArtifactsAndCategoriesAuthorizationMatrixTest {
 
     HttpResponse<String> again = request("POST", "/command/attach-categories", attachBody, actors.get(OWNER));
     Assertions.assertEquals(409, again.statusCode(), again.body());
-    Assertions.assertEquals("categoryHierarchyConflict",
+    Assertions.assertEquals("categoryAlreadyAttached",
         JsonMapper.STRICT_MAPPER.readTree(again.body()).get("errorKey").asText());
     Assertions.assertEquals(1, categories.getAttachedCategoryIds(artifactId).stream()
         .filter(single.getResourceId()::equals).count(), "a second attach must not duplicate the attachment");
