@@ -158,13 +158,15 @@ final class SchemaBindingWrite implements ValueConstraintResolver {
 
   /** Every field occurrence, keyed by the path the library uses for it. */
   private static void collectOccurrences(SchemaArtifact artifact, String path, Map<String, FieldSchemaArtifact> into) {
-    if (artifact instanceof FieldSchemaArtifact field) {
-      into.put(path, field);
-    } else if (artifact instanceof ParentSchemaArtifact parent) {
-      for (Map.Entry<String, ChildSchemaArtifact> child : parent.getChildSchemas().entrySet()) {
-        collectOccurrences(child.getValue(),
-            path + "children/" + child.getKey().replace("~", "~0").replace("/", "~1") + "/", into);
+    switch (artifact) {
+      case FieldSchemaArtifact field -> into.put(path, field);
+      case ParentSchemaArtifact parent -> {
+        for (Map.Entry<String, ChildSchemaArtifact> child : parent.getChildSchemas().entrySet()) {
+          collectOccurrences(child.getValue(),
+              path + "children/" + child.getKey().replace("~", "~0").replace("/", "~1") + "/", into);
+        }
       }
+      default -> { }
     }
   }
 
