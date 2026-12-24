@@ -22,6 +22,8 @@ import org.metadatacenter.util.artifact.ArtifactDocument;
 import org.metadatacenter.cedar.resource.model.KeycloakLoginEvent;
 import org.metadatacenter.cedar.resource.security.AdminCommand;
 import org.metadatacenter.config.CedarConfig;
+import org.metadatacenter.error.CedarErrorPack;
+import org.metadatacenter.exception.CedarBadRequestException;
 import org.metadatacenter.exception.CedarException;
 import org.metadatacenter.exception.CedarProcessingException;
 import org.metadatacenter.model.folderserver.basic.FolderServerFolder;
@@ -39,7 +41,9 @@ import org.metadatacenter.server.security.model.user.CedarUserExtract;
 import org.metadatacenter.server.security.util.CedarUserUtil;
 import org.metadatacenter.server.service.UserService;
 import org.metadatacenter.util.http.ProxyUtil;
+import org.metadatacenter.util.CedarUserNameUtil;
 import org.metadatacenter.util.http.ArtifactServiceClient;
+import org.metadatacenter.util.http.CedarResponse;
 import org.metadatacenter.util.json.JsonMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -53,6 +57,7 @@ import jakarta.ws.rs.Consumes;
 import jakarta.ws.rs.core.HttpHeaders;
 import org.metadatacenter.constant.HttpConstants;
 import org.metadatacenter.model.CedarResourceType;
+import org.metadatacenter.model.ModelNodeNames;
 import org.metadatacenter.util.artifact.ArtifactYamlTranscoder;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
@@ -107,7 +112,9 @@ public class CommandGenericResource extends AbstractResourceServerResource {
     try {
       return new JsonLdDocument(resourceNode).asRdf();
     } catch (RdfConversionException e) {
-      throw new CedarProcessingException("Error while converting the instance to RDF", e);
+      throw new CedarBadRequestException(new CedarErrorPack()
+          .errorKey(CedarErrorKey.INVALID_DATA)
+          .message("The request body could not be converted to RDF: " + e.getMessage()));
     }
   }
 
@@ -118,24 +125,67 @@ public class CommandGenericResource extends AbstractResourceServerResource {
     AdminCommand.AUTH_USER_CALLBACK.enforce(adminContext);
 
     JsonNode jsonBody = adminContext.request().getRequestBody().mustHaveOnly("event", "eventUser").asJson();
+    if (jsonBody == null || !jsonBody.isObject()) {
+      return CedarResponse.badRequest()
+          .errorKey(CedarErrorKey.INVALID_DATA)
+          .message("The request body must be a JSON object")
+          .build();
+    }
 
-    if (jsonBody != null) {
+    JsonNode eventNode = jsonBody.get("event");
+    JsonNode eventUserNode = jsonBody.get("eventUser");
+    if (eventNode == null || !eventNode.isObject() || eventUserNode == null || !eventUserNode.isObject()) {
+      return CedarResponse.badRequest()
+          .errorKey(CedarErrorKey.INVALID_DATA)
+          .message("Both 'event' and 'eventUser' must be JSON objects")
+          .build();
+    }
+    if (eventNode.hasNonNull("clientId") && !eventNode.get("clientId").isTextual()) {
+      return CedarResponse.badRequest()
+          .errorKey(CedarErrorKey.INVALID_DATA)
+          .message("'event.clientId' must be a string")
+          .build();
+    }
+
+    KeycloakLoginEvent event;
+    CedarUserExtract targetUser;
+    try {
+      event = KeycloakLoginEvent.read(eventNode);
+      targetUser = JsonMapper.STRICT_MAPPER.treeToValue(eventUserNode, CedarUserExtract.class);
+    } catch (JsonProcessingException e) {
+      return CedarResponse.badRequest()
+          .errorKey(CedarErrorKey.INVALID_DATA)
+          .message("Invalid 'event' or 'eventUser' payload: " + e.getOriginalMessage())
+          .build();
+    }
+
+    if (event == null || targetUser == null) {
+      return CedarResponse.badRequest()
+          .errorKey(CedarErrorKey.INVALID_DATA)
+          .message("Both 'event' and 'eventUser' must be provided")
+          .build();
+    }
+
+    if (event.hasClient()) {
+      if (targetUser.getId() == null || targetUser.getId().isBlank() || targetUser.getResourceId() == null) {
+        return CedarResponse.badRequest()
+            .errorKey(CedarErrorKey.INVALID_DATA)
+            .message("'eventUser.@id' must be provided")
+            .build();
+      }
       try {
-        KeycloakLoginEvent event = KeycloakLoginEvent.read(jsonBody.get("event"));
-        CedarUserExtract targetUser = JsonMapper.STRICT_MAPPER.treeToValue(jsonBody.get("eventUser"), CedarUserExtract.class);
+        CedarUser user = createUserRelatedObjects(userService(), targetUser);
+        CedarRequestContext userContext = CedarRequestContextFactory.fromUser(user);
 
-        if (event.hasClient()) {
-          CedarUser user = createUserRelatedObjects(userService(), targetUser);
-          CedarRequestContext userContext = CedarRequestContextFactory.fromUser(user);
+        UserServiceSession userSession = dataServices.getUserServiceSession(userContext);
+        userSession.addUserToEverybodyGroup(user.getResourceId());
 
-          UserServiceSession userSession = dataServices.getUserServiceSession(userContext);
-          userSession.addUserToEverybodyGroup(user.getResourceId());
+        FolderServiceSession folderSession = dataServices.getFolderServiceSession(userContext);
+        folderSession.ensureUserHomeExists();
 
-          FolderServiceSession folderSession = dataServices.getFolderServiceSession(userContext);
-          folderSession.ensureUserHomeExists();
-
-          updateHomeFolderId(userContext, userService(), user);
-        }
+        updateHomeFolderId(userContext, userService(), user);
+      } catch (CedarException e) {
+        throw e;
       } catch (Exception e) {
         throw new CedarProcessingException(e);
       }
@@ -158,6 +208,11 @@ public class CommandGenericResource extends AbstractResourceServerResource {
 
     CedarUser user = CedarUserUtil.createUserFromBlueprint(cedarConfig.getBlueprintUserProfile(), eventUser, CedarSuperRole.NORMAL, cedarConfig,
         null);
+    if (CedarUserNameUtil.getDisplayName(cedarConfig, user) == null) {
+      throw new CedarBadRequestException(new CedarErrorPack()
+          .errorKey(CedarErrorKey.INVALID_DATA)
+          .message("Cannot provision user " + user.getId() + ": at least one of firstName, lastName, or email is required"));
+    }
     CedarUser created = userService.createUser(user);
     if (created == null) {
       throw new CedarProcessingException("The user " + user.getId() + " could not be created");
@@ -257,6 +312,10 @@ public class CommandGenericResource extends AbstractResourceServerResource {
       }
 
       JsonNode resourceNode = ValueConstraintCommandBody.json(requestBody);
+      if (resourceNode == null || !resourceNode.isObject()) {
+        throw ValueConstraintCommandBody.refusal(org.metadatacenter.http.CedarResponseStatus.BAD_REQUEST, null, null,
+            "The request body must be a JSON object");
+      }
       if (ValueConstraintCommandBody.isValueConstraint(resourceNode) && resourceNode instanceof ObjectNode definition) {
         return convertValueConstraint(definition, format, compactParam);
       }
@@ -431,6 +490,19 @@ public class CommandGenericResource extends AbstractResourceServerResource {
       } else {
         bodyForArtifactServer = artifactRequestBodyAsJson(requestBody, kind,
             kind == CedarResourceType.INSTANCE ? templateResolverFor(c) : null);
+        if (kind == CedarResourceType.INSTANCE) {
+          JsonNode payload = readTreeOrMissing(bodyForArtifactServer);
+          boolean composite = payload.isObject() && !payload.has("@context")
+              && !payload.has(ModelNodeNames.SCHEMA_IS_BASED_ON)
+              && (payload.has("instance") || payload.has("schema"));
+          if (!(composite && payload.hasNonNull("schema"))) {
+            JsonNode instanceObject = composite ? payload.path("instance") : payload;
+            JsonNode isBasedOnNode = instanceObject.path(ModelNodeNames.SCHEMA_IS_BASED_ON);
+            if (isBasedOnNode.isTextual()) {
+              requireReadableBasedOnTemplate(c, isBasedOnNode.asText());
+            }
+          }
+        }
       }
     } catch (SchemaBindingWrite.Refusal refusal) {
       return refusal.response;

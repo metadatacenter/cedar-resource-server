@@ -274,6 +274,17 @@ public class ValueConstraintCommandResourceTest {
 
     assertRefused(send("/artifact-conversions", "type: text-field\nname: A field\n", ownerAuth, YAML, null), 415,
         "yamlConversionUnsupported");
+
+    for (String format : List.of("json", "jsonld", "rdf-nquad")) {
+      for (String nonObject : List.of("[]", "123", "null", "\"text\"")) {
+        HttpResponse<String> resp = send("/artifact-conversions?format=" + format, nonObject, ownerAuth, JSON, null);
+        Assertions.assertEquals(400, resp.statusCode(), "format=" + format + " body=" + nonObject + ": " + resp.body());
+      }
+    }
+    HttpResponse<String> remoteCtx = send("/artifact-conversions?format=rdf-nquad",
+        "{\"@context\":\"https://example.invalid/ctx.jsonld\",\"@id\":\"https://example.org/1\"}",
+        ownerAuth, JSON, null);
+    Assertions.assertEquals(400, remoteCtx.statusCode(), remoteCtx.body());
   }
 
   // Bound schemas

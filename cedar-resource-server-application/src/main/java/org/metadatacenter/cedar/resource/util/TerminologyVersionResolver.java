@@ -100,9 +100,14 @@ public class TerminologyVersionResolver implements ControlledTermVersionFreezer.
     return get("versions/current?source_acronym=" + enc(acronym) + sourceSystemParam(sourceSystem));
   }
 
+  /**
+   * Both selectors go in one request, so the server checks the term in the release whose ID it returns. A
+   * server that does not support the pair refuses it with 400, which leaves the class unresolved.
+   */
   @Override
-  public Optional<VersionSpec> currentVersionByClassUri(URI classUri) {
-    return get("versions/current?term_iri=" + enc(classUri.toString()));
+  public Optional<VersionSpec> currentVersionByClass(String sourceSystem, String acronym, URI classUri) {
+    return get("versions/current?source_acronym=" + enc(acronym) + "&term_iri=" + enc(classUri.toString())
+        + sourceSystemParam(sourceSystem));
   }
 
   @Override

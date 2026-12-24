@@ -8,11 +8,11 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>CEDAR user resources are proxied as raw JSON with no fixed Java type on the wire, so this
  * thin bean exists purely to reproduce the {@code User} schema that the hand-authored spec
- * exposed. It mirrors that schema exactly. Properties whose JSON names are not legal Java
+ * exposed, less the email address, which the listing does not return. Properties whose JSON names are not legal Java
  * identifiers (e.g. {@code @id}, {@code schema:name}) are mapped via the {@code name} attribute of
  * {@link Schema}.</p>
  */
-@Schema(name = "User", description = "A CEDAR user.")
+@Schema(name = "User", description = "A CEDAR user as the users listing shows it, without an email address.")
 public class User {
 
   @Schema(name = "@id", description = "Unique URL identifier representing a specific user.")
@@ -23,9 +23,6 @@ public class User {
 
   @Schema(name = "lastName", description = "Last name.")
   private @Nullable String lastName;
-
-  @Schema(name = "email", description = "Email.")
-  private @Nullable String email;
 
   @Schema(name = "pav:createdOn", format = "date-time", description = "Creation time in xsd:dateTime format.")
   private @Nullable String createdOn;
@@ -76,14 +73,6 @@ public class User {
 
   public void setLastName(String lastName) {
     this.lastName = lastName;
-  }
-
-  public @Nullable String getEmail() {
-    return email;
-  }
-
-  public void setEmail(String email) {
-    this.email = email;
   }
 
   public @Nullable String getCreatedOn() {

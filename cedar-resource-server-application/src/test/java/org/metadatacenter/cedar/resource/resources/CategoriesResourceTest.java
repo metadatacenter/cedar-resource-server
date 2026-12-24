@@ -14,7 +14,9 @@ import org.metadatacenter.cedar.resource.ResourceServerApplication;
 import org.metadatacenter.cedar.resource.ResourceServerConfiguration;
 import org.metadatacenter.config.CedarConfig;
 import org.metadatacenter.config.environment.CedarEnvironmentVariableProvider;
+import org.metadatacenter.model.CedarResourceType;
 import org.metadatacenter.model.SystemComponent;
+import org.metadatacenter.model.folderserver.basic.FolderServerTemplate;
 import org.metadatacenter.rest.context.CedarRequestContext;
 import org.metadatacenter.rest.context.CedarRequestContextFactory;
 import org.metadatacenter.server.search.elasticsearch.service.NoOpNodeIndexingService;
@@ -62,6 +64,7 @@ public class CategoriesResourceTest {
   private static String authHeaderUser2;
   private static String rootCategoryId;
   private static CedarRequestContext user1Context;
+  private static CedarRequestContext user2Context;
 
   @BeforeAll
   public static void oneTimeSetUp() throws Exception {
@@ -78,6 +81,7 @@ public class CategoriesResourceTest {
         new IndexUtils(cedarConfig).getNodeSearchingService(),
         ClassScopedSearchPermissionServices.open(cedarConfig));
     user1Context = CedarRequestContextFactory.fromUser(TestAuthUtil.getTestUser1(cedarConfig));
+    user2Context = CedarRequestContextFactory.fromUser(TestAuthUtil.getTestUser2(cedarConfig));
     rootCategoryId = CedarDataServices.getInstance().getCategoryServiceSession(user1Context).getRootCategory().getId();
   }
 
@@ -280,6 +284,187 @@ public class CategoriesResourceTest {
     read(get("/categories/" + uuid, authHeaderUser1), 404);
     String id = ownCategory("Opaque category " + UUID.randomUUID());
     read(get("/categories/" + encode(id.replace("/categories/", "/groups/")), authHeaderUser1), 404);
+  }
+
+  /**
+   * Classifier for Everyone opens one category, and what is beneath it, to every user. Tagging still
+   * needs edit access to the artifact, so an open category lets a user tag their own work and nobody
+   * else's. The root cannot be opened, because that would open every category at once.
+   */
+  @Test
+  public void anOpenCategoryLetsAnyUserTagTheArtifactsTheyMayEdit() throws Exception {
+    String open = ownCategory("Open category " + UUID.randomUUID());
+    String beneath = create("Beneath the open category", open);
+    String closed = ownCategory("Closed category " + UUID.randomUUID());
+    String theirs = template(user1Context);
+    String own = template(user2Context);
+    Assertions.assertEquals(List.of("readCategory"), capabilities(open));
+    read(attach(own, open), 403);
+
+    CedarConfig config = CedarConfig.getInstance(CedarEnvironmentVariableProvider.getFor(SystemComponent.SERVER_RESOURCE));
+    String everyone = CedarDataServices.getInstance().getGroupServiceSession(user1Context)
+        .findGroupByName(config.getFolderStructureConfig().getEverybodyGroup().getName()).getId();
+    String grant = JsonMapper.STRICT_MAPPER.writeValueAsString(Map.of("userPermissions", List.of(),
+        "groupPermissions", List.of(Map.of("group", Map.of("@id", everyone), "role", "classifier"))));
+    read(write("PUT", "/categories/" + encode(rootCategoryId) + "/permissions", grant, authHeaderAdmin, "*"), 400);
+    read(write("PUT", "/categories/" + encode(open) + "/permissions", grant, authHeaderUser1, "*"), 200);
+
+    for (String category : List.of(open, beneath)) {
+      Assertions.assertEquals(List.of("attachCategory", "detachCategory", "readCategory"), capabilities(category));
+      read(attach(own, category), 200);
+      read(attach(theirs, category), 403);
+    }
+    Assertions.assertEquals(List.of("readCategory"), capabilities(closed));
+    read(attach(own, closed), 403);
+  }
+
+  @Test
+  public void groupingAndRetiredCategoriesRejectNewAttachmentsWhileKeepingExistingAndDetach() throws Exception {
+    String stem = "Attachable " + UUID.randomUUID();
+    String groupingBody = JsonMapper.STRICT_MAPPER.writeValueAsString(Map.of(
+        "schema:name", stem + " Group",
+        "schema:description", "Groups children only",
+        "parentCategoryId", rootCategoryId,
+        "attachable", false));
+    JsonNode grouping = read(write("POST", "/categories", groupingBody, authHeaderAdmin, null), 201);
+    String groupId = grouping.get("@id").asText();
+    Assertions.assertFalse(grouping.get("attachable").asBoolean());
+    Assertions.assertFalse(capabilitiesFor(groupId, authHeaderAdmin).contains("attachCategory"));
+
+    String leaf = read(write("POST", "/categories", body(stem + " Leaf", groupId), authHeaderAdmin, null), 201).get("@id").asText();
+    JsonNode leafDetails = read(get("/categories/" + encode(leaf), authHeaderAdmin), 200);
+    Assertions.assertTrue(leafDetails.get("attachable").asBoolean());
+
+    String doc = template(user1Context);
+    // Grouping category cannot be attached even by admin.
+    HttpResponse<String> groupAttach = write("POST", "/command/attach-categories",
+        JsonMapper.STRICT_MAPPER.writeValueAsString(Map.of("artifactId", doc, "categoryIds", List.of(groupId))),
+        authHeaderAdmin, null);
+    Assertions.assertEquals(400, groupAttach.statusCode(), groupAttach.body());
+    Assertions.assertEquals("categoryNotAttachable",
+        JsonMapper.STRICT_MAPPER.readTree(groupAttach.body()).get("errorKey").asText());
+
+    // Attach leaf, then retire it (attachable=false) while in use: allowed, existing remains, new attach rejected, detach still works.
+    read(write("POST", "/command/attach-categories",
+        JsonMapper.STRICT_MAPPER.writeValueAsString(Map.of("artifactId", doc, "categoryIds", List.of(leaf))),
+        authHeaderAdmin, null), 200);
+    String leafEtag = get("/categories/" + encode(leaf), authHeaderAdmin).headers().firstValue("ETag").orElseThrow();
+    HttpResponse<String> retired = CLIENT.send(HttpRequest.newBuilder()
+        .uri(URI.create("http://localhost:" + SERVER.getLocalPort() + "/categories/" + encode(leaf)))
+        .header("Authorization", authHeaderAdmin)
+        .header("Content-Type", "application/merge-patch+json")
+        .header("If-Match", leafEtag)
+        .method("PATCH", HttpRequest.BodyPublishers.ofString("{\"attachable\":false}")).build(),
+        HttpResponse.BodyHandlers.ofString());
+    Assertions.assertEquals(200, retired.statusCode(), retired.body());
+    Assertions.assertFalse(JsonMapper.STRICT_MAPPER.readTree(retired.body()).get("attachable").asBoolean());
+    Assertions.assertTrue(capabilitiesFor(leaf, authHeaderAdmin).contains("detachCategory"));
+    Assertions.assertFalse(capabilitiesFor(leaf, authHeaderAdmin).contains("attachCategory"));
+
+    String otherDoc = template(user1Context);
+    HttpResponse<String> afterRetire = write("POST", "/command/attach-categories",
+        JsonMapper.STRICT_MAPPER.writeValueAsString(Map.of("artifactId", otherDoc, "categoryIds", List.of(leaf))),
+        authHeaderAdmin, null);
+    Assertions.assertEquals(400, afterRetire.statusCode(), afterRetire.body());
+
+    // Detaching the retired category from the first artifact still succeeds.
+    read(write("POST", "/command/detach-categories",
+        JsonMapper.STRICT_MAPPER.writeValueAsString(Map.of("artifactId", doc, "categoryIds", List.of(leaf))),
+        authHeaderAdmin, null), 200);
+  }
+
+  @Test
+  public void attachingAChildReplacesItsAttachedParentAndRefusesParentOrDuplicate() throws Exception {
+    String stem = "Hierarchy " + UUID.randomUUID();
+    String parent = ownCategory(stem + " Parent");
+    String child = create(stem + " Child", parent);
+    String doc = template(user1Context);
+
+    // Batch containing both parent and child is rejected (400).
+    HttpResponse<String> both = write("POST", "/command/attach-categories",
+        JsonMapper.STRICT_MAPPER.writeValueAsString(Map.of("artifactId", doc, "categoryIds", List.of(parent, child))),
+        authHeaderUser1, null);
+    Assertions.assertEquals(400, both.statusCode(), both.body());
+    Assertions.assertEquals("categoryHierarchyConflict",
+        JsonMapper.STRICT_MAPPER.readTree(both.body()).get("errorKey").asText());
+
+    // Attach parent, then attach child -> auto-replaces parent with child.
+    read(write("POST", "/command/attach-categories",
+        JsonMapper.STRICT_MAPPER.writeValueAsString(Map.of("artifactId", doc, "categoryIds", List.of(parent))),
+        authHeaderUser1, null), 200);
+    read(write("POST", "/command/attach-categories",
+        JsonMapper.STRICT_MAPPER.writeValueAsString(Map.of("artifactId", doc, "categoryIds", List.of(child))),
+        authHeaderUser1, null), 200);
+
+    var attached = CedarDataServices.getInstance().getCategoryServiceSession(user1Context)
+        .getAttachedCategoryIds(org.metadatacenter.id.CedarUntypedArtifactId.build(doc))
+        .stream().map(org.metadatacenter.id.CedarCategoryId::getId).toList();
+    Assertions.assertEquals(List.of(child), attached, "attaching a child must replace its attached parent");
+
+    // Re-attaching the child (duplicate) is rejected (409).
+    HttpResponse<String> dup = write("POST", "/command/attach-categories",
+        JsonMapper.STRICT_MAPPER.writeValueAsString(Map.of("artifactId", doc, "categoryIds", List.of(child))),
+        authHeaderUser1, null);
+    Assertions.assertEquals(409, dup.statusCode(), dup.body());
+
+    // Trying to attach the parent while the child is attached is rejected (409).
+    HttpResponse<String> anc = write("POST", "/command/attach-categories",
+        JsonMapper.STRICT_MAPPER.writeValueAsString(Map.of("artifactId", doc, "categoryIds", List.of(parent))),
+        authHeaderUser1, null);
+    Assertions.assertEquals(409, anc.statusCode(), anc.body());
+    Assertions.assertEquals("categoryHierarchyConflict",
+        JsonMapper.STRICT_MAPPER.readTree(anc.body()).get("errorKey").asText());
+  }
+
+  private static List<String> capabilitiesFor(String id, String auth) throws Exception {
+    JsonNode node = find(read(get("/categories/tree", auth), 200), id);
+    Assertions.assertNotNull(node, id + " is in the tree");
+    List<String> capabilities = new ArrayList<>();
+    node.path("currentUserPermissions").path("capabilities").forEach(c -> capabilities.add(c.asText()));
+    return capabilities.stream().sorted().toList();
+  }
+
+  /** What the second user may do with a category, as the tree states it. */
+  private static List<String> capabilities(String id) throws Exception {
+    JsonNode node = find(read(get("/categories/tree", authHeaderUser2), 200), id);
+    Assertions.assertNotNull(node, id + " is in the tree");
+    List<String> capabilities = new ArrayList<>();
+    node.path("currentUserPermissions").path("capabilities").forEach(c -> capabilities.add(c.asText()));
+    return capabilities.stream().sorted().toList();
+  }
+
+  private static JsonNode find(JsonNode node, String id) {
+    if (node.path("@id").asText().equals(id)) {
+      return node;
+    }
+    for (JsonNode c : node.path("children")) {
+      JsonNode found = find(c, id);
+      if (found != null) {
+        return found;
+      }
+    }
+    return null;
+  }
+
+  private static HttpResponse<String> attach(String artifactId, String categoryId) throws Exception {
+    return write("POST", "/command/attach-categories", JsonMapper.STRICT_MAPPER.writeValueAsString(
+        Map.of("artifactId", artifactId, "categoryIds", List.of(categoryId))), authHeaderUser2, null);
+  }
+
+  /** A template in its owner's home folder, recorded in the graph, which is all that tagging reads. */
+  private static String template(CedarRequestContext owner) {
+    CedarConfig config = CedarConfig.getInstance(CedarEnvironmentVariableProvider.getFor(SystemComponent.SERVER_RESOURCE));
+    var folders = CedarDataServices.getInstance().getFolderServiceSession(owner);
+    var template = new FolderServerTemplate();
+    template.setId(config.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.TEMPLATE));
+    template.setName("Tagged template " + UUID.randomUUID());
+    template.setDescription("Created by the category test");
+    template.setVersion("0.0.1");
+    template.setPublicationStatus("bibo:draft");
+    template.setLatestVersion(true);
+    template.setLatestDraftVersion(true);
+    template.setLatestPublishedVersion(false);
+    return folders.createResourceAsChildOfId(template, folders.findHomeFolderOf().getResourceId()).getId();
   }
 
   private static HttpResponse<String> write(String method, String path, String body, String auth, String etag)

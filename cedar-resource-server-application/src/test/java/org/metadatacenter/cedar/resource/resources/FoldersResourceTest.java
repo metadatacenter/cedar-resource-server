@@ -178,6 +178,65 @@ public class FoldersResourceTest {
     }
   }
 
+  @Test
+  public void usersAreFoundByPartOfTheirNameWhateverItsCase() throws Exception {
+    JsonNode all = JsonMapper.STRICT_MAPPER.readTree(request("GET", "/users", null, authHeaderUser1).body());
+    JsonNode user2 = null;
+    for (JsonNode user : all.path("users")) {
+      if (user2Id.equals(user.path("@id").asText())) {
+        user2 = user;
+      }
+    }
+    Assertions.assertNotNull(user2, all.toString());
+    String name = user2.path("firstName").asText() + " " + user2.path("lastName").asText();
+    JsonNode found = JsonMapper.STRICT_MAPPER.readTree(
+        request("GET", "/users?q=" + encode(name.toUpperCase(java.util.Locale.ROOT)), null, authHeaderUser1).body());
+    Assertions.assertEquals(1, found.path("totalCount").asInt(), found.toString());
+    // A match is described exactly as the listing describes it.
+    Assertions.assertEquals(user2, found.path("users").get(0));
+
+    JsonNode none = JsonMapper.STRICT_MAPPER.readTree(
+        request("GET", "/users?q=" + encode("no such ' \" \\ % person"), null, authHeaderUser1).body());
+    Assertions.assertEquals(0, none.path("totalCount").asInt(), none.toString());
+    Assertions.assertEquals(0, none.path("users").size());
+
+    // A blank text is no search.
+    Assertions.assertEquals(all.path("users"), JsonMapper.STRICT_MAPPER.readTree(
+        request("GET", "/users?q=%20", null, authHeaderUser1).body()).path("users"));
+    Assertions.assertEquals(400, request("GET", "/users?q=a&limit=0", null, authHeaderUser1).statusCode());
+    Assertions.assertEquals(401, request("GET", "/users?q=a", null, null).statusCode());
+  }
+
+  @Test
+  public void neitherTheUserListingNorASearchReturnsAnEmailAddress() throws Exception {
+    for (String path : List.of("/users", "/users?q=e")) {
+      String body = request("GET", path, null, authHeaderUser1).body();
+      JsonNode users = JsonMapper.STRICT_MAPPER.readTree(body).path("users");
+      Assertions.assertTrue(users.size() > 0, body);
+      for (JsonNode user : users) {
+        Assertions.assertFalse(user.has("email"), user.toString());
+        Assertions.assertTrue(user.has("@id") && user.has("schema:name"), user.toString());
+      }
+    }
+  }
+
+  @Test
+  public void aUserSearchCarriesItsTextToEveryPageAndOrdersByName() throws Exception {
+    List<String> names = new ArrayList<>();
+    String query = "q=e&limit=1";
+    int total = -1;
+    while (query != null) {
+      JsonNode page = JsonMapper.STRICT_MAPPER.readTree(request("GET", "/users?" + query, null, authHeaderUser1).body());
+      total = page.path("totalCount").asInt();
+      names.add(page.path("users").get(0).path("schema:name").asText().toLowerCase(java.util.Locale.ROOT));
+      JsonNode next = page.path("paging").path("next");
+      query = next.isTextual() ? URI.create(next.asText()).getRawQuery() : null;
+    }
+    Assertions.assertTrue(total > 1, "the seeded users must give the search more than one page");
+    Assertions.assertEquals(total, names.size());
+    Assertions.assertEquals(names.stream().sorted().toList(), names);
+  }
+
   /**
    * Also the regression guard for provenance-name degradation. Reading a folder decorates it with
    * the creator's, owner's and last-updater's display names, which UserSummaryCache resolves by

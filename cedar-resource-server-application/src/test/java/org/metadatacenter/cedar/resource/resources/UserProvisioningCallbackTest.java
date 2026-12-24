@@ -182,6 +182,21 @@ public class UserProvisioningCallbackTest {
     Assertions.assertEquals("ada@example.org", provisioned.getEmail());
   }
 
+  @Test
+  public void malformedCallbackBodiesAreRefusedWithBadRequest() throws Exception {
+    for (String badBody : java.util.List.of(
+        "{}",
+        "{\"event\": null, \"eventUser\": null}",
+        "{\"event\": \"not-an-object\", \"eventUser\": {}}",
+        "{\"event\": {\"clientId\": false}, \"eventUser\": {\"@id\": \"https://0.com\"}}",
+        "{\"event\": {\"clientId\": \"cedar\"}, \"eventUser\": {}}",
+        "{\"event\": {\"clientId\": \"cedar\"}, \"eventUser\": {\"@id\": \"\"}}",
+        "{\"event\": {\"clientId\": \"cedar\"}, \"eventUser\": {\"@id\": \"https://metadatacenter.org/users/" + UUID.randomUUID() + "\"}}")) {
+      HttpResponse<String> response = post(badBody);
+      Assertions.assertEquals(400, response.statusCode(), badBody + " -> " + response.body());
+    }
+  }
+
   private static long everybodyMembershipsOf(CedarRequestContext context, String userId) {
     var groups = CedarDataServices.getInstance().getGroupServiceSession(context);
     String everybodyId = groups.findGroupByName(cedarConfig.getFolderStructureConfig().getEverybodyGroup().getName())

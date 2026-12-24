@@ -129,15 +129,56 @@ class TerminologyVersionResolverTest {
   }
 
   @Test
-  void classLookupEncodesTheClassUriAsAQueryParameter() {
+  void classLookupNamesTheSourceAndTheExactClassInOneRequest() {
     AtomicReference<HttpRequest> seen = new AtomicReference<>();
     TerminologyVersionResolver resolver = resolver("https://terms.example", null, seen, 200, "{\"id\":\"h\"}");
+    URI term = URI.create("http://example.org/C-1?x=y&z=a");
+    String pair = "https://terms.example/versions/current?source_acronym=MY+ONT"
+        + "&term_iri=http%3A%2F%2Fexample.org%2FC-1%3Fx%3Dy%26z%3Da";
 
-    resolver.currentVersionByClassUri(URI.create("http://example.org/C-1?x=y&z=a"));
-
-    assertEquals("https://terms.example/versions/current?term_iri=http%3A%2F%2Fexample.org%2FC-1%3Fx%3Dy%26z%3Da",
-        seen.get().uri().toString());
+    assertEquals(Optional.of(new VersionSpec("h", Optional.empty(), Optional.empty())),
+        resolver.currentVersionByClass("BioPortal", "MY ONT", term));
+    assertEquals(pair, seen.get().uri().toString());
     assertTrue(seen.get().headers().firstValue("Authorization").isEmpty());
+    resolver.currentVersionByClass(" AgroPortal ", "MY ONT", term);
+    assertEquals(pair + "&source_system=agroportal", seen.get().uri().toString());
+  }
+
+  /** 400 is how a server without the paired lookup answers. No answer sends a second, looser request. */
+  @ParameterizedTest
+  @ValueSource(ints = {400, 404, 500, 503})
+  void anUnresolvedClassIsCountedAndNeverLookedUpAnotherWay(int status) {
+    List<String> requests = new java.util.ArrayList<>();
+    var resolver = new TerminologyVersionResolver("https://terms.example", null, request -> {
+      requests.add(request.uri().getQuery());
+      return new StubResponse(request, status, "{\"id\":\"efo-release\"}");
+    });
+
+    assertTrue(resolver.currentVersionByClass("bioportal", "CCONT",
+        URI.create("http://www.ebi.ac.uk/efo/EFO_0001794")).isEmpty());
+    assertEquals(List.of("source_acronym=CCONT&term_iri=http://www.ebi.ac.uk/efo/EFO_0001794"), requests);
+    assertEquals(1, resolver.getSkippedResolutionCount());
+  }
+
+  @Test
+  void anUnversionedAnswerCannotPinAClass() {
+    var resolver = resolver("https://terms.example", null, new AtomicReference<>(), 200,
+        "{\"mode\":\"unversioned\",\"sourceSystem\":\"bioportal-current\",\"sourceAcronym\":\"GAZ\"}");
+    assertTrue(resolver.currentVersionByClass("bioportal", "GAZ", URI.create("http://example.org/place")).isEmpty());
+    assertEquals(1, resolver.getSkippedResolutionCount());
+  }
+
+  @Test
+  void aConfirmedUnversionedSourceStillAdmitsAnExplicitClassWithoutAPin() throws Exception {
+    var resolver = resolver("https://terms.example", null, new AtomicReference<>(), 200,
+        "{\"mode\":\"unversioned\",\"sourceSystem\":\"bioportal-current\",\"sourceAcronym\":\"GAZ\"}");
+    var field = new com.fasterxml.jackson.databind.ObjectMapper().readTree("""
+        {"_valueConstraints":{"classes":[{"source":"GAZ","uri":"http://purl.obolibrary.org/obo/GAZ_00000448"}]}}
+        """);
+    org.metadatacenter.artifacts.util.TemplateVersionFreezer.freeze(field, resolver);
+    assertEquals("bioportal-current", field.at("/_valueConstraints/classes/0/sourceSystem").asText());
+    assertTrue(field.at("/_valueConstraints/classes/0/version").isMissingNode());
+    assertEquals(0, resolver.getSkippedResolutionCount());
   }
 
   @Test

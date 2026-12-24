@@ -195,7 +195,8 @@ public class CategoriesResource extends AbstractResourceServerResource {
 
     CedarRequestBody requestBody = c.request().getRequestBody()
         .mustHaveOnly(NodeProperty.NAME.getValue(), NodeProperty.DESCRIPTION.getValue(),
-            NodeProperty.PARENT_CATEGORY_ID.getValue(), NodeProperty.IDENTIFIER.getValue());
+            NodeProperty.PARENT_CATEGORY_ID.getValue(), NodeProperty.IDENTIFIER.getValue(),
+            NodeProperty.ATTACHABLE.getValue());
 
     requestBody.mustHaveStringValues("schema:name", "schema:description");
     CedarParameter categoryName = requestBody.get(NodeProperty.NAME.getValue());
@@ -203,6 +204,17 @@ public class CategoriesResource extends AbstractResourceServerResource {
     CedarParameter parentCategoryId = requestBody.get(NodeProperty.PARENT_CATEGORY_ID.getValue());
     CedarParameter identifier = requestBody.get(NodeProperty.IDENTIFIER.getValue());
     c.should(categoryName, categoryDescription, parentCategoryId).be(NonNull).otherwiseBadRequest();
+    JsonNode createJson = requestBody.asJson();
+    boolean attachable = true;
+    if (createJson != null && createJson.has(NodeProperty.ATTACHABLE.getValue())) {
+      JsonNode attachableNode = createJson.get(NodeProperty.ATTACHABLE.getValue());
+      if (!attachableNode.isBoolean()) {
+        return CedarResponse.badRequest()
+            .message("attachable must be a boolean")
+            .build();
+      }
+      attachable = attachableNode.asBoolean();
+    }
     CedarCategoryId ccParentId = CedarCategoryId.build(presentValue(parentCategoryId));
 
     CategoryServiceSession categorySession = dataServices.getCategoryServiceSession(c);
@@ -227,7 +239,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
     } else {
       try {
         newCategory = categorySession.createCategory(ccParentId, categoryName.stringValue(), categoryDescription.stringValue(),
-            identifier.stringValue());
+            identifier.stringValue(), attachable);
       } catch (SiblingNameConflictException e) {
         return siblingNameConflictResponse(categoryName.stringValue());
       }
@@ -323,7 +335,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
   @GET
   @Timed
   @Path("/tree")
-  @Operation(summary = "Get category tree", description = "Get category tree.")
+  @Operation(summary = "Get category tree", description = "Get every category, nested under the root, with what the current user may do with each one.")
   @ApiResponses({
       @ApiResponse(responseCode = "200", description = "The root category, with every category beneath it",
           content = @Content(schema = @Schema(ref = "#/components/schemas/CategoryTree"))),
@@ -383,7 +395,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
 
     CedarRequestBody requestBody = c.request().getRequestBody()
         .mustHaveOnly(NodeProperty.NAME.getValue(), NodeProperty.DESCRIPTION.getValue(),
-            NodeProperty.IDENTIFIER.getValue());
+            NodeProperty.IDENTIFIER.getValue(), NodeProperty.ATTACHABLE.getValue());
 
     CategoryServiceSession categorySession = dataServices.getCategoryServiceSession(c);
 
@@ -431,12 +443,27 @@ public class CategoriesResource extends AbstractResourceServerResource {
           .build();
     }
 
-    Map<NodeProperty, String> updateFields = new HashMap<>();
+    JsonNode putJson = requestBody.asJson();
+    Boolean putAttachable = null;
+    if (putJson != null && putJson.has(NodeProperty.ATTACHABLE.getValue())) {
+      JsonNode attachableNode = putJson.get(NodeProperty.ATTACHABLE.getValue());
+      if (!attachableNode.isBoolean()) {
+        return CedarResponse.badRequest()
+            .message("attachable must be a boolean")
+            .build();
+      }
+      putAttachable = attachableNode.asBoolean();
+    }
+
+    Map<NodeProperty, Object> updateFields = new HashMap<>();
     String name = presentValue(categoryName);
     updateFields.put(NodeProperty.NAME, name);
     updateFields.put(NodeProperty.NAME_LOWER, name.toLowerCase(Locale.ROOT));
     updateFields.put(NodeProperty.DESCRIPTION, categoryDescription.stringValue());
     updateFields.put(NodeProperty.IDENTIFIER, categoryIdentifier.stringValue());
+    if (putAttachable != null) {
+      updateFields.put(NodeProperty.ATTACHABLE, putAttachable);
+    }
     VersionedResource<FolderServerCategory> updatedCategory;
     try {
       updatedCategory = categorySession.updateCategoryById(ccid, updateFields, precondition);
@@ -472,7 +499,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
   @Path("/{id}")
   @Consumes(org.metadatacenter.constant.HttpConstants.CONTENT_TYPE_APPLICATION_MERGE_PATCH_JSON)
   @Operation(summary = "Partially update a category",
-      description = "Set one or more of schema:name, schema:description and schema:identifier on a category. "
+      description = "Set one or more of schema:name, schema:description, schema:identifier and attachable on a category. "
           + "Send the ETag returned by GET /categories/{id} in If-Match.",
       parameters = @Parameter(ref = "#/components/parameters/IfMatch"))
   @RequestBody(description = "The category properties to change", required = true,
@@ -501,11 +528,11 @@ public class CategoriesResource extends AbstractResourceServerResource {
 
     CedarRequestBody requestBody = c.request().getRequestBody()
         .mustHaveOnly(NodeProperty.NAME.getValue(), NodeProperty.DESCRIPTION.getValue(),
-            NodeProperty.IDENTIFIER.getValue());
+            NodeProperty.IDENTIFIER.getValue(), NodeProperty.ATTACHABLE.getValue());
     JsonNode patch = requestBody.asJson();
     if (patch == null || !patch.isObject() || patch.isEmpty()) {
       return CedarResponse.badRequest()
-          .message("Provide at least one of schema:name, schema:description or schema:identifier")
+          .message("Provide at least one of schema:name, schema:description, schema:identifier or attachable")
           .build();
     }
     if (patch.has(NodeProperty.NAME.getValue())
@@ -527,6 +554,12 @@ public class CategoriesResource extends AbstractResourceServerResource {
         && !patch.get(NodeProperty.IDENTIFIER.getValue()).isNull()) {
       return CedarResponse.badRequest()
           .message("schema:identifier must be a string or null")
+          .build();
+    }
+    if (patch.has(NodeProperty.ATTACHABLE.getValue())
+        && !patch.get(NodeProperty.ATTACHABLE.getValue()).isBoolean()) {
+      return CedarResponse.badRequest()
+          .message("attachable must be a boolean")
           .build();
     }
 
@@ -553,7 +586,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
     }
     RevisionPrecondition precondition = RevisionPreconditionParser.parse(ifMatch);
 
-    Map<NodeProperty, String> updateFields = new HashMap<>();
+    Map<NodeProperty, Object> updateFields = new HashMap<>();
     String newName = null;
     if (patch.has(NodeProperty.NAME.getValue())) {
       newName = patch.get(NodeProperty.NAME.getValue()).asText();
@@ -579,6 +612,9 @@ public class CategoriesResource extends AbstractResourceServerResource {
     if (patch.has(NodeProperty.IDENTIFIER.getValue())) {
       JsonNode ident = patch.get(NodeProperty.IDENTIFIER.getValue());
       updateFields.put(NodeProperty.IDENTIFIER, ident.isNull() ? null : ident.asText());
+    }
+    if (patch.has(NodeProperty.ATTACHABLE.getValue())) {
+      updateFields.put(NodeProperty.ATTACHABLE, patch.get(NodeProperty.ATTACHABLE.getValue()).asBoolean());
     }
 
     VersionedResource<FolderServerCategory> updatedCategory;

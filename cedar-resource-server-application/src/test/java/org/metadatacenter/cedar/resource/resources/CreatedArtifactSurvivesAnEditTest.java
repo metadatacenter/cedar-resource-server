@@ -134,7 +134,7 @@ public class CreatedArtifactSurvivesAnEditTest {
 
   @Test
   public void aCreatedInstanceSurvivesAnEdit() throws Exception {
-    URI templateId = URI.create(cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.TEMPLATE));
+    URI templateId = URI.create(createTemplate("Host template for instance"));
     HttpResponse<String> created = post("/template-instances?folder_id=" + encode(homeFolderId.getId()),
         new JsonArtifactRenderer().renderTemplateInstanceArtifact(TemplateInstanceArtifact.builder()
             .withName("Instance that survives an edit")

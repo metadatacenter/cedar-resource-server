@@ -258,8 +258,8 @@ public class StoreConsistencyMatrixTest {
 
   @Test
   public void anInstanceIsDescribedTheSameWayByBothStoresThroughATemplateChange() throws Exception {
-    URI firstTemplate = URI.create(cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.TEMPLATE));
-    URI secondTemplate = URI.create(cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.TEMPLATE));
+    URI firstTemplate = URI.create(createTemplate("Consistency first host template", null));
+    URI secondTemplate = URI.create(createTemplate("Consistency second host template", null));
 
     HttpResponse<String> created = post("/template-instances?folder_id=" + encode(homeFolderId.getId()),
         instanceDocument("Consistency instance", firstTemplate, null).toString());

@@ -472,7 +472,8 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
       resources = folderSession.viewAll(resourceTypeList, version, publicationStatus, limit, offset, sortList, modified);
       total = folderSession.viewAllCount(resourceTypeList, version, publicationStatus, modified);
     } else if (nlqt == NodeListQueryType.VIEW_SPECIAL_FOLDERS) {
-      boolean includesFolders = resourceTypeList.contains(CedarResourceType.FOLDER);
+      // Folders have no category, so none is listed when one is asked for.
+      boolean includesFolders = resourceTypeList.contains(CedarResourceType.FOLDER) && pagedSearchQuery.getCategoryId() == null;
       resources = includesFolders ? folderSession.viewSpecialFolders(limit, offset, sortList, modified) : List.of();
       total = includesFolders ? folderSession.viewSpecialFoldersCount(modified) : 0;
     } else if (nlqt == NodeListQueryType.SEARCH_IS_BASED_ON) {

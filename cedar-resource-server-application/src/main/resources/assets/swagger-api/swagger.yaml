@@ -31,7 +31,7 @@ info:
     See the [CEDAR REST APIs guide](https://metadatacenter.readthedocs.io/en/latest/developer-guide/cedar-rest-apis/)
     for authentication, request examples, and complete ETag guidance.
   title: CEDAR Resource Server API
-  version: 3.0.11
+  version: 3.0.12
 tags:
 - name: Templates
 - name: Template Elements
@@ -523,7 +523,8 @@ paths:
       - Categories
   /categories/tree:
     get:
-      description: Get category tree.
+      description: "Get every category, nested under the root, with what the current\
+        \ user may do with each one."
       operationId: findCategoryTree
       responses:
         "200":
@@ -686,8 +687,9 @@ paths:
       tags:
       - Categories
     patch:
-      description: "Set one or more of schema:name, schema:description and schema:identifier\
-        \ on a category. Send the ETag returned by GET /categories/{id} in If-Match."
+      description: "Set one or more of schema:name, schema:description, schema:identifier\
+        \ and attachable on a category. Send the ETag returned by GET /categories/{id}\
+        \ in If-Match."
       operationId: patchCategory
       parameters:
       - $ref: "#/components/parameters/IfMatch"
@@ -1101,6 +1103,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/CedarError"
           description: Not found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Category already attached or conflicts with an attached subcategory
         "415":
           content:
             application/json:
@@ -2237,6 +2245,12 @@ paths:
         schema:
           type: string
           format: date-time
+      - description: "Category identifier. Only the artifacts in the category, or\
+          \ in any category beneath it, are returned. Folders have no category."
+        in: query
+        name: category_id
+        schema:
+          type: string
       responses:
         "200":
           content:
@@ -2369,6 +2383,12 @@ paths:
         schema:
           type: string
           format: date-time
+      - description: "Category identifier. Only the artifacts in the category, or\
+          \ in any category beneath it, are returned. Folders have no category."
+        in: query
+        name: category_id
+        schema:
+          type: string
       responses:
         "200":
           content:
@@ -9220,9 +9240,18 @@ paths:
       - Versioning
   /users:
     get:
-      description: "The Users endpoint returns one page of users, ordered by identifier."
+      description: "The Users endpoint returns one page of users, ordered by identifier.\
+        \ With q it returns one page of the users whose name contains that text, ordered\
+        \ by name."
       operationId: findUsers
       parameters:
+      - description: "Text to find in the user's name without regard to case. The\
+          \ name is the display name, or the first and last name separated by a space.\
+          \ Absent or blank, every user is listed"
+        in: query
+        name: q
+        schema:
+          type: string
       - description: "Page size, from 1 to 500; defaults to 100"
         in: query
         name: limit
@@ -9246,7 +9275,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/UserListResponse"
-          description: "One page of users, ordered by identifier"
+          description: "One page of users, ordered by identifier, or by name when\
+            \ q is given"
         "400":
           content:
             application/json:
@@ -11143,6 +11173,10 @@ components:
       additionalProperties: false
       description: The category to create.
       properties:
+        attachable:
+          type: boolean
+          description: Whether this category can be attached directly to artifacts.
+            Defaults to true on create.
         parentCategoryId:
           type: string
           description: Unique URL identifier representing a specific parent category.
@@ -11179,6 +11213,8 @@ components:
         '@id':
           type: string
           format: uri
+        attachable:
+          type: boolean
         parentCategoryId:
           type: string
           format: uri
@@ -11260,6 +11296,9 @@ components:
       description: "Partial update for a category's name, description and/or identifier."
       minProperties: 1
       properties:
+        attachable:
+          type: boolean
+          description: Whether this category can be attached directly to artifacts.
         schema:description:
           type: string
           description: Null or empty string clears the description.
@@ -11300,6 +11339,9 @@ components:
         '@id':
           type: string
           format: uri
+        attachable:
+          type: boolean
+          description: Whether this category can be attached directly to artifacts.
         createdByUserName:
           type: string
           nullable: true
@@ -11376,16 +11418,24 @@ components:
             type: array
             items:
               $ref: "#/components/schemas/CategoryTree"
+          currentUserPermissions:
+            $ref: "#/components/schemas/CurrentUserCategoryPermissions"
         required:
         - children
+        - currentUserPermissions
       description: |
         A category and the categories beneath it, nested to the full depth of the tree. A leaf
-        carries an empty `children` array.
+        carries an empty `children` array. Each category states what the current user may do with it,
+        so a client can offer only the categories the user may attach.
     CategoryUpdateRequest:
       type: object
       additionalProperties: false
       description: The category properties to change.
       properties:
+        attachable:
+          type: boolean
+          description: Whether this category can be attached directly to artifacts.
+            Defaults to true on create.
         schema:description:
           type: string
           description: Description of the category.
@@ -11551,6 +11601,8 @@ components:
           - categoryCanNotBeDeleted
           - rootCategoryCanNotBeDeleted
           - unableToAttachCategory
+          - categoryNotAttachable
+          - categoryHierarchyConflict
           - unableToDetachCategory
           - noCategoriesWereAttached
           - malformedJsonRequestBody
@@ -11934,10 +11986,11 @@ components:
       properties:
         additionalInfo:
           type: object
-          additionalProperties:
-            type: object
+          additionalProperties: true
+          description: Additional diagnostic key-value pairs for the validation finding.
         location:
           type: string
+          nullable: true
         message:
           type: string
     FilesystemResourceRecord:
@@ -13400,7 +13453,7 @@ components:
       - newOwnerId
     User:
       type: object
-      description: A CEDAR user.
+      description: "A CEDAR user as the users listing shows it, without an email address."
       properties:
         '@id':
           type: string
@@ -13409,9 +13462,6 @@ components:
           type: integer
           format: int64
           description: Creation time as Unix timestamp.
-        email:
-          type: string
-          description: Email.
         firstName:
           type: string
           description: First name.
@@ -13450,7 +13500,8 @@ components:
           nullable: true
     UserListResponse:
       type: object
-      description: "One page of users, ordered by identifier."
+      description: "One page of users, ordered by identifier, or by name when q is\
+        \ given."
       properties:
         countCapped:
           type: boolean
@@ -13476,7 +13527,7 @@ components:
           description: How many items match. A lower bound when countCapped is true
         users:
           type: array
-          description: "The users, ordered by identifier."
+          description: "The users, ordered by identifier, or by name when q is given."
           items:
             $ref: "#/components/schemas/User"
     ValidationFinding:

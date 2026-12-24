@@ -75,6 +75,8 @@ public class CommandVersionResourceTest {
 
   private static final String TERMINOLOGY_VERSION_ID = "doid-version-hash";
   private static final String UNRESOLVED_ONTOLOGY = "UNRESOLVED";
+  private static final String EFO_TERM = "http://www.ebi.ac.uk/efo/EFO_0001794";
+  private static final String CCONT_VERSION_ID = "ccont-version-hash";
 
   public static final DropwizardTestSupport<ResourceServerConfiguration> SERVER =
       new DropwizardTestSupport<>(ResourceServerApplication.class,
@@ -461,6 +463,8 @@ public class CommandVersionResourceTest {
     assertFailedFreezeLeavesDraftUntouched();
     terminologyRequests = 0;
     publishingArtifact = true;
+    ((ObjectNode) publishTemplateDocument.path("_valueConstraints")).putArray("classes").addObject()
+        .put("source", "https://data.bioontology.org/ontologies/CCONT").put("uri", EFO_TERM);
     String body = "{\"@id\":\"" + publishTemplateId.getId() + "\",\"newVersion\":\"1.0.1\"}";
     int sent = SENT_REQUESTS.size();
 
@@ -469,8 +473,11 @@ public class CommandVersionResourceTest {
     Assertions.assertEquals(200, response.statusCode(), response.body());
     // The refusal tests expect no traced writes. This shows that the count sees the write a command makes
     Assertions.assertTrue(artifactWritesSince(sent) > 0, "the publication's write did not carry its request id");
-    Assertions.assertEquals(2, terminologyRequests);
+    Assertions.assertEquals(3, terminologyRequests);
     Assertions.assertNotNull(lastPublishedTemplate);
+    Assertions.assertEquals(CCONT_VERSION_ID,
+        lastPublishedTemplate.at("/_valueConstraints/classes/0/version/id").asText(),
+        "an imported class takes the release of its selected source");
     Assertions.assertEquals(TERMINOLOGY_VERSION_ID,
         lastPublishedTemplate.path("_valueConstraints").path("ontologies").path(0)
             .path("version").path("id").asText());
@@ -480,6 +487,35 @@ public class CommandVersionResourceTest {
     Assertions.assertEquals("bioportal-current",
         lastPublishedTemplate.at("/_valueConstraints/ontologies/1/sourceSystem").asText());
     Assertions.assertEquals("bibo:published", lastPublishedTemplate.path("bibo:status").asText());
+  }
+
+  /**
+   * A class is published only with a release of the source it selects. When that source is unavailable,
+   * lacks the class or is not stated, nothing is written, even though the class's own ontology resolves.
+   */
+  @Test
+  public void aClassWithoutAReleaseOfItsSelectedSourceStopsPublication() throws Exception {
+    CedarTemplateId draft = ownedTemplate("Class without a release of its source", "1.0.0", "bibo:draft");
+    for (String entry : List.of(
+        "{\"source\":\"NDDO\",\"uri\":\"" + EFO_TERM + "\"}",
+        "{\"source\":\"CCONT\",\"uri\":\"http://purl.obolibrary.org/obo/OGMS_0000024\"}",
+        "{\"source\":\"CCONT\",\"sourceSystem\":\"agroportal\",\"uri\":\"" + EFO_TERM + "\"}",
+        "{\"uri\":\"" + EFO_TERM + "\"}",
+        "{\"source\":\"CCONT\"}",
+        "{\"source\":\"CCONT\",\"uri\":\"not an IRI\"}")) {
+      scriptedDocument = documentOf(draft, "1.0.0", "bibo:draft");
+      scriptedDocument.putObject("_valueConstraints").putArray("classes")
+          .add(JsonMapper.STRICT_MAPPER.readTree(entry));
+      ObjectNode before = scriptedDocument.deepCopy();
+
+      HttpResponse<String> response = patchPublication(
+          "{\"@id\":\"" + draft.getId() + "\",\"newVersion\":\"1.0.1\"}");
+
+      Assertions.assertEquals(503, response.statusCode(), entry + ": " + response.body());
+      Assertions.assertTrue(SCRIPTED_PUT_CONDITIONS.isEmpty(), entry);
+      Assertions.assertEquals(before, scriptedDocument);
+    }
+    Assertions.assertEquals("bibo:draft", folderSession.findSchemaArtifactById(draft).getPublicationStatus().getValue());
   }
 
   @Test
@@ -1272,6 +1308,17 @@ public class CommandVersionResourceTest {
   private static void handleTerminologyRequest(HttpExchange exchange) throws IOException {
     exchange.getRequestBody().readAllBytes();
     terminologyRequests++;
+    String query = String.valueOf(exchange.getRequestURI().getQuery());
+    if (query.contains("term_iri=")) {
+      // CCONT imports the EFO class. A lookup by the class alone answers with the release of EFO.
+      String id = query.equals("source_acronym=CCONT&term_iri=" + EFO_TERM) ? CCONT_VERSION_ID
+          : query.equals("term_iri=" + EFO_TERM) ? "efo-version-hash" : null;
+      byte[] release = ("{\"id\":\"" + id + "\"}").getBytes(StandardCharsets.UTF_8);
+      exchange.sendResponseHeaders(id == null ? 404 : 200, id == null ? -1 : release.length);
+      if (id != null) exchange.getResponseBody().write(release);
+      exchange.close();
+      return;
+    }
     if (!exchange.getRequestURI().getPath().equals("/versions/current")
         || ("source_acronym=" + UNRESOLVED_ONTOLOGY).equals(exchange.getRequestURI().getQuery())) {
       exchange.sendResponseHeaders(404, -1);

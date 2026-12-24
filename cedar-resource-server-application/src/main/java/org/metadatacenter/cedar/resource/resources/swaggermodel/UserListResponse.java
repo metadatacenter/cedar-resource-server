@@ -11,10 +11,10 @@ import org.jspecify.annotations.Nullable;
  * <p>The endpoint returns an envelope with the users under a single key rather than a bare array,
  * so this bean names that key and points at the user description. It has no runtime role.</p>
  */
-@Schema(name = "UserListResponse", description = "One page of users, ordered by identifier.")
+@Schema(name = "UserListResponse", description = "One page of users, ordered by identifier, or by name when q is given.")
 public class UserListResponse extends org.metadatacenter.util.http.PagedListResponse {
 
-  @Schema(name = "users", description = "The users, ordered by identifier.")
+  @Schema(name = "users", description = "The users, ordered by identifier, or by name when q is given.")
   private @Nullable List<User> users;
 
   public @Nullable List<User> getUsers() {

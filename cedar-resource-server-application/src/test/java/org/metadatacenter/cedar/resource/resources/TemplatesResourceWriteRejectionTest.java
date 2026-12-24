@@ -330,9 +330,10 @@ public class TemplatesResourceWriteRejectionTest {
 
   @Test
   public void unavailableTemplateLookupRemainsServiceUnavailableForYamlInstances() throws Exception {
+    String templateId = draftTemplateId();
     String body = "type: instance\n"
         + "name: Outage fixture\n"
-        + "isBasedOn: https://repo.metadatacenter.org/templates/outage\n";
+        + "isBasedOn: " + templateId + "\n";
     HttpRequest request = HttpRequest.newBuilder()
         .uri(URI.create("http://localhost:" + SERVER.getLocalPort() + "/template-instances"))
         .header("Authorization", authHeaderUser1)
@@ -346,6 +347,67 @@ public class TemplatesResourceWriteRejectionTest {
     JsonNode error = JsonMapper.STRICT_MAPPER.readTree(response.body());
     Assertions.assertEquals("SERVICE_UNAVAILABLE", error.path("status").asText(), response.body());
     Assertions.assertEquals("Downstream service is unavailable", error.path("message").asText(), response.body());
+  }
+
+  @Test
+  public void instanceCreateAndValidationRefuseUnreadableBasedOnTemplateBeforeReachingArtifactServer() throws Exception {
+    String privateTemplateId = draftTemplateId();
+    String jsonInstance = JsonMapper.STRICT_MAPPER.createObjectNode()
+        .put("schema:isBasedOn", privateTemplateId)
+        .put("schema:name", "Cross-tenant instance probe")
+        .toString();
+    String yamlInstance = "type: instance\nname: Cross-tenant YAML probe\nisBasedOn: " + privateTemplateId + "\n";
+    String compositeWithoutSchema = "{\"instance\":{\"@context\":{},\"schema:isBasedOn\":\"" + privateTemplateId + "\"}}";
+    String compositeWithSchema = "{\"schema\":{},\"instance\":{\"@context\":{},\"schema:isBasedOn\":\"" + privateTemplateId + "\"}}";
+
+    // POST /template-instances (JSON and YAML) must refuse with 403 before touching artifact-server.
+    for (String[] entry : new String[][] {
+        {"/template-instances", "application/json", jsonInstance},
+        {"/template-instances", "application/yaml", yamlInstance},
+        {"/artifact-validations/instance", "application/json", jsonInstance},
+        {"/artifact-validations/instance", "application/yaml", yamlInstance},
+        {"/artifact-validations/instance", "application/json", compositeWithoutSchema},
+    }) {
+      HttpRequest request = HttpRequest.newBuilder()
+          .uri(URI.create("http://localhost:" + SERVER.getLocalPort() + entry[0]))
+          .header("Authorization", authHeaderUser2)
+          .header("Content-Type", entry[1])
+          .POST(HttpRequest.BodyPublishers.ofString(entry[2]))
+          .build();
+      HttpResponse<String> response = CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+      Assertions.assertEquals(403, response.statusCode(),
+          entry[0] + " (" + entry[1] + ") must refuse unreadable schema:isBasedOn: " + response.body());
+      Assertions.assertTrue(response.body().contains("noReadAccessToArtifact"), response.body());
+    }
+
+    // PUT /template-instances/{newId} (JSON and YAML) must also refuse with 403 before touching artifact-server.
+    String newInstanceId = cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.INSTANCE);
+    String putPath = "/template-instances/" + URLEncoder.encode(newInstanceId, StandardCharsets.UTF_8);
+    for (String[] entry : new String[][] {
+        {"application/json", jsonInstance},
+        {"application/yaml", yamlInstance},
+    }) {
+      HttpRequest request = HttpRequest.newBuilder()
+          .uri(URI.create("http://localhost:" + SERVER.getLocalPort() + putPath))
+          .header("Authorization", authHeaderUser2)
+          .header("Content-Type", entry[0])
+          .PUT(HttpRequest.BodyPublishers.ofString(entry[1]))
+          .build();
+      HttpResponse<String> response = CLIENT.send(request, HttpResponse.BodyHandlers.ofString());
+      Assertions.assertEquals(403, response.statusCode(),
+          "PUT " + putPath + " (" + entry[0] + ") must refuse unreadable schema:isBasedOn: " + response.body());
+      Assertions.assertTrue(response.body().contains("noReadAccessToArtifact"), response.body());
+    }
+
+    // Composite validation with an inline schema reads no stored template, so it reaches the (unavailable) artifact server.
+    HttpRequest inlineSchemaReq = HttpRequest.newBuilder()
+        .uri(URI.create("http://localhost:" + SERVER.getLocalPort() + "/artifact-validations/instance"))
+        .header("Authorization", authHeaderUser2)
+        .header("Content-Type", "application/json")
+        .POST(HttpRequest.BodyPublishers.ofString(compositeWithSchema))
+        .build();
+    HttpResponse<String> inlineResp = CLIENT.send(inlineSchemaReq, HttpResponse.BodyHandlers.ofString());
+    Assertions.assertEquals(503, inlineResp.statusCode(), inlineResp.body());
   }
 
   @Test
