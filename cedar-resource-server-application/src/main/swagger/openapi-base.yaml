@@ -676,6 +676,9 @@ components:
           type: string
           nullable: true
           description: Null clears the external identifier.
+        attachable:
+          type: boolean
+          description: Whether this category can be attached directly to artifacts.
       additionalProperties: false
     RenameRequest:
       type: object
@@ -1026,6 +1029,9 @@ components:
           format: uri
           nullable: true
           description: The category this one sits under. The root category has none.
+        attachable:
+          type: boolean
+          description: Whether this category can be attached directly to artifacts.
         sourceHash:
           type: string
           nullable: true
@@ -1159,6 +1165,8 @@ components:
           type: string
           format: uri
           nullable: true
+        attachable:
+          type: boolean
     JobStatus:
       type: object
       description: |

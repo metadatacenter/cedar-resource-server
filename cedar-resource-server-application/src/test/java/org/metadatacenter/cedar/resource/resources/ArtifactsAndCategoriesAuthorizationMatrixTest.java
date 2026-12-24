@@ -614,28 +614,28 @@ public class ArtifactsAndCategoriesAuthorizationMatrixTest {
     var categories = CedarDataServices.getInstance().getCategoryServiceSession(user1Context);
     Artifact constraint = artifacts.stream().filter(a -> a.id().contains("/value-constraints/")).findFirst().orElseThrow();
     var aid = CedarUntypedArtifactId.build(constraint.id());
-    var parent = categories.createCategory(rootCategoryId, "Constraint parent", "Classification test", null);
-    var child = categories.createCategory(parent.getResourceId(), "Constraint child", "Classification test", null);
+    var first = categories.createCategory(rootCategoryId, "Constraint first", "Classification test", null);
+    var second = categories.createCategory(rootCategoryId, "Constraint second", "Classification test", null);
     var body = JsonMapper.STRICT_MAPPER.createObjectNode().put("artifactId", constraint.id());
-    var ids = body.putArray("categoryIds").add(parent.getId()).add(child.getId());
+    var ids = body.putArray("categoryIds").add(first.getId()).add(second.getId());
     String permitted = body.toString();
     ids.add(inaccessibleCategoryId.getId());
     String mixed = body.toString();
     String attach = "/command/attach-categories";
     String detach = "/command/detach-categories";
     Assertions.assertEquals(403, request("POST", attach, mixed, actors.get(OWNER)).statusCode());
-    Assertions.assertFalse(categories.getAttachedCategoryIds(aid).contains(parent.getResourceId()));
-    for (int i = 0; i < 2; i++) {
-      var attached = request("POST", attach, permitted, actors.get(OWNER));
-      Assertions.assertEquals(200, attached.statusCode(), attached.body());
-      Assertions.assertEquals(2, categories.getAttachedCategoryIds(aid).stream()
-          .filter(c -> c.equals(parent.getResourceId()) || c.equals(child.getResourceId())).count());
-    }
+    Assertions.assertFalse(categories.getAttachedCategoryIds(aid).contains(first.getResourceId()));
+    var attached = request("POST", attach, permitted, actors.get(OWNER));
+    Assertions.assertEquals(200, attached.statusCode(), attached.body());
+    Assertions.assertEquals(2, categories.getAttachedCategoryIds(aid).stream()
+        .filter(c -> c.equals(first.getResourceId()) || c.equals(second.getResourceId())).count());
+    var duplicate = request("POST", attach, permitted, actors.get(OWNER));
+    Assertions.assertEquals(409, duplicate.statusCode(), duplicate.body());
     Assertions.assertEquals(403, request("POST", detach, mixed, actors.get(OWNER)).statusCode());
-    Assertions.assertTrue(categories.getAttachedCategoryIds(aid).contains(child.getResourceId()));
+    Assertions.assertTrue(categories.getAttachedCategoryIds(aid).contains(second.getResourceId()));
     Assertions.assertEquals(200, request("POST", detach, permitted, actors.get(OWNER)).statusCode());
-    Assertions.assertFalse(categories.getAttachedCategoryIds(aid).contains(child.getResourceId()));
-    Assertions.assertFalse(categories.getAttachedCategoryIds(aid).contains(parent.getResourceId()));
+    Assertions.assertFalse(categories.getAttachedCategoryIds(aid).contains(second.getResourceId()));
+    Assertions.assertFalse(categories.getAttachedCategoryIds(aid).contains(first.getResourceId()));
   }
 
   /**
@@ -660,7 +660,9 @@ public class ArtifactsAndCategoriesAuthorizationMatrixTest {
     Assertions.assertTrue(categories.getAttachedCategoryIds(artifactId).contains(single.getResourceId()));
 
     HttpResponse<String> again = request("POST", "/command/attach-categories", attachBody, actors.get(OWNER));
-    Assertions.assertEquals(200, again.statusCode(), again.body());
+    Assertions.assertEquals(409, again.statusCode(), again.body());
+    Assertions.assertEquals("categoryHierarchyConflict",
+        JsonMapper.STRICT_MAPPER.readTree(again.body()).get("errorKey").asText());
     Assertions.assertEquals(1, categories.getAttachedCategoryIds(artifactId).stream()
         .filter(single.getResourceId()::equals).count(), "a second attach must not duplicate the attachment");
 
