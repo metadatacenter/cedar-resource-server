@@ -28,10 +28,9 @@ import org.metadatacenter.model.folderserver.currentuserpermissions.FolderServer
 import org.metadatacenter.rest.assertion.noun.CedarInPlaceParameter;
 import org.metadatacenter.rest.assertion.noun.CedarParameter;
 import org.metadatacenter.rest.context.CedarRequestContext;
+import org.metadatacenter.server.CategoryAttachmentException;
 import org.metadatacenter.server.CategoryPermissionServiceSession;
-import org.metadatacenter.server.CategoryHierarchyConflictException;
 import org.metadatacenter.server.CategoryServiceSession;
-import org.metadatacenter.model.folderserver.basic.FolderServerCategory;
 import org.metadatacenter.server.FolderServiceSession;
 import org.metadatacenter.server.RevisionConflictException;
 import org.metadatacenter.server.VersionedCategoryPermissions;
@@ -171,7 +170,8 @@ public class CommandCategoriesResource extends AbstractResourceServerResource {
   @Timed
   @Path("/attach-categories")
   @Operation(summary = "Attach multiple categories to an artifact", description = "Attach a list of existing categories to an existing artifact. The user must have the updateResource capability on "
-          + "the artifact and the attachCategory capability on every category. Authorization is completed before any category is attached.",
+          + "the artifact and the attachCategory capability on every category. Authorization is completed before any category is attached. "
+          + "An artifact can carry a category together with its subcategories. The root category cannot be attached.",
       tags = {"Command", "Categories", "Category Operations"})
   @RequestBody(description = "Parameters of the attach operation", required = true, content = @Content(schema = @Schema(implementation = org.metadatacenter.cedar.resource.resources.swaggermodel.CategoryAttachListRequest.class)))
   @ApiResponses({
@@ -181,7 +181,7 @@ public class CommandCategoriesResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
       @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
-      @ApiResponse(responseCode = "409", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Category already attached or conflicts with an attached subcategory"),
+      @ApiResponse(responseCode = "409", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Category already attached"),
       @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
@@ -223,20 +223,6 @@ public class CommandCategoriesResource extends AbstractResourceServerResource {
       CedarParameter categoryIdParam = new CedarInPlaceParameter("categoryId", categoryId);
       c.must(categoryIdParam).be(NonEmpty);
       CedarCategoryId ccid = CedarCategoryId.build(categoryId);
-      FolderServerCategory category = categorySession.getCategoryById(ccid);
-      if (category != null && category.getParentCategoryId() != null && !category.isAttachable()) {
-        // Check that the user would at least have Classifier/detach authority before revealing
-        // state, or return 400 when an authorized classifier/admin attempts to attach a grouping
-        // or retired category.
-        if (dataServices.getCategoryPermissionServiceSession(c)
-            .userHasCapability(ccid, CategoryCapability.DETACH_CATEGORY)) {
-          return CedarResponse.badRequest()
-              .errorKey(CedarErrorKey.CATEGORY_NOT_ATTACHABLE)
-              .message("Category \"" + category.getName() + "\" cannot be attached to artifacts")
-              .parameter("categoryId", ccid.getId())
-              .build();
-        }
-      }
       userMustHaveCategoryCapability(c, ccid, CategoryCapability.ATTACH_CATEGORY);
       categoryIds.add(ccid);
     }
@@ -244,27 +230,20 @@ public class CommandCategoriesResource extends AbstractResourceServerResource {
     boolean changed;
     try {
       changed = categorySession.attachCategoriesToArtifact(categoryIds, aid);
-    } catch (CategoryHierarchyConflictException e) {
+    } catch (CategoryAttachmentException e) {
       return switch (e.getReason()) {
-        case NOT_ATTACHABLE -> CedarResponse.badRequest()
-            .errorKey(CedarErrorKey.CATEGORY_NOT_ATTACHABLE)
+        case ROOT_CATEGORY -> CedarResponse.badRequest()
+            .errorKey(CedarErrorKey.UNABLE_TO_ATTACH_CATEGORY)
             .message(e.getMessage())
             .parameter("categoryId", e.getCategoryId())
             .build();
-        case DUPLICATE_IN_REQUEST, HIERARCHY_CONFLICT_IN_REQUEST -> CedarResponse.badRequest()
-            .errorKey(CedarErrorKey.CATEGORY_HIERARCHY_CONFLICT)
+        case DUPLICATE_IN_REQUEST -> CedarResponse.badRequest()
+            .errorKey(CedarErrorKey.CATEGORY_ALREADY_ATTACHED)
             .message(e.getMessage())
             .parameter("categoryId", e.getCategoryId())
-            .parameter("conflictingCategoryId", e.getConflictingCategoryId())
             .build();
-        case ALREADY_ATTACHED, ANCESTOR_OF_ATTACHED -> CedarResponse.conflict()
-            .errorKey(CedarErrorKey.CATEGORY_HIERARCHY_CONFLICT)
-            .message(e.getMessage())
-            .parameter("categoryId", e.getCategoryId())
-            .parameter("conflictingCategoryId", e.getConflictingCategoryId())
-            .build();
-        case DETACH_PERMISSION_REQUIRED -> CedarResponse.forbidden()
-            .errorKey(CedarErrorKey.NO_WRITE_ACCESS_TO_CATEGORY)
+        case ALREADY_ATTACHED -> CedarResponse.conflict()
+            .errorKey(CedarErrorKey.CATEGORY_ALREADY_ATTACHED)
             .message(e.getMessage())
             .parameter("categoryId", e.getCategoryId())
             .build();

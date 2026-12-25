@@ -39,12 +39,14 @@ public final class ArtifactRestoreCompletionService implements AutoCloseable {
 
   private static final Logger log = LoggerFactory.getLogger(ArtifactRestoreCompletionService.class);
   private static final int BATCH_SIZE = 25;
+  private static final long UNUSED_LOCK_RETENTION_MILLIS = TimeUnit.DAYS.toMillis(1);
 
   private final CedarConfig cedarConfig;
   private final UserService userService;
   private final Neo4jArtifactRestoreOutbox outbox;
   private @Nullable ScheduledExecutorService executor;
   private @Nullable ScheduledFuture<?> relayTask;
+  private @Nullable ScheduledFuture<?> lockCleanupTask;
 
   public ArtifactRestoreCompletionService(CedarConfig cedarConfig, UserService userService) {
     this(cedarConfig, userService, new Neo4jArtifactRestoreOutbox(cedarConfig));
@@ -92,6 +94,18 @@ public final class ArtifactRestoreCompletionService implements AutoCloseable {
       return thread;
     });
     relayTask = executor.scheduleWithFixedDelay(this::resumeSafely, 5, 5, TimeUnit.SECONDS);
+    lockCleanupTask = executor.scheduleWithFixedDelay(this::removeUnusedLocksSafely, 1, 60, TimeUnit.MINUTES);
+  }
+
+  private void removeUnusedLocksSafely() {
+    try {
+      int removed = outbox.removeUnusedLocks(UNUSED_LOCK_RETENTION_MILLIS);
+      if (removed > 0) {
+        log.info("Removed {} restore locks of deleted artifacts", removed);
+      }
+    } catch (Exception e) {
+      log.error("The restore locks of deleted artifacts could not be removed", e);
+    }
   }
 
   private void resumeSafely() {
@@ -221,6 +235,10 @@ public final class ArtifactRestoreCompletionService implements AutoCloseable {
     if (relayTask != null) {
       relayTask.cancel(false);
       relayTask = null;
+    }
+    if (lockCleanupTask != null) {
+      lockCleanupTask.cancel(false);
+      lockCleanupTask = null;
     }
     if (executor != null) {
       executor.shutdownNow();

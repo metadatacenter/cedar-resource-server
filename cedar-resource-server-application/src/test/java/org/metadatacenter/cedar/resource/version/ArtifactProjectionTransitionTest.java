@@ -40,12 +40,12 @@ class ArtifactProjectionTransitionTest {
           + "pav_version:'0.0.1', bibo_status:'bibo:draft'})",Map.of("id",ID)).consume();
     }
     index=mock(NodeIndexingService.class);
-    when(index.indexDocumentForProjection(any(),isNull())).thenAnswer(call -> {
+    doAnswer(call -> {
       if (failure.get().equals("index")) throw new CedarProcessingException("index unavailable");
       FolderServerArtifact a=call.getArgument(0);
       persisted("index",a.getName());
       return null;
-    });
+    }).when(index).indexDocument(any(),isNull());
   }
 
   private VersionProjectionService relay() {
@@ -121,9 +121,9 @@ class ArtifactProjectionTransitionTest {
       });
     }
     try(var request=relay()) { request.completeRelated(request.relatedIds(draft),index,null); }
-    verify(index).indexDocumentForProjection(argThat(a -> a.getId().equals(release)),isNull());
-    verify(index).indexDocumentForProjection(argThat(a -> a.getId().equals(draft)),isNull());
-    verify(index,never()).indexDocumentForProjection(argThat(a -> a.getId().equals(ID)),isNull());
+    verify(index).indexDocument(argThat(a -> a.getId().equals(release)),isNull());
+    verify(index).indexDocument(argThat(a -> a.getId().equals(draft)),isNull());
+    verify(index,never()).indexDocument(argThat(a -> a.getId().equals(ID)),isNull());
     assertEquals(1,pending(),"The blocked projection stays durable, without blocking either version's index");
   }
 
@@ -135,7 +135,7 @@ class ArtifactProjectionTransitionTest {
       assertDerived("Second");
       assertTrue(earlier.complete(ID,index,null)); // No request-held content may be replayed here.
       assertDerived("Second");
-      verify(index,times(1)).indexDocumentForProjection(any(),isNull());
+      verify(index,times(1)).indexDocument(any(),isNull());
     }
   }
 
@@ -180,7 +180,7 @@ class ArtifactProjectionTransitionTest {
       FolderServerArtifact a=call.getArgument(0);
       if (a.getName().equals("First")) { entered.countDown(); assertTrue(release.await(10,TimeUnit.SECONDS)); }
       persisted("index",a.getName()); return null;
-    }).when(index).indexDocumentForProjection(any(),isNull());
+    }).when(index).indexDocument(any(),isNull());
     var threads=Executors.newFixedThreadPool(2);
     try(var first=relay();var second=relay()) {
       var projecting=threads.submit(() -> first.complete(ID,index,null));

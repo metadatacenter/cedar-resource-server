@@ -380,7 +380,8 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
                 createdName,
                 ModelUtil.extractDescriptionFromResource(resourceType, jsonNode).getValue(),
                 ModelUtil.extractIdentifierFromResource(resourceType, jsonNode).getValue(), null, null, cleanupJob,
-                org.metadatacenter.server.ArtifactCreationProvenance.fromDocument(jsonNode));
+                org.metadatacenter.server.ArtifactCreationProvenance.fromDocument(jsonNode),
+                inclusionContent(resourceType, entityContent));
 
         if (folderServerCreatedResource == null) {
           return CedarResponse.badRequest().errorKey(CedarErrorKey.RESOURCE_NOT_CREATED).build();
@@ -389,8 +390,9 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
         if (locationHeader != null) {
           response.setHeader(locationHeader.getName(), locationHeader.getValue());
         }
-        // index the artifact that has been created
-        createIndexArtifact(folderServerCreatedResource, c);
+        // The registration committed the copy's inclusion edges and search document as pending work, which
+        // is done here so the copy can be found at once.
+        completeArtifactProjection(newId, c);
         URI location = CedarUrlUtil.getLocationURI(templateProxyResponse);
         return Response.created(location).entity(entityContent).build();
       }

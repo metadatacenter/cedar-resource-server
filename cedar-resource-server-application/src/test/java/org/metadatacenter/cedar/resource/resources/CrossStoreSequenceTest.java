@@ -6,6 +6,8 @@ import com.sun.net.httpserver.HttpServer;
 import io.dropwizard.testing.DropwizardTestSupport;
 import io.dropwizard.testing.ResourceHelpers;
 import org.junit.jupiter.api.*;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.metadatacenter.bridge.CedarDataServices;
 import org.metadatacenter.cedar.resource.ClassScopedSearchPermissionServices;
 import org.metadatacenter.cedar.resource.ResourceServerApplication;
@@ -16,11 +18,13 @@ import org.metadatacenter.id.CedarArtifactId;
 import org.metadatacenter.id.CedarFolderId;
 import org.metadatacenter.model.CedarResourceType;
 import org.metadatacenter.model.SystemComponent;
+import org.metadatacenter.model.folderserver.basic.FolderServerElement;
 import org.metadatacenter.model.folderserver.basic.FolderServerFolder;
 import org.metadatacenter.model.folderserver.basic.FolderServerTemplate;
 import org.metadatacenter.rest.context.CedarRequestContextFactory;
 import org.metadatacenter.server.FolderServiceSession;
 import org.metadatacenter.server.search.elasticsearch.service.NoOpNodeIndexingService;
+import org.metadatacenter.server.search.elasticsearch.service.NodeIndexingService;
 import org.metadatacenter.server.search.util.IndexUtils;
 import org.metadatacenter.util.json.JsonMapper;
 import org.metadatacenter.util.test.EmbeddedCedarNeo4j;
@@ -143,11 +147,7 @@ class CrossStoreSequenceTest {
   @Test
   void aCommittedSaveKeepsItsDerivedWorkWhenSearchIsUnavailable() throws Exception {
     String id = createTemplate("Before index outage");
-    var index = org.mockito.Mockito.mock(org.metadatacenter.server.search.elasticsearch.service.NodeIndexingService.class);
-    org.mockito.Mockito.when(index.indexDocumentForProjection(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any()))
-        .thenThrow(new org.metadatacenter.exception.CedarProcessingException("search unavailable"));
-    AbstractResourceServerResource.injectServices(index,
-        new IndexUtils(config).getNodeSearchingService(), ClassScopedSearchPermissionServices.open(config));
+    makeSearchUnavailable();
     try {
       ObjectNode content = documents.get(id).body().deepCopy().put("schema:name", "Committed during outage");
       var saved = send("PUT", "/templates/" + enc(id), content.toString(), "\"1\"");
@@ -171,8 +171,7 @@ class CrossStoreSequenceTest {
             .path("schema:name").asText(), "recovery must retain the last committed document");
       }
     } finally {
-      AbstractResourceServerResource.injectServices(new NoOpNodeIndexingService(config),
-          new IndexUtils(config).getNodeSearchingService(), ClassScopedSearchPermissionServices.open(config));
+      makeSearchAvailable();
     }
   }
 
@@ -194,16 +193,11 @@ class CrossStoreSequenceTest {
     assertFalse(documents.containsKey(copiedId), "a refused copy must discard the newly created content-store orphan");
   }
 
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.ValueSource(strings = {"create", "copy", "draft"})
+  @ParameterizedTest
+  @ValueSource(strings = {"create", "copy", "draft"})
   void failedCreationAndFailedCleanupRecoverThroughANewRelay(String operation) throws Exception {
     String source = createTemplate("Durable cleanup source");
-    if (operation.equals("draft")) {
-      folders.updateArtifactById(artifactId(source), CedarResourceType.TEMPLATE,
-          Map.of(org.metadatacenter.server.neo4j.cypher.NodeProperty.PUBLICATION_STATUS, "bibo:published",
-              org.metadatacenter.server.neo4j.cypher.NodeProperty.VERSION, "0.0.1"));
-      documents.get(source).body().put("bibo:status", "bibo:published");
-    }
+    if (operation.equals("draft")) publish(source);
     FolderServerFolder target = new FolderServerFolder();
     target.setName("Destination removed during " + operation);
     target.setDescription("Failed-create recovery");
@@ -249,16 +243,11 @@ class CrossStoreSequenceTest {
    * because the destination disappeared. The document is removed and the identity is left free, so the
    * caller's retry with the same identity, into a folder that exists, creates there.
    */
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.ValueSource(strings = {"copy", "draft"})
+  @ParameterizedTest
+  @ValueSource(strings = {"copy", "draft"})
   void aGraphFailureAfterAWriteAtASuppliedIdentityLeavesTheIdentityFree(String operation) throws Exception {
     String source = createTemplate("Supplied identity source for " + operation);
-    if (operation.equals("draft")) {
-      folders.updateArtifactById(artifactId(source), CedarResourceType.TEMPLATE,
-          Map.of(org.metadatacenter.server.neo4j.cypher.NodeProperty.PUBLICATION_STATUS, "bibo:published",
-              org.metadatacenter.server.neo4j.cypher.NodeProperty.VERSION, "0.0.1"));
-      documents.get(source).body().put("bibo:status", "bibo:published");
-    }
+    if (operation.equals("draft")) publish(source);
     FolderServerFolder target = new FolderServerFolder();
     target.setName("Destination removed under a supplied " + operation + " identity");
     target.setDescription("Removed after the content write");
@@ -290,16 +279,11 @@ class CrossStoreSequenceTest {
    * since before the write, so the relay removes the late document, and the caller's retry at the
    * identity then creates there.
    */
-  @org.junit.jupiter.params.ParameterizedTest
-  @org.junit.jupiter.params.provider.ValueSource(strings = {"create", "copy", "draft"})
+  @ParameterizedTest
+  @ValueSource(strings = {"create", "copy", "draft"})
   void aWriteStoredAfterItsLostAnswerWasReadBackIsRemovedByTheRelay(String operation) throws Exception {
     String source = createTemplate("Late write source for " + operation);
-    if (operation.equals("draft")) {
-      folders.updateArtifactById(artifactId(source), CedarResourceType.TEMPLATE,
-          Map.of(org.metadatacenter.server.neo4j.cypher.NodeProperty.PUBLICATION_STATUS, "bibo:published",
-              org.metadatacenter.server.neo4j.cypher.NodeProperty.VERSION, "0.0.1"));
-      documents.get(source).body().put("bibo:status", "bibo:published");
-    }
+    if (operation.equals("draft")) publish(source);
     String identity = config.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.TEMPLATE);
     holdingTheNextCreate = true;
 
@@ -351,25 +335,148 @@ class CrossStoreSequenceTest {
             .put("newVersion", "0.0.2").put("draftId", identity);
   }
 
-  @Test
-  void anIndexFailureAfterCopyRegistrationDoesNotDeleteSuccessfulContent() throws Exception {
-    String source = createTemplate("Copy indexing outage source");
-    var index = org.mockito.Mockito.mock(org.metadatacenter.server.search.elasticsearch.service.NodeIndexingService.class);
-    org.mockito.Mockito.doThrow(new org.metadatacenter.exception.CedarProcessingException("index outage"))
-        .when(index).indexDocument(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+  private static void makeSearchUnavailable() throws Exception {
+    NodeIndexingService index = org.mockito.Mockito.mock(NodeIndexingService.class);
+    var outage = new org.metadatacenter.exception.CedarProcessingException("search unavailable");
+    org.mockito.Mockito.doThrow(outage).when(index)
+        .indexDocument(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any());
+    org.mockito.Mockito.doThrow(outage).when(index).removeDocumentFromIndex(org.mockito.ArgumentMatchers.any());
     AbstractResourceServerResource.injectServices(index,
         new IndexUtils(config).getNodeSearchingService(), ClassScopedSearchPermissionServices.open(config));
+  }
+
+  private static void makeSearchAvailable() {
+    AbstractResourceServerResource.injectServices(new NoOpNodeIndexingService(config),
+        new IndexUtils(config).getNodeSearchingService(), ClassScopedSearchPermissionServices.open(config));
+  }
+
+  /**
+   * An artifact created while search is unavailable is created all the same. Its registration recorded the document
+   * it still needs, which the relay writes once search answers.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"create", "copy", "draft"})
+  void anArtifactCreatedDuringASearchOutageIsIndexedAfterwards(String operation) throws Exception {
+    String source = createTemplate("Created during outage by " + operation);
+    if (operation.equals("draft")) publish(source);
+    String created = config.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.TEMPLATE);
+    makeSearchUnavailable();
     try {
-      ObjectNode command = JsonMapper.MAPPER.createObjectNode().put("@id", source)
-          .put("targetFolderId", home.getId()).put("nameTemplate", "Copy of {{name}}");
-      var failed = send("POST", "/command/copy-artifact-to-folder", command.toString(), null);
-      assertEquals(500, failed.statusCode());
-      assertNotNull(folders.findArtifactById(artifactId(copiedId)));
-      assertTrue(documents.containsKey(copiedId), "index failure must not compensate a committed registration");
-      assertNull(cleanupJob(copiedId), "registration must retire cleanup before downstream calls");
+      var answer = createAt(operation, source, created);
+
+      assertEquals(201, answer.statusCode(), answer.body());
+      assertNotNull(folders.findArtifactById(artifactId(created)));
+      assertTrue(documents.containsKey(created), "a search outage must not undo a committed registration");
+      assertNull(cleanupJob(created), "registration must retire cleanup before downstream calls");
+      assertEquals(1, projectionJobs(created), "the search document stays recorded as pending work");
     } finally {
-      AbstractResourceServerResource.injectServices(new NoOpNodeIndexingService(config),
-          new IndexUtils(config).getNodeSearchingService(), ClassScopedSearchPermissionServices.open(config));
+      makeSearchAvailable();
+    }
+
+    NoOpNodeIndexingService recovered = new NoOpNodeIndexingService(config);
+    try (var relay = new org.metadatacenter.cedar.resource.version.VersionProjectionService(config,
+        TestAuthUtil.getInMemoryUserService(config), recovered)) {
+      // The server's own relay may hold the job for a moment, so a pass can leave it for the next.
+      long deadline = System.nanoTime() + HANG_BOUND.toNanos();
+      while (projectionJobs(created) > 0 && System.nanoTime() < deadline) {
+        relay.completePending(recovered, CedarRequestContextFactory.fromUser(TestAuthUtil.getTestUser1(config)));
+        Thread.sleep(20);
+      }
+    }
+    assertEquals(0, projectionJobs(created));
+    assertTrue(recovered.wasIndexed(created));
+  }
+
+  /**
+   * A change to an element offers to update the templates that include it. A new template has to be among them from
+   * the start, without waiting for a first save.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"create", "copy", "draft"})
+  void aNewTemplateIsListedByTheElementItIncludes(String operation) throws Exception {
+    String element = createElement("Included by " + operation);
+    String source = createTemplate("Includes an element, by " + operation);
+    include(source, element);
+    if (operation.equals("draft")) publish(source);
+    String created = config.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.TEMPLATE);
+
+    var answer = createAt(operation, source, created);
+
+    assertEquals(201, answer.statusCode(), answer.body());
+    assertTrue(templatesIncluding(element).contains(created));
+  }
+
+  /** What a copy or a draft includes is part of its pending work, so an outage does not lose it. */
+  @ParameterizedTest
+  @ValueSource(strings = {"create", "copy", "draft"})
+  void theDocumentOfANewTemplateIsCommittedWithItsProjection(String operation) throws Exception {
+    String element = createElement("Included during outage by " + operation);
+    String source = createTemplate("Includes an element during outage, by " + operation);
+    include(source, element);
+    if (operation.equals("draft")) publish(source);
+    String created = config.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.TEMPLATE);
+    makeSearchUnavailable();
+    try {
+      var answer = createAt(operation, source, created);
+
+      assertEquals(201, answer.statusCode(), answer.body());
+      assertEquals(documents.get(created).body(), projectionContent(created));
+    } finally {
+      makeSearchAvailable();
+    }
+  }
+
+  /**
+   * A folder has no projection job. Each change to one commits an event with it instead, from which the worker writes
+   * or removes the folder's search document.
+   */
+  @Test
+  void aFolderChangedDuringASearchOutageLeavesAnEventForEachChange() throws Exception {
+    makeSearchUnavailable();
+    try (var outbox = new org.metadatacenter.server.search.permission.SearchPermissionOutboxReader(config)) {
+      ObjectNode body = JsonMapper.MAPPER.createObjectNode().put("folderId", home.getId())
+          .put("schema:name", "Created during outage").put("schema:description", "Search was unavailable");
+      var created = send("POST", "/folders", body.toString(), null);
+      assertEquals(201, created.statusCode(), created.body());
+      String id = JsonMapper.STRICT_MAPPER.readTree(created.body()).path("@id").asText();
+      assertEquals(1, outbox.eventsFor(id).size(), "create");
+
+      body.put("schema:name", "Renamed during outage").remove("folderId");
+      var renamed = send("PUT", "/folders/" + enc(id), body.toString(), etagOf(id));
+      assertEquals(200, renamed.statusCode(), renamed.body());
+      assertEquals(2, outbox.eventsFor(id).size(), "rename");
+
+      for (boolean open : new boolean[]{true, false}) {
+        var changed = client.send(HttpRequest.newBuilder(request("PATCH", "/folders/" + enc(id),
+                "{\"isOpen\":" + open + "}", etagOf(id)), (name, value) -> !name.equalsIgnoreCase("Content-Type"))
+            .header("Content-Type", "application/merge-patch+json").build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, changed.statusCode(), changed.body());
+        assertEquals(open ? 3 : 4, outbox.eventsFor(id).size(), "open: " + open);
+      }
+
+      var refused = send("DELETE", "/folders/" + enc(id), null, "\"99\"");
+      assertEquals(412, refused.statusCode(), refused.body());
+      assertEquals(4, outbox.eventsFor(id).size(), "a refused change commits no event");
+      var deleted = send("DELETE", "/folders/" + enc(id), null, etagOf(id));
+      assertEquals(204, deleted.statusCode(), deleted.body());
+      assertEquals(5, outbox.eventsFor(id).size(), "delete");
+      assertTrue(outbox.eventsFor(id).stream().allMatch(type -> type
+          == org.metadatacenter.server.search.SearchPermissionQueueEventType.RESOURCE_PERMISSION_CHANGED));
+    } finally {
+      makeSearchAvailable();
+    }
+  }
+
+  private static String etagOf(String folderId) throws Exception {
+    return send("GET", "/folders/" + enc(folderId), null, null).headers().firstValue("ETag").orElseThrow();
+  }
+
+  private static int projectionJobs(String id) {
+    var neo = org.metadatacenter.server.neo4j.Neo4jConfig.fromCedarConfig(config);
+    try (var driver = org.neo4j.driver.GraphDatabase.driver(neo.getUri(),
+        org.neo4j.driver.AuthTokens.basic(neo.getUserName(), neo.getUserPassword())); var session = driver.session()) {
+      return session.run("MATCH (j:CedarVersionProjection {resourceId:$id}) RETURN count(j) AS n", Map.of("id", id))
+          .single().get("n").asInt();
     }
   }
 
@@ -409,6 +516,49 @@ class CrossStoreSequenceTest {
         .put("schema:name", name).put("schema:description", "Cross-store audit")
         .put("pav:version", "0.0.1").put("bibo:status", "bibo:draft"), 1));
     return id;
+  }
+
+  private static String createElement(String name) {
+    String id = config.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.ELEMENT);
+    FolderServerElement element = new FolderServerElement();
+    element.setId(id); element.setName(name); element.setDescription("Cross-store audit");
+    element.setVersion("0.0.1"); element.setPublicationStatus("bibo:draft");
+    element.setLatestVersion(true); element.setLatestDraftVersion(true); element.setLatestPublishedVersion(false);
+    assertNotNull(folders.createResourceAsChildOfId(element, home));
+    return id;
+  }
+
+  /** Embeds an element in a stored template, without a save that would record the inclusion. */
+  private static void include(String template, String element) {
+    documents.get(template).body().putObject("properties").putObject("Included")
+        .put("type", "object").put("@type", "https://schema.metadatacenter.org/core/TemplateElement").put("@id", element);
+  }
+
+  private static java.util.Set<String> templatesIncluding(String element) throws Exception {
+    var answer = send("POST", "/inclusion-subgraphs/query",
+        JsonMapper.MAPPER.createObjectNode().put("@id", element).toString(), null);
+    assertEquals(200, answer.statusCode(), answer.body());
+    var ids = new java.util.HashSet<String>();
+    JsonMapper.STRICT_MAPPER.readTree(answer.body()).path("templates").fieldNames().forEachRemaining(ids::add);
+    return ids;
+  }
+
+  private static com.fasterxml.jackson.databind.JsonNode projectionContent(String id) throws Exception {
+    var neo = org.metadatacenter.server.neo4j.Neo4jConfig.fromCedarConfig(config);
+    try (var driver = org.neo4j.driver.GraphDatabase.driver(neo.getUri(),
+        org.neo4j.driver.AuthTokens.basic(neo.getUserName(), neo.getUserPassword())); var session = driver.session()) {
+      var content = session.run("MATCH (j:CedarVersionProjection {resourceId:$id}) RETURN j.content AS content",
+          Map.of("id", id)).single().get("content");
+      return content.isNull() ? null : JsonMapper.STRICT_MAPPER.readTree(content.asString());
+    }
+  }
+
+  /** Publishes a template in the graph and in the content store, so that a draft can follow it. */
+  private static void publish(String source) {
+    folders.updateArtifactById(artifactId(source), CedarResourceType.TEMPLATE,
+        Map.of(org.metadatacenter.server.neo4j.cypher.NodeProperty.PUBLICATION_STATUS, "bibo:published",
+            org.metadatacenter.server.neo4j.cypher.NodeProperty.VERSION, "0.0.1"));
+    documents.get(source).body().put("bibo:status", "bibo:published");
   }
 
   private static CedarArtifactId artifactId(String id) { return CedarArtifactId.build(id, CedarResourceType.TEMPLATE); }

@@ -223,6 +223,35 @@ public final class Neo4jArtifactRestoreOutbox implements AutoCloseable {
     }
   }
 
+  /**
+   * Removes the locks of deleted artifacts that nothing has used for {@code unusedForMillis}.
+   *
+   * <p>A lock holds the highest revision prepared for its artifact, which is what turns away a save whose
+   * response arrives late. An artifact can be created again under the identifier of a deleted one, so its
+   * lock has to outlast any save that was in flight at the deletion. A lock with a job outstanding stays.
+   *
+   * <p>A lock written before the time of use was recorded counts as used now. Each removal takes the
+   * node's lock and checks the time again, so a save that used the lock in between keeps it. The work
+   * commits in small batches, so a save never waits long for one.
+   *
+   * @return how many locks were removed
+   */
+  public int removeUnusedLocks(long unusedForMillis) {
+    try (Session session = driver.session()) {
+      session.run("MATCH (m:CedarArtifactRestoreLock) WHERE m.lockedAt IS NULL "
+          + "CALL (m) { SET m.lockedAt = coalesce(m.lockedAt, timestamp()) } IN TRANSACTIONS OF 1000 ROWS",
+          GraphTransactionTimeouts.longRunning()).consume();
+      return session.run("MATCH (m:CedarArtifactRestoreLock) WHERE m.lockedAt <= timestamp() - $unusedFor "
+          + "AND NOT EXISTS { MATCH (:Artifact {_id: m.resourceId}) } "
+          + "CALL (m) { SET m.lockVersion = m.lockVersion "
+          + "WITH m WHERE m.lockedAt <= timestamp() - $unusedFor "
+          + "AND NOT EXISTS { MATCH (:" + LABEL + " {resourceId: m.resourceId}) } "
+          + "DELETE m } IN TRANSACTIONS OF 1000 ROWS",
+          Map.of("unusedFor", unusedForMillis), GraphTransactionTimeouts.longRunning())
+          .consume().counters().nodesDeleted();
+    }
+  }
+
   /** Hold the same node lock used by graph completion for the entire conditional HTTP restore. */
   public void restoreIfPending(ArtifactRestoreJob job, java.util.function.ToIntFunction<ArtifactRestoreJob> restore) {
     attemptRestoreIfPending(job, pending -> new Attempt(restore.applyAsInt(pending), null));

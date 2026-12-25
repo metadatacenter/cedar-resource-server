@@ -22,7 +22,6 @@ import org.metadatacenter.error.CedarErrorKey;
 import org.metadatacenter.error.CedarErrorReasonKey;
 import org.metadatacenter.exception.CedarException;
 import org.metadatacenter.id.CedarFolderId;
-import org.metadatacenter.id.CedarUntypedFilesystemResourceId;
 import org.metadatacenter.model.folderserver.basic.FileSystemResource;
 import org.metadatacenter.model.folderserver.basic.FolderServerFolder;
 import org.metadatacenter.model.folderserver.currentuserpermissions.FolderServerFolderCurrentUserReport;
@@ -363,7 +362,7 @@ public class FoldersResource extends AbstractResourceServerResource {
         }
         boolean deleted;
         try {
-          deleted = folderSession.deleteFolderById(fid, RevisionPreconditionParser.parse(ifMatch));
+          deleted = folderSession.deleteFolderById(fid, RevisionPreconditionParser.parse(ifMatch), folderChangedEvent(fid));
         } catch (RevisionConflictException e) {
           return CedarResponse.status(org.metadatacenter.http.CedarResponseStatus.PRECONDITION_FAILED)
               .parameter("currentETag", RevisionPreconditionParser.format(e.getCurrentRevision()))
@@ -371,7 +370,7 @@ public class FoldersResource extends AbstractResourceServerResource {
               .build();
         }
         if (deleted) {
-          removeIndexDocument(CedarUntypedFilesystemResourceId.build(id));
+          removeFolderFromIndexNow(fid);
           return CedarResponse.noContent().build();
         }
         if (folderSession.findFolderById(fid) == null) {
@@ -556,7 +555,8 @@ public class FoldersResource extends AbstractResourceServerResource {
     brandNewFolder.setName(nameV);
     brandNewFolder.setDescription(descriptionV);
     try {
-      newFolder = folderSession.createFolderAsChildOfId(brandNewFolder, parentFolder.getResourceId(), newFolderId);
+      newFolder = folderSession.createFolderAsChildOfId(brandNewFolder, parentFolder.getResourceId(), newFolderId,
+          folderChangedEvent(newFolderId));
     } catch (org.metadatacenter.server.SiblingNameConflictException e) {
       return siblingNameConflictResponse(nameV);
     }
@@ -573,7 +573,7 @@ public class FoldersResource extends AbstractResourceServerResource {
 
     UriBuilder builder = uriInfo.getBaseUriBuilder().path("folders");
     URI uri = builder.path(CedarUrlUtil.urlEncode(linkedDataUtil.resourcePathId(CedarResourceType.FOLDER, newFolder.getId()))).build();
-    createIndexFolder(newFolder, c);
+    indexFolderNow(newFolder, c);
     return Response.created(uri).header(HttpHeaders.ETAG, RevisionPreconditionParser.format(1L))
         .entity(newFolder).build();
   }

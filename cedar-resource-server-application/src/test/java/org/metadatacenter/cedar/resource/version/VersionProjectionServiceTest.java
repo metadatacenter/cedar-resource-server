@@ -62,14 +62,14 @@ class VersionProjectionServiceTest {
       try(var service=new VersionProjectionService(GraphDatabase.driver(ScratchNeo4j.boltURI(),AuthTokens.none()),index,
           (artifact,previous) -> { assertNull(previous); calls.incrementAndGet(); });
           var s=reader.session()) {
-        when(index.indexDocumentForProjection(any(),isNull())).thenThrow(new org.metadatacenter.exception.CedarProcessingException("index unavailable"));
+        doThrow(new org.metadatacenter.exception.CedarProcessingException("index unavailable")).when(index).indexDocument(any(),isNull());
         service.completePending(index,null);
         assertEquals(1,s.run("MATCH (j:CedarVersionProjection) RETURN count(j) AS n").single().get("n").asInt());
         reset(index);
         // Recovery reads the current graph rather than replaying the stale object held by an old request.
         s.run("MATCH (a:Artifact {_id:$id}) SET a.isLatestVersion=false",Map.of("id",id)).consume();
         service.completePending(index,null);
-        verify(index).indexDocumentForProjection(argThat(a -> !((FolderServerSchemaArtifact)a).isLatestVersion()),isNull());
+        verify(index).indexDocument(argThat(a -> !((FolderServerSchemaArtifact)a).isLatestVersion()),isNull());
         assertEquals(0,s.run("MATCH (j:CedarVersionProjection) RETURN count(j) AS n").single().get("n").asInt());
         assertEquals(3,calls.get());
       }
@@ -98,11 +98,11 @@ class VersionProjectionServiceTest {
     var index=mock(NodeIndexingService.class);
     var writing=new CountDownLatch(1);
     var finish=new CountDownLatch(1);
-    when(index.indexDocumentForProjection(any(),isNull())).thenAnswer(call -> {
+    doAnswer(call -> {
       writing.countDown();
       assertTrue(finish.await(20,TimeUnit.SECONDS));
       return null;
-    });
+    }).when(index).indexDocument(any(),isNull());
     try(var reader=driver(); var service=new VersionProjectionService(driver(),index,(artifact,previous) -> {}); var s=reader.session()) {
       recorded(s,id);
       var projection=CompletableFuture.supplyAsync(() -> service.complete(id,index,null),threads);
@@ -114,12 +114,12 @@ class VersionProjectionServiceTest {
       },threads).get(10,TimeUnit.SECONDS);
       // A second writer of the same artifact leaves it to the one that holds the claim.
       assertTrue(service.complete(id,index,null));
-      verify(index,times(1)).indexDocumentForProjection(any(),isNull());
+      verify(index,times(1)).indexDocument(any(),isNull());
       assertEquals(1,jobs(s,id));
       finish.countDown();
       assertTrue(projection.get(20,TimeUnit.SECONDS));
       assertEquals(0,jobs(s,id));
-      verify(index,times(1)).indexDocumentForProjection(any(),isNull());
+      verify(index,times(1)).indexDocument(any(),isNull());
     }
   }
 
@@ -129,7 +129,7 @@ class VersionProjectionServiceTest {
     List<Boolean> written=new ArrayList<>();
     try(var reader=driver(); var service=new VersionProjectionService(driver(),index,(artifact,previous) -> {}); var s=reader.session()) {
       recorded(s,id);
-      when(index.indexDocumentForProjection(any(),isNull())).thenAnswer(call -> {
+      doAnswer(call -> {
         written.add(((FolderServerSchemaArtifact)call.getArgument(0)).isLatestVersion());
         if (written.size()==1) {
           // A request commits a change to the same artifact while its earlier state is on the wire.
@@ -143,7 +143,7 @@ class VersionProjectionServiceTest {
           }
         }
         return null;
-      });
+      }).when(index).indexDocument(any(),isNull());
       assertTrue(service.complete(id,index,null));
       // The stale write is followed by the current state, and only then is the job removed.
       assertEquals(List.of(true,false),written);
@@ -157,14 +157,14 @@ class VersionProjectionServiceTest {
     var writes=new AtomicInteger();
     try(var reader=driver(); var service=new VersionProjectionService(driver(),index,(artifact,previous) -> {}); var s=reader.session()) {
       recorded(s,id);
-      when(index.indexDocumentForProjection(any(),isNull())).thenAnswer(call -> {
+      doAnswer(call -> {
         writes.incrementAndGet();
         // Another caller records a change during every write, as on an artifact many are editing.
         try(var other=reader.session()) {
           other.writeTransaction(tx -> { VersionChainTransaction.lock(tx); VersionChainTransaction.enqueue(tx,id,false); return null; });
         }
         return null;
-      });
+      }).when(index).indexDocument(any(),isNull());
       // The request reports no failure and stops paying for other callers' changes.
       assertTrue(service.complete(id,index,null));
       assertEquals(2,writes.get());
@@ -197,7 +197,7 @@ class VersionProjectionServiceTest {
       }
       for (var completion : completions) assertTrue(completion.get(30,TimeUnit.SECONDS));
       for (String id : ids) assertEquals(0,jobs(s,id));
-      verify(index,times(callers)).indexDocumentForProjection(any(),isNull());
+      verify(index,times(callers)).indexDocument(any(),isNull());
       // One turn for the holder and one for all five claims. The removals share turns as they
       // arrive, so they take between one and five. A turn for each claim and removal would be ten.
       long turns=lockRevision(s)-before;
@@ -258,7 +258,7 @@ class VersionProjectionServiceTest {
     var index=mock(NodeIndexingService.class);
     try(var reader=driver(); var service=new VersionProjectionService(driver(),index,(artifact,previous) -> {}); var s=reader.session()) {
       recorded(s,id);
-      when(index.indexDocumentForProjection(any(),isNull())).thenAnswer(call -> {
+      doAnswer(call -> {
         try(var other=reader.session()) {
           other.writeTransaction(tx -> {
             VersionChainTransaction.delete(tx,id);
@@ -267,7 +267,7 @@ class VersionProjectionServiceTest {
           });
         }
         return null;
-      });
+      }).when(index).indexDocument(any(),isNull());
       assertTrue(service.complete(id,index,null));
       // The deletion removed the document before this write landed, so the write has to be undone.
       verify(index).removeDocumentFromIndex(argThat(resource -> id.equals(resource.getId())));
@@ -288,7 +288,7 @@ class VersionProjectionServiceTest {
       s.run("MATCH (j:CedarVersionProjection {resourceId:$id}) SET j.claimedAt=timestamp()-$age",
           Map.of("id",id,"age",VersionProjectionService.CLAIM_MILLIS+1000)).consume();
       assertTrue(service.complete(id,index,null));
-      verify(index).indexDocumentForProjection(any(),isNull());
+      verify(index).indexDocument(any(),isNull());
       assertEquals(0,jobs(s,id));
     }
   }
