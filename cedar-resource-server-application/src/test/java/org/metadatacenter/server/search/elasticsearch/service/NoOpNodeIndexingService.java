@@ -4,7 +4,6 @@ import org.metadatacenter.config.CedarConfig;
 import org.metadatacenter.id.CedarFilesystemResourceId;
 import org.metadatacenter.model.folderserver.basic.FileSystemResource;
 import org.metadatacenter.rest.context.CedarRequestContext;
-import org.metadatacenter.server.search.IndexedDocumentId;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -24,14 +23,8 @@ public class NoOpNodeIndexingService extends NodeIndexingService {
   }
 
   @Override
-  public IndexedDocumentId indexDocument(FileSystemResource resource, CedarRequestContext requestContext) {
+  public void indexDocument(FileSystemResource resource, CedarRequestContext requestContext) {
     lastIndexed.put(resource.getId(), resource);
-    return null;
-  }
-
-  @Override
-  public IndexedDocumentId indexDocumentForProjection(FileSystemResource resource, CedarRequestContext context) {
-    return indexDocument(resource, context);
   }
 
   public boolean wasIndexed(String resourceId) {

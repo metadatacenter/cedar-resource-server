@@ -162,7 +162,7 @@ public final class VersionProjectionService implements AutoCloseable {
             if (Boolean.TRUE.equals(claimed.job().get("syncPrevious"))) links.write(artifact,(String)claimed.artifact().get("pav_previousVersion"));
             if (claimed.job().get("content") instanceof String content) contents.write(artifact,JsonMapper.STRICT_MAPPER.readTree(content),context);
             // Replace by stable ID, without the previous delete-then-index visibility gap.
-            indexing.indexDocumentForProjection(artifact,context);
+            indexing.indexDocument(artifact,context);
           }
           switch (settle(id,claim,generation(claimed.job()))) {
             case REMOVED: return Outcome.DONE;

@@ -389,8 +389,9 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
         if (locationHeader != null) {
           response.setHeader(locationHeader.getName(), locationHeader.getValue());
         }
-        // index the artifact that has been created
-        createIndexArtifact(folderServerCreatedResource, c);
+        // The registration committed the copy's search document as pending work, which is done here so
+        // the copy can be found at once.
+        completeArtifactProjection(newId, c);
         URI location = CedarUrlUtil.getLocationURI(templateProxyResponse);
         return Response.created(location).entity(entityContent).build();
       }

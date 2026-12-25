@@ -334,9 +334,10 @@ public final class RecursiveFolderResource extends AbstractResourceServerResourc
           return new Step(false, Reason.ITEM_CHANGED);
         if (node instanceof FolderServerFolder folder) {
           if (folder.isSystem() || folder.isRoot() || folder.isUserHome() ||
-              !folders.deleteFolderById(id.asFolderId(), RevisionPreconditionParser.parse(expected.etag())))
+              !folders.deleteFolderById(id.asFolderId(), RevisionPreconditionParser.parse(expected.etag()),
+                  folderChangedEvent(id.asFolderId())))
             return new Step(false, Reason.FOLDER_CHANGED);
-          removeIndexDocument(CedarUntypedFilesystemResourceId.build(expected.id()));
+          removeFolderFromIndexNow(id);
           return new Step(true, Reason.COMPLETED);
         }
         try (Response response = executeArtifactDelete(c, node.getType(), id.asArtifactId(), expected.etag())) {

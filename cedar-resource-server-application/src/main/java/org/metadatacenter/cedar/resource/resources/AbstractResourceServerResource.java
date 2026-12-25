@@ -66,7 +66,6 @@ import org.metadatacenter.rest.assertion.noun.CedarInPlaceParameter;
 import org.metadatacenter.rest.assertion.noun.CedarParameter;
 import org.metadatacenter.rest.context.CedarRequestContext;
 import org.metadatacenter.server.*;
-import org.metadatacenter.server.resource.ArtifactCopyOperations;
 import org.metadatacenter.server.cache.user.ProvenanceNameUtil;
 import org.metadatacenter.server.neo4j.cypher.NodeProperty;
 import org.metadatacenter.server.result.BackendCallResult;
@@ -74,7 +73,6 @@ import org.metadatacenter.server.security.model.user.CedarUser;
 import org.metadatacenter.server.search.elasticsearch.service.NodeIndexingService;
 import org.metadatacenter.server.search.elasticsearch.service.NodeSearchingService;
 import org.metadatacenter.server.search.permission.SearchPermissionEnqueueService;
-import org.metadatacenter.server.search.util.InclusionSubgraphUtil;
 import org.metadatacenter.server.security.model.auth.CedarPermission;
 import org.metadatacenter.server.security.model.permission.category.CategoryCapability;
 import org.metadatacenter.server.security.model.permission.resource.ResourceCapability;
@@ -799,7 +797,9 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
             }
           }
           FolderServerArtifact newResource = folderSession.createResourceWithCleanup(brandNewResource, fid, cleanupJob,
-              org.metadatacenter.server.ArtifactCreationProvenance.fromDocument(templateJsonNode));
+              org.metadatacenter.server.ArtifactCreationProvenance.fromDocument(templateJsonNode),
+              resourceType == CedarResourceType.TEMPLATE || resourceType == CedarResourceType.ELEMENT
+                  ? templateEntityContent : null);
 
           if (newResource == null) {
             return CedarResponse.badRequest()
@@ -814,8 +814,9 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
           // Registration retired cleanup in its graph transaction; downstream failures cannot undo it.
           UriBuilder builder = uriInfo.getAbsolutePathBuilder();
           URI uri = builder.path(CedarUrlUtil.urlEncode(linkedDataUtil.resourcePathId(resourceType, id))).build();
-          updateInclusionSubgraphIfNeeded(context, newResource, templateJsonNode);
-          createIndexArtifact(newResource, context);
+          // The registration committed the artifact's inclusion edges and search document as pending work.
+          // It is done here so the artifact can be found at once, and what fails is tried again later.
+          completeArtifactProjection(aid, context);
           return Response.created(uri).entity(templateJsonNode).build();
         } else {
           return CedarResponse.internalServerError().errorKey(CedarErrorKey.RESOURCE_NOT_CREATED).build();
@@ -835,14 +836,6 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       if (stored && !registered) {
         undo.set(undoOfUnregisteredCreate(context, resourceType, storedId));
       }
-    }
-  }
-
-  private void updateInclusionSubgraphIfNeeded(CedarRequestContext context, FolderServerArtifact resource, JsonNode templateJsonNode) {
-    if (resource.getType() == CedarResourceType.ELEMENT || resource.getType() == CedarResourceType.TEMPLATE) {
-      InclusionSubgraphServiceSession inclusionSubgraphSession = dataServices.getInclusionSubgraphServiceSession(context);
-      FolderServerResourceExtract resourceExtract = FolderServerResourceExtract.fromNode(resource);
-      InclusionSubgraphUtil.updateResourceInclusionInfo(resourceExtract, inclusionSubgraphSession, templateJsonNode);
     }
   }
 
@@ -2415,12 +2408,35 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     }
   }
 
-  protected void createIndexArtifact(FolderServerArtifact folderServerArtifact, CedarRequestContext c) throws CedarProcessingException {
-    ArtifactCopyOperations.indexCreatedArtifact(nodeIndexingService(), folderServerArtifact, c);
+  /**
+   * The event that brings a folder's search document up to date, to commit with a change to the folder.
+   * The worker applies it, so a folder is found under its current name even if the index was unreachable
+   * while the request ran.
+   */
+  protected static GraphWrite folderChangedEvent(CedarFolderId id) {
+    return searchPermissionEnqueueService().permissionsChangedEvent(id, false);
   }
 
-  protected void createIndexFolder(FolderServerFolder folderServerFolder, CedarRequestContext c) throws CedarProcessingException {
-    nodeIndexingService().indexDocument(folderServerFolder, c);
+  /**
+   * Writes a folder's search document out at once, so the folder can be found when the request is
+   * answered. The change is already committed with its {@link #folderChangedEvent}, which does the same
+   * work, so a failure here does not fail the request.
+   */
+  protected void indexFolderNow(FolderServerFolder folder, CedarRequestContext c) {
+    try {
+      nodeIndexingService().indexDocument(folder, c);
+    } catch (Exception e) {
+      log.warn("The search document of folder {} waits for the worker: {}", folder.getId(), e.toString());
+    }
+  }
+
+  /** The same for a folder that was deleted. */
+  protected void removeFolderFromIndexNow(CedarFilesystemResourceId id) {
+    try {
+      removeIndexDocument(id);
+    } catch (Exception e) {
+      log.warn("The search document of deleted folder {} waits for the worker: {}", id.getId(), e.toString());
+    }
   }
 
   protected void updateIndexResource(FolderServerArtifact artifact, CedarRequestContext c) throws CedarProcessingException {
@@ -2490,13 +2506,13 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     FolderServiceSession folderSession = dataServices.getFolderServiceSession(c);
     try {
       VersionedResource<FolderServerFolder> updated = open
-          ? folderSession.setOpen(folderId, precondition)
-          : folderSession.setNotOpen(folderId, precondition);
+          ? folderSession.setOpen(folderId, precondition, folderChangedEvent(folderId))
+          : folderSession.setNotOpen(folderId, precondition, folderChangedEvent(folderId));
       if (updated == null) {
         return CedarResponse.notFound().id(folderId).errorKey(CedarErrorKey.FOLDER_NOT_FOUND)
             .message("The folder can not be found by id").build();
       }
-      updateIndexFolder(updated.resource(), c);
+      indexFolderNow(updated.resource(), c);
       return Response.ok().header(HttpHeaders.ETAG, RevisionPreconditionParser.format(updated.revision()))
           .entity(updated.resource()).build();
     } catch (RevisionConflictException e) {
@@ -2535,11 +2551,6 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
         .parameter("currentETag", RevisionPreconditionParser.format(e.getCurrentRevision()))
         .message("The resource's OpenView state has changed since it was read")
         .build();
-  }
-
-  protected void updateIndexFolder(FolderServerFolder folderServerFolder, CedarRequestContext c) throws CedarProcessingException {
-    nodeIndexingService().removeDocumentFromIndex(folderServerFolder.getResourceId());
-    nodeIndexingService().indexDocument(folderServerFolder, c);
   }
 
   protected void removeIndexDocument(CedarFilesystemResourceId resourceId) throws CedarProcessingException {
@@ -2631,7 +2642,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       }
       VersionedResource<FolderServerFolder> updatedSnapshot;
       try {
-        updatedSnapshot = folderSession.updateFolderById(folderId, updateFields, precondition);
+        updatedSnapshot = folderSession.updateFolderById(folderId, updateFields, precondition, folderChangedEvent(folderId));
       } catch (SiblingNameConflictException e) {
         return siblingNameConflictResponse(nameV);
       } catch (RevisionConflictException e) {
@@ -2647,14 +2658,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       }
       FolderServerFolder folderServerFolderUpdated = updatedSnapshot.resource();
 
-      String newName = folderServerFolderUpdated.getName();
-      if (oldName == null || !oldName.equals(newName)) {
-        removeIndexDocument(folderId);
-        createIndexFolder(folderServerFolderUpdated, c);
-      } else {
-        updateIndexFolder(folderServerFolderUpdated, c);
-      }
-
+      indexFolderNow(folderServerFolderUpdated, c);
 
       ProvenanceNameUtil.addProvenanceDisplayName(folderServerFolderUpdated);
       return Response.ok().header(HttpHeaders.ETAG, RevisionPreconditionParser.format(updatedSnapshot.revision()))
