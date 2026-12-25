@@ -29,11 +29,11 @@ import static org.metadatacenter.util.test.PermissionMatrix.Actor.OWNER;
  * command can quietly lose its gate.
  *
  * <p>Each of these commands carried its own inline {@code c.must(c.user()).have(...)} check rather than
- * sharing one policy, and that per-route pattern has already slipped more than once:
- * {@code load-valuesets-ontology} once shipped with its check commented out (reachable by any logged-in
- * user), and {@code auth-user-callback} asserted only {@code LoggedIn}, leaving the Keycloak
- * provisioning path open to any logged-in caller. Both are fixed; this table is the regression net that
- * fails the moment a gate is dropped or points at the wrong permission again.
+ * sharing one policy, and that per-route pattern has already slipped more than once: one command shipped
+ * with its check commented out (reachable by any logged-in user), and {@code auth-user-callback} asserted
+ * only {@code LoggedIn}, leaving the Keycloak provisioning path open to any logged-in caller. Both are
+ * fixed; this table is the regression net that fails the moment a gate is dropped or points at the wrong
+ * permission again.
  *
  * <p>Every mutating command must refuse an anonymous caller with 401 and an authenticated non-admin with
  * 403. The two admin permissions ({@code SEARCH_INDEX_REINDEX} and {@code USER_UPDATE}) come only from
@@ -103,7 +103,6 @@ public class AdminCommandAuthorizationMatrixTest {
     // reaching it can forge user records, home folders and group membership. Its only legitimate caller
     // is the Keycloak event listener, which authenticates with the admin API key and passes the gate.
     for (String path : new String[] {
-        "/command/load-valuesets-ontology",
         "/command/regenerate-search-index",
         "/command/generate-empty-search-index",
         "/jobs/00000000-0000-0000-0000-000000000000/reset",

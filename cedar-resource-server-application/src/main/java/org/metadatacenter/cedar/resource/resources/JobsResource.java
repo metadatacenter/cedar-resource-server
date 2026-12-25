@@ -41,7 +41,7 @@ import static org.metadatacenter.rest.assertion.GenericAssertions.LoggedIn;
 import org.jspecify.annotations.Nullable;
 
 /**
- * The jobs this server runs: search index rebuilds and value sets ontology imports.
+ * The jobs this server runs, which are search index rebuilds.
  *
  * <p>A command that starts a job answers 202 with a Location naming the job here. Jobs are held in
  * memory, so the collection holds what this process has run, within a window of the most recent, and
@@ -55,7 +55,7 @@ public class JobsResource extends AbstractResourceServerResource {
 
   private static final int DEFAULT_PAGE_SIZE = 100;
   private static final int MAX_PAGE_SIZE = 500;
-  private static final List<String> KINDS = List.of(JobStatus.SEARCH_INDEX, JobStatus.VALUE_SETS_IMPORT);
+  private static final List<String> KINDS = List.of(JobStatus.SEARCH_INDEX);
 
   public JobsResource(CedarConfig cedarConfig) {
     super(cedarConfig);
@@ -69,10 +69,9 @@ public class JobsResource extends AbstractResourceServerResource {
   @GET
   @Timed
   @Operation(summary = "List the jobs this server knows",
-      description = "List the search index rebuilds and value sets ontology imports this server still knows, "
-          + "newest first, so the first job of a kind is the one running now or the one that ran last. "
-          + "Jobs are held in memory: the listing holds the most recent twenty of each kind since the last "
-          + "restart, and the rebuild that restart interrupted.")
+      description = "List the search index rebuilds this server still knows, newest first, so the first is the "
+          + "one running now or the one that ran last. Jobs are held in memory: the listing holds the most "
+          + "recent twenty since the last restart, and the rebuild that restart interrupted.")
   @ApiResponses({
       @ApiResponse(responseCode = "200", description = "One page of jobs",
           content = @Content(schema = @Schema(ref = "#/components/schemas/JobPage"))),
@@ -81,8 +80,8 @@ public class JobsResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   public Response listJobs(
-      @Parameter(description = "Return only jobs of this kind: search-index or value-sets-import. Omit it for both.",
-          schema = @Schema(type = "string", allowableValues = {"search-index", "value-sets-import"}))
+      @Parameter(description = "Return only jobs of this kind. The server runs one kind, search-index.",
+          schema = @Schema(type = "string", allowableValues = {"search-index"}))
       @QueryParam(QP_KIND) Optional<String> kind,
       @Parameter(description = "How many jobs to return, from 1 to " + MAX_PAGE_SIZE + ". Defaults to "
           + DEFAULT_PAGE_SIZE + ".",
@@ -116,9 +115,9 @@ public class JobsResource extends AbstractResourceServerResource {
   @Timed
   @Path("/{id}")
   @Operation(summary = "Get the status of one job",
-      description = "Report what became of the job named by the identifier its command returned, of whatever "
-          + "kind. Jobs are held in memory, so an identifier from before the last restart, or one that twenty "
-          + "later jobs of its kind have pushed out, is no longer known. The exception is a rebuild the "
+      description = "Report what became of the job named by the identifier its command returned. "
+          + "Jobs are held in memory, so an identifier from before the last restart, or one that twenty "
+          + "later jobs have pushed out, is no longer known. The exception is a rebuild the "
           + "restart interrupted, which answers as INTERRUPTED.")
   @ApiResponses({
       @ApiResponse(responseCode = "200", description = "The job and its current state",
@@ -142,11 +141,10 @@ public class JobsResource extends AbstractResourceServerResource {
   @Timed
   @Path("/{id}/reset")
   @Operation(summary = "Take back the claim of a job that stopped reporting progress",
-      description = "Only one rebuild of an index, and one value sets import, runs at a time. A job that never "
-          + "returns would otherwise hold its claim until the server restarted, refusing every later command "
-          + "with a conflict naming a job that is not running. Once a rebuild has reported no progress for an "
-          + "hour, or an import has run for six, the status reports it as overdue and this takes its claim "
-          + "back, so the next command can run. It does not stop the abandoned job, which nothing can, so run "
+      description = "Only one rebuild of an index runs at a time. A job that never returns would otherwise "
+          + "hold its claim until the server restarted, refusing every later command with a conflict naming a "
+          + "job that is not running. Once a rebuild has reported no progress for an hour, the status reports it "
+          + "as overdue and this takes its claim back, so the next command can run. It does not stop the abandoned job, which nothing can, so run "
           + "it only once the log shows that job has stopped making progress. A job within its deadline is "
           + "left alone and answers with a conflict, as does one that has finished.",
       tags = {"Jobs", "Administration"})

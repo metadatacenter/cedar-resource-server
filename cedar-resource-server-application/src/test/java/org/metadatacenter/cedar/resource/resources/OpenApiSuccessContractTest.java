@@ -26,9 +26,8 @@ class OpenApiSuccessContractTest {
   void everySuccessPayloadIsDescribed() throws IOException {
     try (InputStream input = getClass().getResourceAsStream("/assets/swagger-api/swagger.json")) {
       OpenApiSuccessContract.assertDescribed(input,
-          // Administrative commands whose only input is the index, import or job they claim.
+          // Administrative commands whose only input is the index or job they claim.
           "POST /command/generate-empty-search-index",
-          "POST /command/load-valuesets-ontology",
           "POST /jobs/{id}/reset");
     }
   }
