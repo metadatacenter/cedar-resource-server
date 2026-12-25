@@ -799,7 +799,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
 
               FolderServerArtifact newResource = folderSession.createDraftWithCleanup(brandNewResource, fid, propagateSharing,
                   cleanupJob, org.metadatacenter.server.ArtifactCreationProvenance.fromDocument(artifactServerPostResponseNode),
-                  inclusionContent(artifactType, artifactServerPostBody));
+                  inclusionContent(artifactType, artifactServerPostResponseNode.toString()));
               if (newResource == null) {
                 BackendCallResult backendCallResult = new BackendCallResult();
                 backendCallResult.addError(CedarErrorType.SERVER_ERROR)
