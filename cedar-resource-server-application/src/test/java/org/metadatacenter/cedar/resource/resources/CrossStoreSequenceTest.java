@@ -18,6 +18,7 @@ import org.metadatacenter.id.CedarArtifactId;
 import org.metadatacenter.id.CedarFolderId;
 import org.metadatacenter.model.CedarResourceType;
 import org.metadatacenter.model.SystemComponent;
+import org.metadatacenter.model.folderserver.basic.FolderServerElement;
 import org.metadatacenter.model.folderserver.basic.FolderServerFolder;
 import org.metadatacenter.model.folderserver.basic.FolderServerTemplate;
 import org.metadatacenter.rest.context.CedarRequestContextFactory;
@@ -387,6 +388,45 @@ class CrossStoreSequenceTest {
   }
 
   /**
+   * A change to an element offers to update the templates that include it. A new template has to be among them from
+   * the start, without waiting for a first save.
+   */
+  @ParameterizedTest
+  @ValueSource(strings = {"create", "copy", "draft"})
+  void aNewTemplateIsListedByTheElementItIncludes(String operation) throws Exception {
+    String element = createElement("Included by " + operation);
+    String source = createTemplate("Includes an element, by " + operation);
+    include(source, element);
+    if (operation.equals("draft")) publish(source);
+    String created = config.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.TEMPLATE);
+
+    var answer = createAt(operation, source, created);
+
+    assertEquals(201, answer.statusCode(), answer.body());
+    assertTrue(templatesIncluding(element).contains(created));
+  }
+
+  /** What a copy or a draft includes is part of its pending work, so an outage does not lose it. */
+  @ParameterizedTest
+  @ValueSource(strings = {"create", "copy", "draft"})
+  void theDocumentOfANewTemplateIsCommittedWithItsProjection(String operation) throws Exception {
+    String element = createElement("Included during outage by " + operation);
+    String source = createTemplate("Includes an element during outage, by " + operation);
+    include(source, element);
+    if (operation.equals("draft")) publish(source);
+    String created = config.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.TEMPLATE);
+    makeSearchUnavailable();
+    try {
+      var answer = createAt(operation, source, created);
+
+      assertEquals(201, answer.statusCode(), answer.body());
+      assertEquals(documents.get(created).body(), projectionContent(created));
+    } finally {
+      makeSearchAvailable();
+    }
+  }
+
+  /**
    * A folder has no projection job. Each change to one commits an event with it instead, from which the worker writes
    * or removes the folder's search document.
    */
@@ -476,6 +516,41 @@ class CrossStoreSequenceTest {
         .put("schema:name", name).put("schema:description", "Cross-store audit")
         .put("pav:version", "0.0.1").put("bibo:status", "bibo:draft"), 1));
     return id;
+  }
+
+  private static String createElement(String name) {
+    String id = config.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.ELEMENT);
+    FolderServerElement element = new FolderServerElement();
+    element.setId(id); element.setName(name); element.setDescription("Cross-store audit");
+    element.setVersion("0.0.1"); element.setPublicationStatus("bibo:draft");
+    element.setLatestVersion(true); element.setLatestDraftVersion(true); element.setLatestPublishedVersion(false);
+    assertNotNull(folders.createResourceAsChildOfId(element, home));
+    return id;
+  }
+
+  /** Embeds an element in a stored template, without a save that would record the inclusion. */
+  private static void include(String template, String element) {
+    documents.get(template).body().putObject("properties").putObject("Included")
+        .put("type", "object").put("@type", "https://schema.metadatacenter.org/core/TemplateElement").put("@id", element);
+  }
+
+  private static java.util.Set<String> templatesIncluding(String element) throws Exception {
+    var answer = send("POST", "/inclusion-subgraphs/query",
+        JsonMapper.MAPPER.createObjectNode().put("@id", element).toString(), null);
+    assertEquals(200, answer.statusCode(), answer.body());
+    var ids = new java.util.HashSet<String>();
+    JsonMapper.STRICT_MAPPER.readTree(answer.body()).path("templates").fieldNames().forEachRemaining(ids::add);
+    return ids;
+  }
+
+  private static com.fasterxml.jackson.databind.JsonNode projectionContent(String id) throws Exception {
+    var neo = org.metadatacenter.server.neo4j.Neo4jConfig.fromCedarConfig(config);
+    try (var driver = org.neo4j.driver.GraphDatabase.driver(neo.getUri(),
+        org.neo4j.driver.AuthTokens.basic(neo.getUserName(), neo.getUserPassword())); var session = driver.session()) {
+      var content = session.run("MATCH (j:CedarVersionProjection {resourceId:$id}) RETURN j.content AS content",
+          Map.of("id", id)).single().get("content");
+      return content.isNull() ? null : JsonMapper.STRICT_MAPPER.readTree(content.asString());
+    }
   }
 
   /** Publishes a template in the graph and in the content store, so that a draft can follow it. */

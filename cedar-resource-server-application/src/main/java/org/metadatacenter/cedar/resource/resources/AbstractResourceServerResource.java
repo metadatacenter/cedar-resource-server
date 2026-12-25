@@ -798,8 +798,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
           }
           FolderServerArtifact newResource = folderSession.createResourceWithCleanup(brandNewResource, fid, cleanupJob,
               org.metadatacenter.server.ArtifactCreationProvenance.fromDocument(templateJsonNode),
-              resourceType == CedarResourceType.TEMPLATE || resourceType == CedarResourceType.ELEMENT
-                  ? templateEntityContent : null);
+              inclusionContent(resourceType, templateEntityContent));
 
           if (newResource == null) {
             return CedarResponse.badRequest()
@@ -2406,6 +2405,14 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
           .header(HttpHeaders.ETAG, RevisionPreconditionParser.format(permissions.revision()))
           .entity(permissions.content()).build();
     }
+  }
+
+  /**
+   * The document to commit with the registration of a new artifact, from which its projection records the
+   * artifacts it includes. Only templates and elements include any.
+   */
+  protected static @Nullable String inclusionContent(CedarResourceType resourceType, String document) {
+    return resourceType == CedarResourceType.TEMPLATE || resourceType == CedarResourceType.ELEMENT ? document : null;
   }
 
   /**
