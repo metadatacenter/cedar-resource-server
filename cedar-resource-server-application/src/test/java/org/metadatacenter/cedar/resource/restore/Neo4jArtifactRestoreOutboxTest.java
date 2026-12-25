@@ -399,4 +399,75 @@ class Neo4jArtifactRestoreOutboxTest {
       assertEquals(jobId, pending.get(0).jobId());
     }
   }
+
+  private static final long ONE_DAY = java.util.concurrent.TimeUnit.DAYS.toMillis(1);
+
+  /** Records and settles one save of the artifact, which leaves its lock behind. */
+  private static void save(Neo4jArtifactRestoreOutbox outbox, String resourceId) {
+    outbox.remove(outbox.prepare(resourceId, CedarResourceType.TEMPLATE, PRE_IMAGE, "\"8\"", false).jobId());
+  }
+
+  private static java.util.List<String> locks(org.neo4j.driver.Session session) {
+    return session.run("MATCH (m:CedarArtifactRestoreLock) RETURN m.resourceId AS id ORDER BY id")
+        .list(lock -> lock.get("id").asString());
+  }
+
+  @Test
+  void onlyALockWhoseArtifactIsGoneAndWhichNothingUsesIsRemoved() {
+    try (var driver = GraphDatabase.driver(ScratchNeo4j.boltURI(), AuthTokens.none());
+         var outbox = new Neo4jArtifactRestoreOutbox(driver, 0);
+         var session = driver.session()) {
+      session.run("CREATE (:Artifact {_id: 'still-stored'})").consume();
+      save(outbox, "deleted");
+      save(outbox, "still-stored");
+      outbox.prepare("awaiting-restore", CedarResourceType.TEMPLATE, PRE_IMAGE, "\"8\"", false);
+      session.run("MATCH (m:CedarArtifactRestoreLock) SET m.lockedAt = 0").consume();
+      save(outbox, "just-deleted");
+
+      assertEquals(1, outbox.removeUnusedLocks(ONE_DAY));
+
+      assertEquals(java.util.List.of("awaiting-restore", "just-deleted", "still-stored"), locks(session));
+      assertEquals(1, outbox.count(), "the outstanding restore is untouched");
+    }
+  }
+
+  /** Locks written before the time of use was recorded give no sign of when a save last used them. */
+  @Test
+  void aLockWithNoTimeOfUseIsKeptForTheWholePeriodFirst() {
+    try (var driver = GraphDatabase.driver(ScratchNeo4j.boltURI(), AuthTokens.none());
+         var outbox = new Neo4jArtifactRestoreOutbox(driver, 0);
+         var session = driver.session()) {
+      session.run("UNWIND range(1, 2500) AS n CREATE (:CedarArtifactRestoreLock "
+          + "{resourceId: 'deleted-' + n, lockVersion: 2, highestPreparedRevision: 1})").consume();
+
+      assertEquals(0, outbox.removeUnusedLocks(ONE_DAY));
+      assertEquals(2500, locks(session).size());
+
+      session.run("MATCH (m:CedarArtifactRestoreLock) SET m.lockedAt = m.lockedAt - $day",
+          java.util.Map.of("day", ONE_DAY)).consume();
+      assertEquals(2500, outbox.removeUnusedLocks(ONE_DAY), "more than one batch is removed in one pass");
+    }
+  }
+
+  @Test
+  void aSaveThatUsesALockDuringTheCleanupKeepsIt() throws Exception {
+    try (var driver = GraphDatabase.driver(ScratchNeo4j.boltURI(), AuthTokens.none());
+         var outbox = new Neo4jArtifactRestoreOutbox(driver, 0);
+         var session = driver.session()) {
+      save(outbox, "deleted");
+      session.run("MATCH (m:CedarArtifactRestoreLock) SET m.lockedAt = 0").consume();
+      var caller = java.util.concurrent.Executors.newSingleThreadExecutor();
+      try (var saving = session.beginTransaction()) {
+        org.metadatacenter.server.neo4j.ArtifactRestoreTransaction.lockResource(saving, "deleted");
+        var cleanup = caller.submit(() -> outbox.removeUnusedLocks(ONE_DAY));
+        org.junit.jupiter.api.Assertions.assertThrows(java.util.concurrent.TimeoutException.class,
+            () -> cleanup.get(500, java.util.concurrent.TimeUnit.MILLISECONDS), "the cleanup waits for the save");
+        saving.commit();
+        assertEquals(0, cleanup.get(10, java.util.concurrent.TimeUnit.SECONDS));
+      } finally {
+        caller.shutdownNow();
+      }
+      assertEquals(java.util.List.of("deleted"), locks(session));
+    }
+  }
 }
