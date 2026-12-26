@@ -13,6 +13,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.metadatacenter.util.http.CedarError;
+import org.metadatacenter.util.http.NameLength;
 import org.metadatacenter.bridge.CedarDataServices;
 import org.metadatacenter.bridge.GraphDbPermissionReader;
 import org.metadatacenter.config.CedarConfig;
@@ -521,6 +522,7 @@ public class FoldersResource extends AbstractResourceServerResource {
     c.must(name).be(NonEmpty);
 
     String nameV = presentValue(name);
+    NameLength.check(nameV);
     // test new folder name syntax
     String normalizedName = folderSession.sanitizeName(nameV);
     if (!normalizedName.equals(nameV)) {

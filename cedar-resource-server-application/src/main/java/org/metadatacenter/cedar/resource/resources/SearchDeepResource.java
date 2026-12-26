@@ -103,7 +103,8 @@ public class SearchDeepResource extends AbstractSearchResource {
           + "list of special folders will be returned ('/Shared', etc.)",
           schema = @Schema(type = "string", allowableValues = {"special-folders"}))
       @QueryParam(QP_MODE) Optional<String> mode,
-      @Parameter(description = "Category Id. All the artifacts in the given category will be returned.")
+      @Parameter(description = "Category identifier. Returns the artifacts in the category. A value "
+          + "that is not an http or https address is refused with a 400.", schema = @Schema(type = "string", format = "uri"))
       @QueryParam(QP_CATEGORY_ID) Optional<String> categoryIdParam,
       @Parameter(description = "Where to carry on from, instead of an offset. Pass 'start' for the first "
           + "page, then the 'continuation' each answer carries until an answer has none, which is the "

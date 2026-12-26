@@ -31,6 +31,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.metadatacenter.util.http.CedarError;
+import org.metadatacenter.util.http.NameLength;
 import org.metadatacenter.bridge.CedarDataServices;
 import org.metadatacenter.config.CedarConfig;
 import org.metadatacenter.model.CedarResourceType;
@@ -199,6 +200,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
 
     requestBody.mustHaveStringValues("schema:name", "schema:description");
     CedarParameter categoryName = requestBody.get(NodeProperty.NAME.getValue());
+    NameLength.check(categoryName.stringValue());
     CedarParameter categoryDescription = requestBody.get(NodeProperty.DESCRIPTION.getValue());
     CedarParameter parentCategoryId = requestBody.get(NodeProperty.PARENT_CATEGORY_ID.getValue());
     CedarParameter identifier = requestBody.get(NodeProperty.IDENTIFIER.getValue());
@@ -413,6 +415,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
 
     requestBody.mustHaveStringValues("schema:name", "schema:description");
     CedarParameter categoryName = requestBody.get(NodeProperty.NAME.getValue());
+    NameLength.check(categoryName.stringValue());
     CedarParameter categoryDescription = requestBody.get(NodeProperty.DESCRIPTION.getValue());
     CedarParameter categoryIdentifier = requestBody.get(NodeProperty.IDENTIFIER.getValue());
     c.should(categoryName, categoryDescription).be(NonNull).otherwiseBadRequest();
@@ -557,6 +560,7 @@ public class CategoriesResource extends AbstractResourceServerResource {
     String newName = null;
     if (patch.has(NodeProperty.NAME.getValue())) {
       newName = patch.get(NodeProperty.NAME.getValue()).asText();
+      NameLength.check(newName);
       // The root category has no parent, and no category is stored under a missing parent.
       String parentId = existingCategory.getParentCategoryId();
       FolderServerCategory sameNameCategory = parentId == null ? null

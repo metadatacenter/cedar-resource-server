@@ -122,6 +122,27 @@ public class CategoriesResourceTest {
     read(write("PUT", path, emptyDescription.toString(), authHeaderUser1, etag), 200);
   }
 
+  /** The graph can not index a very long name, and answered one with a 500. */
+  @Test
+  public void aCategoryNameTooLongToStoreIsRefused() throws Exception {
+    String parent = ownCategory("Long name parent " + UUID.randomUUID());
+    String path = "/categories/" + encode(create("Long name child " + UUID.randomUUID(), parent));
+    HttpResponse<String> before = get(path, authHeaderUser1);
+    String etag = before.headers().firstValue("ETag").orElseThrow();
+    var body = JsonMapper.STRICT_MAPPER.createObjectNode();
+    body.put("schema:name", "n".repeat(1001));
+    body.put("schema:description", "");
+    JsonNode replaced = read(write("PUT", path, body.toString(), authHeaderUser1, etag), 400);
+    Assertions.assertEquals(1000, replaced.path("parameters").path("maximumLength").asInt(), replaced.toString());
+    read(CLIENT.send(HttpRequest.newBuilder(URI.create("http://localhost:" + SERVER.getLocalPort() + path))
+        .header("Authorization", authHeaderUser1).header("Content-Type", "application/merge-patch+json")
+        .header("If-Match", etag).method("PATCH", HttpRequest.BodyPublishers.ofString(body.toString())).build(),
+        HttpResponse.BodyHandlers.ofString()), 400);
+    body.put("parentCategoryId", parent);
+    read(post(body.toString()), 400);
+    Assertions.assertEquals(read(before, 200), read(get(path, authHeaderUser1), 200));
+  }
+
   @Test
   public void theTreeIsReadWholeOrAPageAtATime() throws Exception {
     String stem = "Category " + UUID.randomUUID();

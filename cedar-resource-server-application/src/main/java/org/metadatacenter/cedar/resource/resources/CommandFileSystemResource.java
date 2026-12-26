@@ -20,6 +20,7 @@ import org.apache.hc.core5.http.ClassicHttpResponse;
 import org.apache.hc.core5.http.HttpStatus;
 import org.apache.hc.core5.http.io.entity.EntityUtils;
 import org.metadatacenter.util.http.CedarError;
+import org.metadatacenter.util.http.NameLength;
 import org.metadatacenter.util.artifact.ArtifactDocument;
 import org.metadatacenter.config.CedarConfig;
 import org.metadatacenter.constant.LinkedData;
@@ -303,6 +304,7 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
         // CDE artifacts have the schema:identifier between brackets as part of their name so we need to remove it too
         newName = newName.replace("(" + schemaId + ")", "").trim();
       }
+      NameLength.check(newName);
       ((ObjectNode) jsonNode).put(SCHEMA_ORG_NAME, newName);
       originalDocument = jsonNode.toString();
     } catch (CedarException e) {

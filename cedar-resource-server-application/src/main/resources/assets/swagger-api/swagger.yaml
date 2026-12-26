@@ -2176,11 +2176,13 @@ paths:
           type: string
           format: date-time
       - description: "Category identifier. Only the artifacts in the category, or\
-          \ in any category beneath it, are returned. Folders have no category."
+          \ in any category beneath it, are returned. Folders have no category. A\
+          \ value that is not an http or https address is refused with a 400."
         in: query
         name: category_id
         schema:
           type: string
+          format: uri
       responses:
         "200":
           content:
@@ -2314,11 +2316,13 @@ paths:
           type: string
           format: date-time
       - description: "Category identifier. Only the artifacts in the category, or\
-          \ in any category beneath it, are returned. Folders have no category."
+          \ in any category beneath it, are returned. Folders have no category. A\
+          \ value that is not an http or https address is refused with a 400."
         in: query
         name: category_id
         schema:
           type: string
+          format: uri
       responses:
         "200":
           content:
@@ -3839,12 +3843,13 @@ paths:
           type: string
           enum:
           - special-folders
-      - description: Category Id. All the artifacts in the given category will be
-          returned.
+      - description: Category identifier. Returns the artifacts in the category. A
+          value that is not an http or https address is refused with a 400.
         in: query
         name: category_id
         schema:
           type: string
+          format: uri
       - description: "Inclusive last-modified lower bound, as an ISO-8601 instant\
           \ such as 2026-11-25T00:00:00Z. An offset such as +01:00 is accepted in\
           \ place of Z, percent-encoded as %2B01:00. A number is refused."
@@ -4049,12 +4054,13 @@ paths:
           type: string
           enum:
           - special-folders
-      - description: Category Id. All the artifacts in the given category will be
-          returned.
+      - description: Category identifier. Returns the artifacts in the category. A
+          value that is not an http or https address is refused with a 400.
         in: query
         name: category_id
         schema:
           type: string
+          format: uri
       - description: "Where to carry on from, instead of an offset. Pass 'start' for\
           \ the first page, then the 'continuation' each answer carries until an answer\
           \ has none, which is the end of the results. A page costs the same wherever\
@@ -11121,6 +11127,7 @@ components:
         schema:name:
           type: string
           description: Name of the category.
+          maxLength: 1000
       required:
       - parentCategoryId
       - schema:description
@@ -11235,6 +11242,7 @@ components:
           nullable: true
         schema:name:
           type: string
+          maxLength: 1000
           minLength: 1
     CategoryPermissions:
       type: object
@@ -11365,6 +11373,7 @@ components:
         schema:name:
           type: string
           description: Name of the category.
+          maxLength: 1000
     CategoryUserGrant:
       type: object
       properties:
@@ -12048,6 +12057,7 @@ components:
           type: string
         schema:name:
           type: string
+          maxLength: 1000
           minLength: 1
       required:
       - schema:description
@@ -12100,6 +12110,7 @@ components:
           type: string
         schema:name:
           type: string
+          maxLength: 1000
           minLength: 1
       required:
       - schema:description

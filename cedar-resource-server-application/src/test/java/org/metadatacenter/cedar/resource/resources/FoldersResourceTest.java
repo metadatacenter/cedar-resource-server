@@ -385,6 +385,28 @@ public class FoldersResourceTest {
     request("DELETE", "/folders/" + encode(folderId), null, authHeaderUser1, "\"1\"");
   }
 
+  /** The graph can not index a very long name, and answered one with a 500. */
+  @Test
+  public void aFolderNameTooLongToStoreIsRefused() throws Exception {
+    String longest = "n".repeat(1000);
+    HttpResponse<String> created = request("POST", "/folders", "{\"folderId\": \"" + homeFolderId
+        + "\", \"schema:name\": \"" + longest + "\", \"schema:description\": \"\"}", authHeaderUser1);
+    Assertions.assertEquals(201, created.statusCode(), created.body());
+    String path = "/folders/" + encode(JsonMapper.STRICT_MAPPER.readTree(created.body()).get("@id").asText());
+
+    String named = "\"schema:name\": \"" + longest + "n\", \"schema:description\": \"\"";
+    for (HttpResponse<String> refused : java.util.List.of(
+        request("POST", "/folders", "{\"folderId\": \"" + homeFolderId + "\", " + named + "}", authHeaderUser1),
+        request("PUT", path, "{" + named + "}", authHeaderUser1, "\"1\""))) {
+      Assertions.assertEquals(400, refused.statusCode(), refused.body());
+      Assertions.assertEquals(1000, JsonMapper.STRICT_MAPPER.readTree(refused.body())
+          .path("parameters").path("maximumLength").asInt(), refused.body());
+    }
+    HttpResponse<String> after = request("GET", path, null, authHeaderUser1);
+    Assertions.assertEquals(longest, JsonMapper.STRICT_MAPPER.readTree(after.body()).get("schema:name").asText());
+    Assertions.assertEquals(204, request("DELETE", path, null, authHeaderUser1, "\"1\"").statusCode());
+  }
+
   @Test
   public void recursiveDeletionInventoriesAllFoldersAndRequiresCurrentConfirmation() throws Exception {
     String root = createRecursiveTestFolder(homeFolderId);

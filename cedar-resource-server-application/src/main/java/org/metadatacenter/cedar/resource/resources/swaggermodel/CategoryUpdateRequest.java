@@ -2,6 +2,7 @@ package org.metadatacenter.cedar.resource.resources.swaggermodel;
 
 import io.swagger.v3.oas.annotations.media.Schema;
 import org.jspecify.annotations.Nullable;
+import org.metadatacenter.util.http.NameLength;
 
 /**
  * Documentation-only model for the body that updates a category.
@@ -14,7 +15,7 @@ import org.jspecify.annotations.Nullable;
     additionalProperties = Schema.AdditionalPropertiesValue.FALSE)
 public class CategoryUpdateRequest {
 
-  @Schema(name = "schema:name", description = "Name of the category.")
+  @Schema(name = "schema:name", maxLength = NameLength.MAX, description = "Name of the category.")
   private @Nullable String name;
 
   @Schema(name = "schema:description", description = "Description of the category.")

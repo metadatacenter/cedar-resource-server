@@ -100,7 +100,8 @@ public class SearchResource extends AbstractSearchResource {
           + "list of special folders will be returned ('/Shared', etc.)",
           schema = @Schema(type = "string", allowableValues = {"special-folders"}))
       @QueryParam(QP_MODE) Optional<String> mode,
-      @Parameter(description = "Category Id. All the artifacts in the given category will be returned.")
+      @Parameter(description = "Category identifier. Returns the artifacts in the category. A value "
+          + "that is not an http or https address is refused with a 400.", schema = @Schema(type = "string", format = "uri"))
       @QueryParam(QP_CATEGORY_ID) Optional<String> categoryIdParam,
       @Parameter(description = ModifiedDateQuery.AFTER_DESCRIPTION, schema = @Schema(type = "string", format = "date-time"))
       @QueryParam(QP_MODIFIED_AFTER) List<String> modifiedAfterParam,

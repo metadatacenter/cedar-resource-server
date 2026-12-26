@@ -19,6 +19,7 @@ import org.metadatacenter.exception.CedarException;
 import org.neo4j.driver.exceptions.ClientException;
 import org.metadatacenter.exception.CedarBackendException;
 import org.metadatacenter.util.http.CedarError;
+import org.metadatacenter.util.http.NameLength;
 import io.swagger.v3.oas.annotations.media.Content;
 import java.util.Locale;
 
@@ -623,6 +624,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
         return refusal.response;
       }
     }
+    checkNameLength(resourceType, content);
     if (resourceType == CedarResourceType.VALUE_CONSTRAINT) {
       Response composition = compositionRefusal(readTreeOrMissing(content), CedarErrorKey.VALUE_CONSTRAINT_NOT_CREATED);
       if (composition != null) return composition;
@@ -1310,6 +1312,11 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     }
   }
 
+  /** Refuses a document whose name the graph could not store, before either store is written. */
+  private static void checkNameLength(CedarResourceType resourceType, String content) throws CedarException {
+    NameLength.check(ModelUtil.extractNameFromResource(resourceType, readTreeOrMissing(content)).getValue());
+  }
+
   /** The JSON tree of a request body, or a missing node when it is not JSON; the write refuses it later. */
   protected static JsonNode readTreeOrMissing(String content) {
     try {
@@ -1377,6 +1384,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
         throw new CedarProcessingException(e);
       }
     }
+    checkNameLength(resourceType, content);
     if (resourceType == CedarResourceType.VALUE_CONSTRAINT && !verbatim) {
       JsonNode requested = readTreeOrMissing(content);
       Response composition = compositionRefusal(requested, CedarErrorKey.VALUE_CONSTRAINT_NOT_UPDATED);
@@ -2591,6 +2599,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     String nameV = null;
     if (!name.isEmpty()) {
       nameV = presentValue(name);
+      NameLength.check(nameV);
       String normalizedName = folderSession.sanitizeName(nameV);
       if (!normalizedName.equals(nameV)) {
         return CedarResponse.badRequest()
