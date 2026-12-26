@@ -3723,7 +3723,12 @@ paths:
         \ can see the type of the executed search in the response body."
       operationId: search
       parameters:
-      - description: Search term. It will be looked up in the artifact names
+      - description: "Search query. Plain words are looked up in names, descriptions\
+          \ and versions. 'field:value' searches the fields of artifacts by name and\
+          \ value. '[pv]answer' finds the value constraints and fields that list an\
+          \ answer containing the word or phrase, and '[pv]=answer' those that list\
+          \ exactly that answer. Quoted phrases, the wildcards * and ?, AND, OR, NOT\
+          \ and parentheses are supported."
         in: query
         name: q
         schema:
@@ -3926,7 +3931,12 @@ paths:
         \ will work. You can see the type of the executed search in the response body."
       operationId: searchDeep
       parameters:
-      - description: Search term. It will be looked up in the artifact names
+      - description: "Search query. Plain words are looked up in names, descriptions\
+          \ and versions. 'field:value' searches the fields of artifacts by name and\
+          \ value. '[pv]answer' finds the value constraints and fields that list an\
+          \ answer containing the word or phrase, and '[pv]=answer' those that list\
+          \ exactly that answer. Quoted phrases, the wildcards * and ?, AND, OR, NOT\
+          \ and parentheses are supported."
         in: query
         name: q
         schema:

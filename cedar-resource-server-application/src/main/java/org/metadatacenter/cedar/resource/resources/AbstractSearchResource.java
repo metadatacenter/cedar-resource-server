@@ -61,6 +61,13 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
   protected static final String QP_BOOLEAN_ANSWER = "boolean_answer";
   /** Keeps only value constraints of the given datatypes, one or several separated by commas. */
   protected static final String QP_DATATYPE = "datatype";
+  static final String QUERY_DESCRIPTION =
+      "Search query. Plain words are looked up in names, descriptions and versions. 'field:value' "
+          + "searches the fields of artifacts by name and value. '[pv]answer' finds the value constraints "
+          + "and fields that list an answer containing the word or phrase, and '[pv]=answer' those that list "
+          + "exactly that answer. Quoted phrases, the wildcards * and ?, AND, OR, NOT and parentheses are "
+          + "supported.";
+
   static final String DATATYPE_DESCRIPTION = "Value-constraint datatypes as comma separated values, such as "
       + "'xsd:string' or 'iri,xsd:decimal'. When passed, only value constraints whose datatype is one of them are "
       + "returned, counted before paging. A value constraint indexed before its datatype was recorded matches none "

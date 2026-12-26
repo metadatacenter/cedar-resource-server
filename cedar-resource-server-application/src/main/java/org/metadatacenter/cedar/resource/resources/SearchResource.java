@@ -53,7 +53,7 @@ public class SearchResource extends AbstractSearchResource {
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   public Response search(
-      @Parameter(description = "Search term. It will be looked up in the artifact names")
+      @Parameter(description = QUERY_DESCRIPTION)
       @QueryParam(QP_Q) Optional<String> q,
       @Parameter(description = "Artifact id. If passed, only the artifact or folder with the given id will be returned.")
       @QueryParam(QP_ID) Optional<String> id,

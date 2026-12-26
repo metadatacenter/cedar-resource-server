@@ -5245,7 +5245,7 @@
         "description" : "Search resources using different criteria. All of the parameters are optional, but you need to provide at least one search criteria. The parameters can be combined, but not all of the combinations will work. You can see the type of the executed search in the response body.",
         "operationId" : "search",
         "parameters" : [ {
-          "description" : "Search term. It will be looked up in the artifact names",
+          "description" : "Search query. Plain words are looked up in names, descriptions and versions. 'field:value' searches the fields of artifacts by name and value. '[pv]answer' finds the value constraints and fields that list an answer containing the word or phrase, and '[pv]=answer' those that list exactly that answer. Quoted phrases, the wildcards * and ?, AND, OR, NOT and parentheses are supported.",
           "in" : "query",
           "name" : "q",
           "schema" : {
@@ -5455,7 +5455,7 @@
         "description" : "Search resources using different criteria. This call can go further than 10.000 resources, by offset or, for a whole result set, by following the continuation each answer carries. It is not intended for everyday use. All of the parameters are optional, but you need to provide at least one search criteria. The parameters can be combined, but not all of the combinations will work. You can see the type of the executed search in the response body.",
         "operationId" : "searchDeep",
         "parameters" : [ {
-          "description" : "Search term. It will be looked up in the artifact names",
+          "description" : "Search query. Plain words are looked up in names, descriptions and versions. 'field:value' searches the fields of artifacts by name and value. '[pv]answer' finds the value constraints and fields that list an answer containing the word or phrase, and '[pv]=answer' those that list exactly that answer. Quoted phrases, the wildcards * and ?, AND, OR, NOT and parentheses are supported.",
           "in" : "query",
           "name" : "q",
           "schema" : {
