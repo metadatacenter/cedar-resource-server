@@ -84,7 +84,8 @@ public class SearchResource extends AbstractSearchResource {
       @QueryParam(QP_BOOLEAN_ANSWER) List<String> booleanAnswers,
       @Parameter(description = "Sort field names as comma separated values. Prepending a field with '-' means descending "
           + "order on that field. The allowed values are: 'name', 'lastUpdatedOnTS', 'createdOnTS', 'foldersFirst'. "
-          + "Prepend 'foldersFirst,' to group folders before artifacts, followed by the desired field and direction.")
+          + "Prepend 'foldersFirst,' to group folders before artifacts, followed by the desired field and direction. "
+          + "A search for text that names no field ranks its results by best match, an exact name first.")
       @QueryParam(QP_SORT) Optional<String> sortParam,
       @Parameter(description = "How many resources to return, from 1 to 500. Defaults to 100.",
           schema = @Schema(type = "integer", minimum = "1", maximum = "500", defaultValue = "100"))

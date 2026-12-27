@@ -523,13 +523,9 @@ public class FoldersResource extends AbstractResourceServerResource {
 
     String nameV = presentValue(name);
     NameLength.check(nameV);
-    // test new folder name syntax
-    if (folderSession.refusedFolderNameCharacter(nameV) != null) {
-      return CedarResponse.badRequest()
-          .errorKey(CedarErrorKey.CREATE_INVALID_FOLDER_NAME)
-          .message("The new folder name contains invalid characters!")
-          .parameter(SCHEMA_ORG_NAME, name.stringValue())
-          .build();
+    String refusedCharacter = folderSession.refusedFolderNameCharacter(nameV);
+    if (refusedCharacter != null) {
+      return invalidFolderNameResponse(CedarErrorKey.CREATE_INVALID_FOLDER_NAME, nameV, refusedCharacter);
     }
 
     CedarParameter description = c.request().getRequestBody().get(SCHEMA_ORG_DESCRIPTION);

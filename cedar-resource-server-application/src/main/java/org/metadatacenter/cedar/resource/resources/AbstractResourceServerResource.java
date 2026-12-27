@@ -159,6 +159,25 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
   }
 
 
+  /** Refuses a folder name that holds a character no folder name may hold, and says which character it is. */
+  protected Response invalidFolderNameResponse(CedarErrorKey errorKey, String name, String refusedCharacter) {
+    return CedarResponse.badRequest()
+        .errorKey(errorKey)
+        .message(refusedCharacter.equals("/")
+            ? "A folder name can not contain \"/\""
+            : "A folder name can not contain a control character")
+        .parameter("name", name)
+        .parameter("refusedCharacter", refusedCharacter)
+        .build();
+  }
+
+  private static boolean nameIsTaken(FolderServiceSession folderSession, FolderServerFolder folder, String name) {
+    List<FolderServerFolder> path = folderSession.findFolderPath(folder);
+    if (path == null || path.size() < 2) return false;
+    CedarFolderId parentId = path.get(path.size() - 2).getResourceId();
+    return folderSession.findFilesystemResourceByParentFolderIdAndName(parentId, name) != null;
+  }
+
   protected Response siblingNameConflictResponse(@Nullable String name) {
     return CedarResponse.conflict()
         .errorKey(CedarErrorKey.UNIQUE_CONSTRAINT_COLLISION)
@@ -2600,13 +2619,9 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     if (!name.isEmpty()) {
       nameV = presentValue(name);
       NameLength.check(nameV);
-      if (folderSession.refusedFolderNameCharacter(nameV) != null) {
-        return CedarResponse.badRequest()
-            .errorKey(CedarErrorKey.UPDATE_INVALID_FOLDER_NAME)
-            .message("The folder name contains invalid characters!")
-            .operation(CedarOperations.update(FolderServerFolder.class, "id", folderId.getId()))
-            .parameter("name", name.stringValue())
-            .build();
+      String refusedCharacter = folderSession.refusedFolderNameCharacter(nameV);
+      if (refusedCharacter != null) {
+        return invalidFolderNameResponse(CedarErrorKey.UPDATE_INVALID_FOLDER_NAME, nameV, refusedCharacter);
       }
       // A user's home folder and the system folders carry meaningful, fixed names, and delete already
       // refuses to remove them. Renaming one was still possible, which left the instance in a state
@@ -2620,6 +2635,11 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
             .message("Home and system folders can not be renamed")
             .parameter("name", nameV)
             .build();
+      }
+      // The graph's constraint covers folders alone, so the lookup that refuses a new folder under a name
+      // that any other item has refuses a rename too. A change of case or no change keeps the folder's own name.
+      if (!nameV.toLowerCase(Locale.ROOT).equals(oldName.toLowerCase(Locale.ROOT)) && nameIsTaken(folderSession, folderServerFolder, nameV)) {
+        return siblingNameConflictResponse(nameV);
       }
     }
 
