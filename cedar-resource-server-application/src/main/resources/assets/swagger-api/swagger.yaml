@@ -9186,9 +9186,9 @@ paths:
         \ by name."
       operationId: findUsers
       parameters:
-      - description: "Text to find in the user's name without regard to case. The\
-          \ name is the display name, or the first and last name separated by a space.\
-          \ Absent or blank, every user is listed"
+      - description: "Text to find in the user's name without regard to case or accents.\
+          \ The name is the display name, or the first and last name separated by\
+          \ a space. Absent or blank, every user is listed"
         in: query
         name: q
         schema:

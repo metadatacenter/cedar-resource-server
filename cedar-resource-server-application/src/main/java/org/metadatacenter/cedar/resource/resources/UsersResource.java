@@ -64,8 +64,8 @@ public class UsersResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   public Response findUsers(
-      @Parameter(description = "Text to find in the user's name without regard to case. The name is the display name, "
-          + "or the first and last name separated by a space. Absent or blank, every user is listed")
+      @Parameter(description = "Text to find in the user's name without regard to case or accents. The name is the display "
+          + "name, or the first and last name separated by a space. Absent or blank, every user is listed")
       @QueryParam(QP_Q) Optional<String> q,
       @Parameter(description = "Page size, from 1 to 500; defaults to 100",
           schema = @Schema(type = "integer", minimum = "1", maximum = "500", defaultValue = "100"))
