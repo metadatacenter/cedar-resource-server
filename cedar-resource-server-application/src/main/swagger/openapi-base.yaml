@@ -777,6 +777,8 @@ components:
       type: object
       description: The release the code was resolved in.
       nullable: true
+      required:
+        - id
       properties:
         declaredVersion:
           type: string

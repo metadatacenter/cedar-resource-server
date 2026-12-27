@@ -14141,6 +14141,8 @@ components:
           nullable: true
         id:
           type: string
+      required:
+      - id
     WarningItem:
       type: object
       description: "Everything the artifact should change but need not, in the order\

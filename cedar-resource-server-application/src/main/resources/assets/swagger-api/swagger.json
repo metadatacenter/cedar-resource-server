@@ -18937,7 +18937,8 @@
           "id" : {
             "type" : "string"
           }
-        }
+        },
+        "required" : [ "id" ]
       },
       "WarningItem" : {
         "type" : "object",
