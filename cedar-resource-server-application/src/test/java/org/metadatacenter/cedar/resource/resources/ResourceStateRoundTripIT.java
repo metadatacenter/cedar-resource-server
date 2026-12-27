@@ -243,21 +243,32 @@ public class ResourceStateRoundTripIT {
     String folder = createFolder(user1Home, "sharing");
     String template = createTemplate(folder, "sharing");
     assertHidden(user2Auth, template, folder);
+    assertMarkedShared(folder, user1Home, false);
 
     share(folder, Map.of(user2.getId(), ResourceRole.VIEWER), Map.of());
+    assertMarkedShared(folder, user1Home, true);
+    assertMarkedShared(template, folder, false);
     assertAgree(user2Auth, template, folder);
     assertSharedView(user2Auth, "shared-with-me", folder, true);
     share(folder, Map.of(), Map.of());
     assertHidden(user2Auth, template, folder);
     assertSharedView(user2Auth, "shared-with-me", folder, false);
+    assertMarkedShared(folder, user1Home, false);
 
     String everybody = everybodyGroupId();
     share(folder, Map.of(), Map.of(everybody, ResourceRole.VIEWER));
+    assertMarkedShared(folder, user1Home, true);
     assertAgree(user2Auth, template, folder);
     assertSharedView(user2Auth, "shared-with-everybody", folder, true);
     share(folder, Map.of(), Map.of());
     assertHidden(user2Auth, template, folder);
     assertSharedView(user2Auth, "shared-with-everybody", folder, false);
+
+    // A role given on the template itself marks the template, and its folder stays private.
+    shareArtifact(template, Map.of(user2.getId(), ResourceRole.EDITOR), Map.of());
+    assertMarkedShared(template, folder, true);
+    assertMarkedShared(folder, user1Home, false);
+    assertSharedView(user2Auth, "shared-with-me", template, true);
   }
 
   // ── 4. Move: into a shared folder, then back ─────────────────────────────────
@@ -657,6 +668,15 @@ public class ResourceStateRoundTripIT {
       JsonNode details = JsonMapper.STRICT_MAPPER.readTree(send("GET", detailsPath(id), null, auth, null).body());
       Assertions.assertEquals(actions(details), actions(entry),
           "the " + sharing + " view offers other actions than the details");
+      Assertions.assertTrue(entry.path("isShared").isBoolean(), "the " + sharing + " view does not say what is shared");
+    }
+  }
+
+  /** Whether the folder listing and search both say that a role was given on the resource itself. */
+  private static void assertMarkedShared(String id, String folder, boolean shared) throws Exception {
+    for (var view : Map.of("the folder listing", listed(user1Auth, folder, id), "search", searched(user1Auth, id)).entrySet()) {
+      Assertions.assertTrue(view.getValue().path("isShared").isBoolean(), view.getKey() + " does not say what is shared");
+      Assertions.assertEquals(shared, view.getValue().path("isShared").asBoolean(), view.getKey());
     }
   }
 

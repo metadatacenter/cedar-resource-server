@@ -412,6 +412,7 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
             .evaluate(access.authority(), access.context(), c.getCedarUser())
             .contains(ResourceCapability.READ_RESOURCE)) {
           PathInfoBuilder.addCurrentUserPermissions(access.authority(), resource);
+          resource.setIsShared(access.shared());
           authorized.add(resource);
         }
       }
@@ -552,6 +553,7 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
         var access = accessById.get(resourceExtract.getId());
         PathInfoBuilder.addCurrentUserPermissions(
             access == null ? new ResourceAuthority(null, false) : access.authority(), resourceExtract);
+        resourceExtract.setIsShared(access != null && access.shared());
       }
     }
 

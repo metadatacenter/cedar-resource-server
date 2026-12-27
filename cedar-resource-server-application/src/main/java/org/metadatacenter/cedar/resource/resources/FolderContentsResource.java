@@ -183,6 +183,7 @@ public class FolderContentsResource extends AbstractResourceServerResource {
         PathInfoBuilder.addCurrentUserPermissions(access == null
             ? new ResourceAuthority(null, false)
             : access.authority(), resource);
+        resource.setIsShared(access != null && access.shared());
       }
     }
 

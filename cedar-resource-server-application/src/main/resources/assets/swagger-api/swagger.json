@@ -16573,6 +16573,11 @@
             "type" : "boolean",
             "description" : "Whether the resource is served to everyone through OpenView."
           },
+          "isShared" : {
+            "type" : "boolean",
+            "description" : "Whether a user or a group has a role given on the resource itself. A role that comes\nfrom a folder does not count. Folder listings and search results say this for each row.\n",
+            "nullable" : true
+          },
           "lastUpdatedByUserName" : {
             "type" : "string",
             "nullable" : true
