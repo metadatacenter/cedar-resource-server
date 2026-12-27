@@ -2600,8 +2600,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     if (!name.isEmpty()) {
       nameV = presentValue(name);
       NameLength.check(nameV);
-      String normalizedName = folderSession.sanitizeName(nameV);
-      if (!normalizedName.equals(nameV)) {
+      if (folderSession.refusedFolderNameCharacter(nameV) != null) {
         return CedarResponse.badRequest()
             .errorKey(CedarErrorKey.UPDATE_INVALID_FOLDER_NAME)
             .message("The folder name contains invalid characters!")

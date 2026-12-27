@@ -524,8 +524,7 @@ public class FoldersResource extends AbstractResourceServerResource {
     String nameV = presentValue(name);
     NameLength.check(nameV);
     // test new folder name syntax
-    String normalizedName = folderSession.sanitizeName(nameV);
-    if (!normalizedName.equals(nameV)) {
+    if (folderSession.refusedFolderNameCharacter(nameV) != null) {
       return CedarResponse.badRequest()
           .errorKey(CedarErrorKey.CREATE_INVALID_FOLDER_NAME)
           .message("The new folder name contains invalid characters!")
