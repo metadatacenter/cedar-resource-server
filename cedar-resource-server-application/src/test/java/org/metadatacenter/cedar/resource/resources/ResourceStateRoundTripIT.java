@@ -260,9 +260,20 @@ public class ResourceStateRoundTripIT {
     assertMarkedShared(folder, user1Home, true);
     assertAgree(user2Auth, template, folder);
     assertSharedView(user2Auth, "shared-with-everybody", folder, true);
+    assertSharedView(user2Auth, "shared-with-me", folder, false);
+    assertSearchedView(user2Auth, "shared-with-me", folder, false);
+
+    // Given to the user by name as well, the folder is in both views, listed and searched.
+    share(folder, Map.of(user2.getId(), ResourceRole.VIEWER), Map.of(everybody, ResourceRole.VIEWER));
+    for (String sharing : List.of("shared-with-me", "shared-with-everybody")) {
+      assertSharedView(user2Auth, sharing, folder, true);
+      assertSearchedView(user2Auth, sharing, folder, true);
+      assertSearchedView(user2Auth, sharing, template, true);
+    }
     share(folder, Map.of(), Map.of());
     assertHidden(user2Auth, template, folder);
     assertSharedView(user2Auth, "shared-with-everybody", folder, false);
+    assertSharedView(user2Auth, "shared-with-me", folder, false);
 
     // A role given on the template itself marks the template, and its folder stays private.
     shareArtifact(template, Map.of(user2.getId(), ResourceRole.EDITOR), Map.of());
@@ -670,6 +681,16 @@ public class ResourceStateRoundTripIT {
           "the " + sharing + " view offers other actions than the details");
       Assertions.assertTrue(entry.path("isShared").isBoolean(), "the " + sharing + " view does not say what is shared");
     }
+  }
+
+  /** A search of a shared view is served from the index, and finds what the view lists and what is inside it. */
+  private static void assertSearchedView(String auth, String sharing, String id, boolean found) throws Exception {
+    refresh();
+    HttpResponse<String> response = send("GET", "/search?limit=100&sharing=" + sharing + "&q="
+        + enc(NAMES.get(id).split(" ")[0]), null, auth, null);
+    Assertions.assertEquals(200, response.statusCode(), response.body());
+    Assertions.assertEquals(found, find(JsonMapper.STRICT_MAPPER.readTree(response.body()), id) != null,
+        "a search of the " + sharing + " view");
   }
 
   /** Whether the folder listing and search both say that a role was given on the resource itself. */
