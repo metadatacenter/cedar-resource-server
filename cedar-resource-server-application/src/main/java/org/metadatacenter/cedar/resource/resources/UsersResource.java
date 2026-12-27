@@ -53,7 +53,8 @@ public class UsersResource extends AbstractResourceServerResource {
   @GET
   @Timed
   @Operation(summary = "Users", description = "The Users endpoint returns one page of users, ordered by "
-      + "identifier. With q it returns one page of the users whose name contains that text, ordered by name.")
+      + "identifier. With q it returns one page of the users whose name contains that text, ordered by name. "
+      + "Where matching users have the same name, each carries an email address to tell them apart. No other user does.")
   @ApiResponses({
       @ApiResponse(responseCode = "200", description = "One page of users, ordered by identifier, or by name when q is given",
           content = @Content(schema = @Schema(implementation = UserListResponse.class))),

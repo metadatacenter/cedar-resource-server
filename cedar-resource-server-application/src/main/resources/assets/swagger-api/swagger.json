@@ -13170,7 +13170,7 @@
     },
     "/users" : {
       "get" : {
-        "description" : "The Users endpoint returns one page of users, ordered by identifier. With q it returns one page of the users whose name contains that text, ordered by name.",
+        "description" : "The Users endpoint returns one page of users, ordered by identifier. With q it returns one page of the users whose name contains that text, ordered by name. Where matching users have the same name, each carries an email address to tell them apart. No other user does.",
         "operationId" : "findUsers",
         "parameters" : [ {
           "description" : "Text to find in the user's name without regard to case or accents. A name that holds the words of the text in another order is found too. The name is the display name, or the first and last name separated by a space. Absent or blank, every user is listed",
@@ -18154,7 +18154,7 @@
       },
       "User" : {
         "type" : "object",
-        "description" : "A CEDAR user as the users listing shows it, without an email address.",
+        "description" : "A CEDAR user as the users listing shows it.",
         "properties" : {
           "@id" : {
             "type" : "string",
@@ -18164,6 +18164,10 @@
             "type" : "integer",
             "format" : "int64",
             "description" : "Creation time as Unix timestamp."
+          },
+          "email" : {
+            "type" : "string",
+            "description" : "Email address. Present only in a search by name, for a user whose display name another match has too."
           },
           "firstName" : {
             "type" : "string",
