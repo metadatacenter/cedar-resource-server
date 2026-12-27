@@ -29,7 +29,7 @@ import org.metadatacenter.exception.CedarException;
 import org.metadatacenter.exception.CedarProcessingException;
 import org.metadatacenter.id.CedarUntypedArtifactId;
 import org.metadatacenter.model.CedarResourceType;
-import org.metadatacenter.model.ModelNodeNames;
+import org.metadatacenter.model.validation.IdentifierPolicy;
 import org.metadatacenter.model.folderserver.basic.FolderServerArtifact;
 import org.metadatacenter.rest.assertion.noun.CedarParameter;
 import org.metadatacenter.rest.assertion.noun.CedarRequestBody;
@@ -88,7 +88,8 @@ public class CommandAnnotationsResource extends AbstractResourceServerResource {
     CedarParameter doiParameter = requestBody.get("doi");
     c.must(doiParameter).be(NonEmpty);
 
-    String doiInRequest = presentValue(doiParameter);
+    String requested = presentValue(doiParameter);
+    String doiInRequest = requested.matches("10\\.[0-9]+/.+") ? "https://doi.org/" + requested : requested;
     CedarUntypedArtifactId artifactId = CedarUntypedArtifactId.build(id);
     FolderServiceSession folderSession = dataServices.getFolderServiceSession(c);
 
@@ -175,16 +176,15 @@ public class CommandAnnotationsResource extends AbstractResourceServerResource {
     }
 
     String oldArtifactContentJson = oldArtifactContent.toString();
-    ObjectNode objectNode = (ObjectNode) oldArtifactContent;
-    ObjectNode annotationsNode;
-    if (objectNode.has(ModelNodeNames.ANNOTATIONS) && objectNode.get(ModelNodeNames.ANNOTATIONS).isObject()) {
-      annotationsNode = (ObjectNode) objectNode.get(ModelNodeNames.ANNOTATIONS);
-    } else {
-      annotationsNode = objectNode.putObject(ModelNodeNames.ANNOTATIONS);
+    if (!IdentifierPolicy.isValid(doiInRequest)) {
+      return CedarResponse.badRequest().errorKey(CedarErrorKey.INVALID_INPUT)
+          .message("The DOI must resolve to an absolute IRI").build();
     }
-    ObjectNode doiNode = JsonMapper.STRICT_MAPPER.createObjectNode();
-    doiNode.put(ModelNodeNames.JSON_LD_ID, doiInRequest);
-    annotationsNode.set(ModelNodeNames.DATACITE_DOI_URI, doiNode);
+    ObjectNode objectNode = ModelUtil.withDOI(oldArtifactContent, resourceType, doiInRequest);
+    if (objectNode == null) {
+      return CedarResponse.badRequest().errorKey(CedarErrorKey.INVALID_INPUT)
+          .message("Cannot attach the DOI to the stored @context or _annotations").build();
+    }
 
     boolean artifactUpdated = false;
     boolean graphUpdated = false;
