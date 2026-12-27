@@ -215,8 +215,9 @@ public class OpenArtifactsResource extends CedarMicroserviceResource {
   @Operation(summary = "List the contents of an open folder anonymously",
       description = "Return a caller-independent public projection of what an open folder holds. A folder is "
           + "listed when it is open itself or when a folder above it is, and opening a folder makes its whole "
-          + "subtree readable here. The breadcrumb carries ancestor names only. A child summary carries its "
-          + "identifier, type and name, and for a field, element, template or value constraint also its version and publication "
+          + "subtree readable here. The answer states the folder's own name and description. The breadcrumb "
+          + "starts at the highest open folder and carries each folder's identifier and name. Private folders above "
+          + "it are left out. A child summary carries its identifier, type and name, and for a field, element, template or value constraint also its version and publication "
           + "status. No ACL, provenance, timestamp, DOI or caller-specific permission is returned. User "
           + "credentials never broaden access. Openness is checked before any parameter, so a private folder "
           + "answers 401 whatever the request asks for.")
@@ -287,7 +288,7 @@ public class OpenArtifactsResource extends CedarMicroserviceResource {
     NodeListRequest request = NodeListUtil.buildNodeListRequest(query);
     List<FolderServerResourceExtract> resources = folders.findFolderContentsExtract(folderId, request);
     long total = folders.findFolderContentsCount(folderId, request);
-    OpenFolderResponse body = new OpenFolderResponse(request, total,
+    OpenFolderResponse body = new OpenFolderResponse(folder, request, total,
         LinkHeaderUtil.getPagingLinkHeaders(absoluteURI.toString(), total, request.getLimit(), request.getOffset()),
         resources, pathInfo);
     // Openness can be revoked at any moment, so a listing is never served from a cache.

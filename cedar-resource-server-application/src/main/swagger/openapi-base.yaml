@@ -159,23 +159,44 @@ components:
     OpenPathSegment:
       type: object
       description: |
-        One breadcrumb segment. Ancestor names are public when a folder is open, but ancestor
-        identifiers and all other graph properties are not.
+        One breadcrumb segment. The breadcrumb starts at the highest open folder, so every segment is
+        itself publicly readable. Private folders above it are left out.
       required:
+        - '@id'
         - 'schema:name'
       properties:
+        '@id':
+          type: string
+          format: uri
         'schema:name':
           type: string
           nullable: true
+      additionalProperties: false
+    OpenFolderSummary:
+      type: object
+      description: The listed folder itself, with the name and description its owner gave it.
+      required:
+        - '@id'
+        - 'schema:name'
+      properties:
+        '@id':
+          type: string
+          format: uri
+        'schema:name':
+          type: string
+          nullable: true
+        'schema:description':
+          type: string
       additionalProperties: false
     OpenFolderResponse:
       type: object
       description: |
         One page of an anonymously readable folder. Opening a folder makes the full subtree below
-        it public. The response is caller-independent and contains only public child summaries,
-        ancestor names, and normalized paging metadata. OpenView relays this body under its own URL
-        as its OpenViewFolderResponse.
+        it public. The response is caller-independent and contains only the folder's name and
+        description, public child summaries, the public part of its path, and normalized paging
+        metadata. OpenView relays this body under its own URL as its OpenViewFolderResponse.
       required:
+        - folder
         - resources
         - pathInfo
         - totalCount
@@ -184,6 +205,8 @@ components:
         - request
         - '@context'
       properties:
+        folder:
+          $ref: '#/components/schemas/OpenFolderSummary'
         resources:
           type: array
           items:

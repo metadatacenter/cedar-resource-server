@@ -2,6 +2,7 @@ package org.metadatacenter.cedar.resource.open;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import io.swagger.v3.oas.annotations.media.Schema;
+import org.metadatacenter.model.folderserver.basic.FolderServerFolder;
 import org.metadatacenter.model.folderserver.extract.FolderServerResourceExtract;
 import org.metadatacenter.model.request.NodeListQueryType;
 import org.metadatacenter.model.request.NodeListRequest;
@@ -19,6 +20,7 @@ import java.util.Map;
 @Schema(name = "OpenFolderResponse")
 public class OpenFolderResponse {
 
+  private final OpenFolderSummary folder;
   private final NodeListRequest request;
   private final long totalCount;
   private final long currentOffset;
@@ -26,15 +28,20 @@ public class OpenFolderResponse {
   private final List<OpenResourceSummary> resources;
   private final List<OpenPathSegment> pathInfo;
 
-  public OpenFolderResponse(NodeListRequest request, long totalCount, Map<String, String> paging,
-                            List<FolderServerResourceExtract> resources,
+  public OpenFolderResponse(FolderServerFolder folder, NodeListRequest request, long totalCount,
+                            Map<String, String> paging, List<FolderServerResourceExtract> resources,
                             List<FolderServerResourceExtract> pathInfo) {
+    this.folder = OpenFolderSummary.from(folder);
     this.request = request;
     this.totalCount = totalCount;
     this.currentOffset = request.getOffset();
     this.paging = paging;
     this.resources = resources.stream().map(OpenResourceSummary::from).toList();
-    this.pathInfo = pathInfo.stream().map(OpenPathSegment::from).toList();
+    this.pathInfo = OpenPathSegment.publicPath(pathInfo);
+  }
+
+  public OpenFolderSummary getFolder() {
+    return folder;
   }
 
   public NodeListRequest getRequest() {

@@ -215,12 +215,59 @@ class OpenArtifactsResourceTest {
 
     assertTrue(body.path("pathInfo").size() > 1, response.body());
     for (JsonNode segment : body.path("pathInfo")) {
-      assertEquals(Set.of("schema:name"), fieldNames(segment), response.body());
+      assertEquals(Set.of("@id", "schema:name"), fieldNames(segment), response.body());
+      assertEquals(200, getFolder(segment.path("@id").asText(), null, "").statusCode(),
+          "Every folder on the path can be read by anyone");
     }
+    assertEquals(listed.getId(), body.path("pathInfo").path(body.path("pathInfo").size() - 1).path("@id").asText());
+    assertEquals(listed.getId(), body.at("/folder/@id").asText(), response.body());
+    assertEquals(listed.getName(), body.at("/folder/schema:name").asText(), response.body());
+    assertFalse(body.path("folder").has("schema:description"), "A folder without a description states none");
     for (String disclosure : List.of("activeUserCanRead", "currentUserPermissions", "ownedBy")) {
       assertFalse(response.body().contains(disclosure), disclosure + " in " + response.body());
     }
     assertTrue(body.path("paging").path("first").asText().contains("/open/folders/"), response.body());
+  }
+
+  @Test void anOpenFolderStatesItsDescription() throws Exception {
+    var described = new FolderServerFolder();
+    described.setName("Described folder " + UUID.randomUUID());
+    described.setDescription("Water levels from the harbour's tide stations");
+    FolderServerFolder listed = folders.createFolderAsChildOfId(described, openChild,
+        config.getLinkedDataUtil().buildNewLinkedDataIdObject(CedarFolderId.class));
+
+    JsonNode body = JsonMapper.STRICT_MAPPER.readTree(getFolder(listed.getId(), null, "").body());
+    assertEquals("Water levels from the harbour's tide stations", body.at("/folder/schema:description").asText());
+  }
+
+  /** The path starts at the highest open folder, so no private folder above it, a home folder least of all, is named. */
+  @Test void thePathLeavesOutThePrivateFoldersAboveTheHighestOpenOne() throws Exception {
+    FolderServerFolder closed = folder(home);
+    FolderServerFolder top = folder(closed.getResourceId());
+    FolderServerFolder middle = folder(top.getResourceId());
+    FolderServerFolder listed = folder(middle.getResourceId());
+    String homeName = folders.findFolderById(home).getName();
+
+    assertTrue(folders.setOpen(listed.getResourceId()));
+    assertPath(listed, closed.getName(), homeName, listed);
+    assertTrue(folders.setOpen(top.getResourceId()));
+    assertPath(listed, closed.getName(), homeName, top, middle, listed);
+    assertTrue(folders.setNotOpen(top.getResourceId()));
+    assertPath(listed, closed.getName(), homeName, listed);
+  }
+
+  private void assertPath(FolderServerFolder listed, String privateName, String homeName, FolderServerFolder... path)
+      throws Exception {
+    var response = getFolder(listed.getId(), null, "");
+    assertEquals(200, response.statusCode(), response.body());
+    JsonNode segments = JsonMapper.STRICT_MAPPER.readTree(response.body()).path("pathInfo");
+    assertEquals(path.length, segments.size(), response.body());
+    for (int i = 0; i < path.length; i++) {
+      assertEquals(path[i].getId(), segments.path(i).path("@id").asText(), response.body());
+      assertEquals(path[i].getName(), segments.path(i).path("schema:name").asText(), response.body());
+    }
+    assertFalse(response.body().contains(privateName), response.body());
+    assertFalse(response.body().contains(homeName), response.body());
   }
 
   @Test void aChildFolderSummaryCarriesNoVersion() throws Exception {
