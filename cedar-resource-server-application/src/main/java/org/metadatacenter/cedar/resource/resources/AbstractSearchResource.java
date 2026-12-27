@@ -232,9 +232,9 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
       for (int pass = 0; ; pass++) {
         r = searchDeep
             ? nodeSearchingService().searchDeep(c, queryString, idString, resourceTypeList, version, publicationStatus,
-                categoryId, sortList, limit, offset, absoluteUrl, modified, sharing, answer, datatypes)
+                categoryId, sortList, limit, offset, absoluteUrl, modified, sharing, answer, datatypes, ownedElsewhere(c, sharing))
             : nodeSearchingService().search(c, queryString, idString, resourceTypeList, version, publicationStatus,
-                categoryId, sortList, limit, offset, absoluteUrl, modified, sharing, answer, datatypes);
+                categoryId, sortList, limit, offset, absoluteUrl, modified, sharing, answer, datatypes, ownedElsewhere(c, sharing));
         if (!authorizeIndexedHits(c, r) || pass == ORPHAN_REPAIR_PASSES) break;
         nodeIndexingService().refreshIndex();
       }
@@ -282,7 +282,7 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
         current == null ? 0 : current.getTotalCount(),
         current == null ? null : current.getPointInTimeId(),
         current == null ? null : current.getSearchAfterValues(),
-        absoluteUrl, modified, sharing, answer, datatypes);
+        absoluteUrl, modified, sharing, answer, datatypes, ownedElsewhere(c, sharing));
 
     FolderServerNodeListResponse r = page.response();
     String nextContinuation = null;
@@ -375,6 +375,16 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
 
   /** How many times an offset page is asked for again after removing documents of deleted resources. */
   private static final int ORPHAN_REPAIR_PASSES = 2;
+
+  /**
+   * What the user owns inside folders they cannot open, for a search of what is shared with them. Shared with Me
+   * lists it, and the index does not record it.
+   */
+  private List<String> ownedElsewhere(CedarRequestContext c, SearchSharingFilter sharing) {
+    return sharing == SearchSharingFilter.SHARED_WITH_ME
+        ? dataServices.getFolderServiceSession(c).ownedElsewhereIds()
+        : List.of();
+  }
 
   /**
    * An index projection can outlive a grant even without a retained search snapshot, and a document
