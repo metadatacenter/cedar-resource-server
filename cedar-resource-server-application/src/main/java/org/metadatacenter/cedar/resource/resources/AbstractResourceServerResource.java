@@ -2201,6 +2201,14 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       throw new CedarProcessingException(e);
     }
 
+    if (artifactAlreadyDeleted && folderSession.findArtifactById(id) == null) {
+      return CedarResponse.notFound()
+          .id(id)
+          .errorKey(CedarErrorKey.ARTIFACT_NOT_FOUND)
+          .message("The artifact was not found")
+          .build();
+    }
+
     var affectedVersionIds = relatedVersionIds(id.getId());
     ArtifactDeletionJob deletion = artifactDeletionCompletionService().prepare(id, artifact, artifactEtag,
         previousVersion == null ? null : previousVersion.getId(), artifactAlreadyDeleted);
@@ -2238,8 +2246,9 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       log.warn("Artifact not found on artifact server; resuming durable graph deletion. Id:{}", id);
     }
 
+    boolean completed;
     try {
-      artifactDeletionCompletionService().completeAfterArtifactDeletion(deletion, c);
+      completed = artifactDeletionCompletionService().completeIfPending(deletion, c);
     } catch (CedarProcessingException e) {
       log.error("Artifact {} was removed from the content store; durable cleanup remains pending", id, e);
       return deletionAccepted(id, "cleanup");
@@ -2248,6 +2257,14 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       // must not leave search describing them as they stood before the deletion until the background
       // relay catches up.
       completeVersionProjections(c, affectedVersionIds);
+    }
+
+    if (!completed) {
+      return CedarResponse.notFound()
+          .id(id)
+          .errorKey(CedarErrorKey.ARTIFACT_NOT_FOUND)
+          .message("The artifact was not found")
+          .build();
     }
 
     return Response.noContent().build();

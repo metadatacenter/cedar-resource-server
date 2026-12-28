@@ -293,6 +293,81 @@ class VersionProjectionServiceTest {
     }
   }
 
+  @Test void nonLifecycleSavesAndProjectionsOnDistinctArtifactsAndTemplateInstancesConvergeWithoutDeadlock() throws Exception {
+    int templates = 6;
+    int rounds = 20;
+    var indexedNames = new java.util.concurrent.ConcurrentHashMap<String, String>();
+    var index = mock(NodeIndexingService.class);
+    doAnswer(call -> {
+      org.metadatacenter.model.folderserver.basic.FolderServerArtifact a = call.getArgument(0);
+      indexedNames.put(a.getId(), a.getName());
+      return null;
+    }).when(index).indexDocument(any(), isNull());
+
+    List<String> templateIds = new ArrayList<>();
+    List<String> instanceIds = new ArrayList<>();
+    try (var reader = driver(); var service = new VersionProjectionService(driver(), index, (a, prev) -> {}); var s = reader.session()) {
+      for (int i = 0; i < templates; i++) {
+        String tid = "https://repo.metadatacenter.org/templates/10000000-0000-0000-0000-00000000000" + i;
+        String iid = "https://repo.metadatacenter.org/template-instances/20000000-0000-0000-0000-00000000000" + i;
+        templateIds.add(tid);
+        instanceIds.add(iid);
+        s.run("CREATE (:Artifact:Template {_id:$tid, resourceType:'template', schema_name:'Init', "
+            + "pav_version:'0.0.1', bibo_status:'bibo:draft', isLatestVersion:true, "
+            + "isLatestDraftVersion:true, isLatestPublishedVersion:false})", Map.of("tid", tid)).consume();
+        s.run("CREATE (:Artifact:Instance {_id:$iid, resourceType:'instance', schema_name:'InstInit', "
+            + "schema_isBasedOn:$tid})", Map.of("iid", iid, "tid", tid)).consume();
+      }
+      List<CompletableFuture<Void>> futures = new ArrayList<>();
+      for (int i = 0; i < templates; i++) {
+        final String tid = templateIds.get(i);
+        final String iid = instanceIds.get(i);
+        futures.add(CompletableFuture.runAsync(() -> {
+          try (var writer = reader.session()) {
+            for (int r = 1; r <= rounds; r++) {
+              final int round = r;
+              final String name = "T-" + round;
+              writer.writeTransaction(tx -> {
+                tx.run("MATCH (a:Artifact {_id:$id}) SET a.schema_name=$name", Map.of("id", tid, "name", name)).consume();
+                VersionChainTransaction.enqueueContent(tx, tid, "{\"round\":" + round + "}");
+                return null;
+              });
+              assertTrue(service.complete(tid, index, null));
+              assertTrue(service.complete(iid, index, null));
+            }
+          }
+        }, threads));
+        futures.add(CompletableFuture.runAsync(() -> {
+          try (var writer = reader.session()) {
+            for (int r = 1; r <= rounds; r++) {
+              final int round = r;
+              final String name = "I-" + round;
+              writer.writeTransaction(tx -> {
+                tx.run("MATCH (a:Artifact {_id:$id}) SET a.schema_name=$name", Map.of("id", iid, "name", name)).consume();
+                VersionChainTransaction.enqueueContent(tx, iid, "{\"round\":" + round + "}");
+                return null;
+              });
+              assertTrue(service.complete(iid, index, null));
+            }
+          }
+        }, threads));
+      }
+      for (var f : futures) f.get(60, TimeUnit.SECONDS);
+      // Drain any job deferred because another thread held the claim on the final round.
+      service.completePending(index, null);
+      for (int i = 0; i < templates; i++) {
+        String tid = templateIds.get(i);
+        String iid = instanceIds.get(i);
+        assertEquals(0, jobs(s, tid), "template job drained: " + tid);
+        assertEquals(0, jobs(s, iid), "instance job drained: " + iid);
+        assertEquals("T-" + rounds, indexedNames.get(tid), "template final name indexed: " + tid);
+        assertEquals("I-" + rounds, indexedNames.get(iid), "instance final name indexed: " + iid);
+        assertFalse(s.run("MATCH (a:Artifact {_id:$id}) RETURN a._projectionLock IS NOT NULL AS leaked",
+            Map.of("id", tid)).single().get("leaked").asBoolean(), "transient lock property must not remain");
+      }
+    }
+  }
+
   @Test void anArtifactWithNothingPendingCostsNoLockAndNoWrite() throws Exception {
     var index=mock(NodeIndexingService.class);
     try(var reader=driver(); var service=new VersionProjectionService(driver(),index,(artifact,previous) -> {}); var s=reader.session()) {

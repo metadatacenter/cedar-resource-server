@@ -203,7 +203,7 @@ public final class VersionProjectionService implements AutoCloseable {
 
   /** Reads the job and the artifact state it describes in one locked transaction, and claims the job. */
   private @Nullable Claimed claim(String id, String claim) {
-    return locked(tx -> {
+    return locked(id, tx -> {
       var pending=tx.run("MATCH (j:CedarVersionProjection {resourceId:$id}) RETURN properties(j) AS job, timestamp() AS now",Map.of("id",id));
       if (!pending.hasNext()) return null;
       var row=pending.next();
@@ -220,7 +220,7 @@ public final class VersionProjectionService implements AutoCloseable {
 
   /** Removes the job if it still describes what was written out, and says what happened if not. */
   private Settled settle(String id, String claim, long generation) {
-    Settled settled = locked(tx -> settleLocked(tx, id, claim, generation));
+    Settled settled = locked(id, tx -> settleLocked(tx, id, claim, generation));
     if (settled == null)
       throw new IllegalStateException("Settling the projection of " + id + " reached no outcome");
     return settled;
@@ -248,11 +248,14 @@ public final class VersionProjectionService implements AutoCloseable {
 
   /** A caller's work at the lifecycle lock, and what came of it once its transaction committed. */
   private static final class Turn<T> {
+    final String resourceId;
     final java.util.function.Function<Transaction,T> work;
     @Nullable T result;
     @Nullable RuntimeException failure;
     volatile boolean done;
-    Turn(java.util.function.Function<Transaction,T> work) { this.work=work; }
+    Turn(String resourceId, java.util.function.Function<Transaction,T> work) {
+      this.resourceId=resourceId; this.work=work;
+    }
     void run(Transaction tx) { result=work.apply(tx); }
   }
 
@@ -279,8 +282,8 @@ public final class VersionProjectionService implements AutoCloseable {
    * thread, as it did when every caller had its own transaction. After the wait, a caller takes a
    * turn of its own beside the one in front.
    */
-  private <T> @Nullable T locked(java.util.function.Function<Transaction,T> work) {
-    Turn<T> mine=new Turn<>(work);
+  private <T> @Nullable T locked(String resourceId, java.util.function.Function<Transaction,T> work) {
+    Turn<T> mine=new Turn<>(resourceId, work);
     waiting.add(mine);
     while (!mine.done) {
       boolean inFront=false;
@@ -322,6 +325,8 @@ public final class VersionProjectionService implements AutoCloseable {
         // Taken from the queue only once the lock is held, so a caller stuck waiting for the lock
         // holds nobody's work but its own.
         for (Turn<?> next; batch.size()<TURN_BATCH && (next=waiting.poll())!=null; ) batch.add(next);
+        batch.sort(Comparator.comparing(turn -> turn.resourceId));
+        lockArtifacts(tx, batch.stream().map(turn -> turn.resourceId).distinct().toList());
         for (Turn<?> turn : batch) turn.run(tx);
         tx.commit();
         settled=batch.size();
@@ -330,6 +335,7 @@ public final class VersionProjectionService implements AutoCloseable {
         for (Turn<?> turn : batch) {
           try (var session=driver.session(); var tx=session.beginTransaction(GraphTransactionTimeouts.request())) {
             VersionChainTransaction.lock(tx);
+            lockArtifacts(tx, List.of(turn.resourceId));
             turn.run(tx);
             tx.commit();
           } catch (RuntimeException own) {
@@ -351,6 +357,19 @@ public final class VersionProjectionService implements AutoCloseable {
         turn.done=true;
       }
     }
+  }
+
+  /**
+   * Acquires Neo4j exclusive node locks on the batch's artifact nodes in ascending _id order before
+   * touching any projection job, matching the lock order of non-lifecycle saves (Artifact -> Job).
+   * Setting and immediately removing a transient property takes the write lock until commit without
+   * leaving any property on the node.
+   */
+  private static void lockArtifacts(Transaction tx, List<String> resourceIds) {
+    if (resourceIds.isEmpty()) return;
+    tx.run("UNWIND $ids AS id MATCH (a:Artifact {_id:id}) WITH a ORDER BY a._id "
+        + "SET a._projectionLock=0 REMOVE a._projectionLock",
+        Map.of("ids", resourceIds)).consume();
   }
 
   /** Gives the job up for the relay, counting an attempt against it when the write failed. */

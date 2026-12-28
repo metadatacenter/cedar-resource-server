@@ -41,7 +41,20 @@ public final class ArtifactDeletionCompletionService implements AutoCloseable {
   private final UserService userService;
   private final NodeIndexingService nodeIndexingService;
   private final Neo4jArtifactDeletionOutbox outbox;
+  private final Object[] completionLocks = createLocks(64);
   private @Nullable ScheduledExecutorService executor;
+
+  private static Object[] createLocks(int stripes) {
+    Object[] locks = new Object[stripes];
+    for (int i = 0; i < stripes; i++) {
+      locks[i] = new Object();
+    }
+    return locks;
+  }
+
+  private Object completionLock(String resourceId) {
+    return completionLocks[Math.floorMod(resourceId.hashCode(), completionLocks.length)];
+  }
   private @Nullable ScheduledFuture<?> relayTask;
 
   public ArtifactDeletionCompletionService(CedarConfig cedarConfig,
@@ -83,15 +96,35 @@ public final class ArtifactDeletionCompletionService implements AutoCloseable {
 
   public void completeAfterArtifactDeletion(ArtifactDeletionJob prepared,
                                             CedarRequestContext context) throws CedarProcessingException {
+    completeIfPending(prepared, context);
+  }
+
+  /**
+   * Finishes graph and search cleanup for a deletion whose artifact is gone, serialized per resource
+   * so concurrent callers and the background relay cannot race on the same outbox node.
+   *
+   * @return {@code true} if this caller deleted the graph node and completed cleanup, or
+   *     {@code false} if a concurrent deleter had already removed the graph node (and owns any
+   *     remaining index cleanup).
+   */
+  public boolean completeIfPending(ArtifactDeletionJob prepared,
+                                   CedarRequestContext context) throws CedarProcessingException {
     ArtifactDeletionJob job = prepared.artifactDeleted() ? prepared : prepared.withArtifactDeleted();
-    try {
-      complete(job, context);
-    } catch (Exception e) {
-      outbox.defer(job.jobId());
-      if (e instanceof CedarProcessingException processingException) {
-        throw processingException;
+    synchronized (completionLock(job.resourceId())) {
+      try {
+        FolderServiceSession folders = CedarDataServices.getInstance().getFolderServiceSession(context);
+        if (folders.findArtifactById(artifactId(job)) == null) {
+          return false;
+        }
+        complete(job, context);
+        return true;
+      } catch (Exception e) {
+        outbox.defer(job.jobId());
+        if (e instanceof CedarProcessingException processingException) {
+          throw processingException;
+        }
+        throw new CedarProcessingException("The durable artifact deletion is pending completion", e);
       }
-      throw new CedarProcessingException("The durable artifact deletion is pending completion", e);
     }
   }
 
@@ -192,7 +225,11 @@ public final class ArtifactDeletionCompletionService implements AutoCloseable {
           }
           // Not completeAfterArtifactDeletion, which defers a failed job itself. The catch below defers it
           // too, and deferring it twice spent two attempts of its budget on every pass.
-          complete(job, admin);
+          synchronized (completionLock(job.resourceId())) {
+            if (outbox.exists(job.jobId())) {
+              complete(job, admin);
+            }
+          }
         } catch (Exception e) {
           long attempts = outbox.defer(job.jobId());
           if (attempts >= MAX_ATTEMPTS) {

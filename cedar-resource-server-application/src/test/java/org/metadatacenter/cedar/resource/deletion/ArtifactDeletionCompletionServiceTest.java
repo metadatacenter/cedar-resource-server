@@ -66,6 +66,8 @@ class ArtifactDeletionCompletionServiceTest {
   private static final Map<String, String> BODIES = new ConcurrentHashMap<>();
   /** The If-Match of every deletion the artifact server received, by the artifact's UUID. */
   private static final Map<String, List<String>> DELETIONS = new ConcurrentHashMap<>();
+  /** Live content-store documents for concurrent HTTP DELETE tests (UUID -> ETag). */
+  private static final Map<String, String> LIVE_DOCUMENTS = new ConcurrentHashMap<>();
   private static HttpServer artifactServer;
   private static CedarConfig config;
   private static FolderServiceSession folders;
@@ -200,6 +202,96 @@ class ArtifactDeletionCompletionServiceTest {
     assertNotEquals(Boolean.TRUE, waiting.get("artifactDeleted"), waiting.toString());
   }
 
+  @Test
+  void twentyConcurrentDeletesYieldOneWinnerAndNineteen404s() throws Exception {
+    // Case 1: With a healthy index, exactly one caller gets 204 and all 19 losers get 404 (zero 202s).
+    var healthyCompletion = new ArtifactDeletionCompletionService(
+        config, TestAuthUtil.getInMemoryUserService(config), new NoOpNodeIndexingService(config));
+    org.metadatacenter.cedar.resource.resources.AbstractResourceServerResource
+        .injectArtifactDeletionCompletionService(healthyCompletion);
+    try {
+      runTwentyWayDeleteRace("Concurrent delete healthy index", 204);
+      assertEquals(0L, healthyCompletion.getPendingCount(), "no deletion outbox entries remain");
+    } finally {
+      healthyCompletion.close();
+    }
+
+    // Case 2: Even when OpenSearch is unreachable (port 1), only the single winner receives 202
+    // for pending index cleanup while all 19 losing callers still receive 404.
+    var failingIndex = new NoOpNodeIndexingService(config) {
+      @Override
+      public long removeDocumentFromIndex(CedarFilesystemResourceId resourceId) {
+        throw new IllegalStateException("the index is unavailable");
+      }
+    };
+    var unavailableIndexCompletion = new ArtifactDeletionCompletionService(
+        config, TestAuthUtil.getInMemoryUserService(config), failingIndex);
+    org.metadatacenter.cedar.resource.resources.AbstractResourceServerResource
+        .injectArtifactDeletionCompletionService(unavailableIndexCompletion);
+    try {
+      runTwentyWayDeleteRace("Concurrent delete unavailable index", 202);
+    } finally {
+      unavailableIndexCompletion.close();
+      org.metadatacenter.cedar.resource.resources.AbstractResourceServerResource
+          .injectArtifactDeletionCompletionService(null);
+    }
+  }
+
+  private static void runTwentyWayDeleteRace(String name, int expectedWinnerStatus) throws Exception {
+    FolderServerTemplate template = new FolderServerTemplate();
+    template.setId(config.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.TEMPLATE));
+    template.setName(name);
+    template.setVersion("1.0.0");
+    template.setPublicationStatus("bibo:draft");
+    template.setLatestVersion(true);
+    template.setLatestDraftVersion(true);
+    template.setLatestPublishedVersion(false);
+    FolderServerArtifact created = folders.createResourceAsChildOfId(template, home);
+    assertNotNull(created);
+    String resourceId = created.getId();
+    LIVE_DOCUMENTS.put(uuidOf(resourceId), "\"1\"");
+
+    int callers = 20;
+    var client = java.net.http.HttpClient.newHttpClient();
+    String encoded = java.net.URLEncoder.encode(resourceId, StandardCharsets.UTF_8);
+    var uri = java.net.URI.create("http://127.0.0.1:" + SERVER.getLocalPort() + "/templates/" + encoded);
+    String auth = "apiKey " + TestAuthUtil.getTestUser1(config).getFirstActiveApiKey();
+    var ready = new java.util.concurrent.CountDownLatch(callers);
+    var go = new java.util.concurrent.CountDownLatch(1);
+    var pool = java.util.concurrent.Executors.newFixedThreadPool(callers);
+    try {
+      List<java.util.concurrent.Future<Integer>> futures = new java.util.ArrayList<>();
+      for (int i = 0; i < callers; i++) {
+        futures.add(pool.submit(() -> {
+          ready.countDown();
+          go.await(10, java.util.concurrent.TimeUnit.SECONDS);
+          var request = java.net.http.HttpRequest.newBuilder(uri)
+              .DELETE()
+              .header("Authorization", auth)
+              .header("If-Match", "\"1\"")
+              .build();
+          return client.send(request, java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode();
+        }));
+      }
+      assertTrue(ready.await(10, java.util.concurrent.TimeUnit.SECONDS));
+      go.countDown();
+      int winners = 0, count404 = 0;
+      List<Integer> statuses = new java.util.ArrayList<>();
+      for (var future : futures) {
+        int code = future.get(30, java.util.concurrent.TimeUnit.SECONDS);
+        statuses.add(code);
+        if (code == expectedWinnerStatus) winners++;
+        else if (code == 404) count404++;
+      }
+      assertEquals(1, winners, "exactly one caller wins the concurrent DELETE (" + expectedWinnerStatus + "): " + statuses);
+      assertEquals(callers - 1, count404, "all losing callers receive 404: " + statuses);
+      assertNull(folders.findArtifactById(CedarTemplateId.build(resourceId)));
+    } finally {
+      pool.shutdownNow();
+      LIVE_DOCUMENTS.remove(uuidOf(resourceId));
+    }
+  }
+
   /**
    * A draft template in the test user's home folder, with a deletion recorded for it as a request records
    * one before it deletes the artifact.
@@ -254,6 +346,28 @@ class ArtifactDeletionCompletionServiceTest {
     exchange.getRequestBody().readAllBytes();
     String path = exchange.getRequestURI().getRawPath();
     String id = uuidOf(URLDecoder.decode(path.substring(path.lastIndexOf('/') + 1), StandardCharsets.UTF_8));
+    if (LIVE_DOCUMENTS.containsKey(id) || "GET".equals(exchange.getRequestMethod())) {
+      if ("GET".equals(exchange.getRequestMethod())) {
+        String etag = LIVE_DOCUMENTS.get(id);
+        if (etag == null) {
+          exchange.sendResponseHeaders(404, -1);
+        } else {
+          byte[] bytes = ("{\"@id\":\"" + id + "\"}").getBytes(StandardCharsets.UTF_8);
+          exchange.getResponseHeaders().set("Content-Type", "application/json");
+          exchange.getResponseHeaders().set("ETag", etag);
+          exchange.sendResponseHeaders(200, bytes.length);
+          exchange.getResponseBody().write(bytes);
+        }
+        exchange.close();
+        return;
+      }
+      if ("DELETE".equals(exchange.getRequestMethod()) && !ANSWERS.containsKey(id)) {
+        String removed = LIVE_DOCUMENTS.remove(id);
+        exchange.sendResponseHeaders(removed != null ? 204 : 404, -1);
+        exchange.close();
+        return;
+      }
+    }
     Integer answer = ANSWERS.get(id);
     if (!"DELETE".equals(exchange.getRequestMethod()) || answer == null) {
       exchange.sendResponseHeaders(404, -1);
