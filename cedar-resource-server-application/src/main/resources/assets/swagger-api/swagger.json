@@ -5067,6 +5067,11 @@
         "responses" : {
           "200" : {
             "content" : {
+              "application/fhir+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/StoredValueConstraint"
+                }
+              },
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/StoredValueConstraint"
@@ -5077,6 +5082,11 @@
           },
           "401" : {
             "content" : {
+              "application/fhir+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/CedarError"
@@ -5087,6 +5097,11 @@
           },
           "404" : {
             "content" : {
+              "application/fhir+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/CedarError"
@@ -5097,6 +5112,11 @@
           },
           "503" : {
             "content" : {
+              "application/fhir+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/CedarError"

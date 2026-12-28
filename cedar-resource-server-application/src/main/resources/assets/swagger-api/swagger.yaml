@@ -3584,12 +3584,18 @@ paths:
       responses:
         "200":
           content:
+            application/fhir+json:
+              schema:
+                $ref: "#/components/schemas/StoredValueConstraint"
             application/json:
               schema:
                 $ref: "#/components/schemas/StoredValueConstraint"
           description: The open artifact as JSON
         "401":
           content:
+            application/fhir+json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
             application/json:
               schema:
                 $ref: "#/components/schemas/CedarError"
@@ -3597,12 +3603,18 @@ paths:
             \ above it"
         "404":
           content:
+            application/fhir+json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
             application/json:
               schema:
                 $ref: "#/components/schemas/CedarError"
           description: The artifact or folder does not exist
         "503":
           content:
+            application/fhir+json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
             application/json:
               schema:
                 $ref: "#/components/schemas/CedarError"
