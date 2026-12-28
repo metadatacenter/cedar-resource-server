@@ -112,8 +112,41 @@ public class OpenArtifactsResource extends CedarMicroserviceResource {
     Response result = valueConstraint(id);
     if (result.getStatus() != 200) return result;
     String resolved = linkedDataUtil.resolveResourceId(CedarResourceType.VALUE_CONSTRAINT, id);
+    String stem = java.util.Objects.requireNonNull(linkedDataUtil.getUUID(resolved, CedarResourceType.VALUE_CONSTRAINT));
+    var fhirFormat = ValueConstraintFhirExport.requestedFhirFormat(uriInfo.getQueryParameters());
+    if (fhirFormat.isPresent()) {
+      Boolean includePinExt = ValueConstraintFhirExport.parsePinExtensions(uriInfo.getQueryParameters());
+      if (includePinExt == null) {
+        return ValueConstraintEvaluation.invalidParameter(
+            ValueConstraintFhirExport.QP_PIN_EXTENSIONS, "pin_extensions must be true or false");
+      }
+      Object entity = result.getEntity();
+      com.fasterxml.jackson.databind.JsonNode parsed;
+      try {
+        if (entity instanceof com.fasterxml.jackson.databind.JsonNode jn) {
+          parsed = jn;
+        } else if (entity instanceof byte[] bytes) {
+          parsed = org.metadatacenter.util.json.JsonMapper.STRICT_MAPPER.readTree(bytes);
+        } else if (entity instanceof String str) {
+          parsed = org.metadatacenter.util.json.JsonMapper.STRICT_MAPPER.readTree(str);
+        } else if (entity instanceof java.io.InputStream is) {
+          parsed = org.metadatacenter.util.json.JsonMapper.STRICT_MAPPER.readTree(is.readAllBytes());
+        } else {
+          return CedarResponse.internalServerError().errorKey(CedarErrorKey.INVALID_DATA)
+              .message("Open value constraint body was not readable for FHIR export").build();
+        }
+      } catch (java.io.IOException e) {
+        throw new org.metadatacenter.exception.CedarProcessingException(e);
+      }
+      if (!(parsed instanceof com.fasterxml.jackson.databind.node.ObjectNode storedJson)) {
+        return CedarResponse.internalServerError().errorKey(CedarErrorKey.INVALID_DATA)
+            .message("Stored open value constraint is not a JSON object").build();
+      }
+      return ValueConstraintFhirExport.exportStored(
+          cedarConfig, null, null, storedJson, stem, fhirFormat.get(), includePinExt);
+    }
     return Response.fromResponse(result).header("Content-Disposition", "attachment; filename=\""
-        + linkedDataUtil.getUUID(resolved, CedarResourceType.VALUE_CONSTRAINT) + ".json\"").build();
+        + stem + ".json\"").build();
   }
 
   @GET @Timed @Path("/value-constraints/{id}/expand")

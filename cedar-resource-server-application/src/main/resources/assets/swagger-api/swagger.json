@@ -14351,15 +14351,23 @@
     },
     "/value-constraints/{id}/download" : {
       "get" : {
-        "description" : "Download a value constraint as a JSON or YAML attachment.",
+        "description" : "Download a value constraint as a JSON, YAML, or FHIR R4/R5 ValueSet attachment.",
         "operationId" : "downloadValueConstraint_1",
         "parameters" : [ {
-          "description" : "Output representation; overrides Accept. JSON, JSON-LD and YAML are supported. RDF N-Quads returns 406. Unknown or repeated values return 400.",
+          "description" : "Output representation; overrides Accept. JSON, JSON-LD, YAML, fhir-r4 and fhir-r5 (for coded value constraints) are supported. RDF N-Quads and FHIR export of non-coded constraints return 406. Unknown or repeated values return 400.",
           "in" : "query",
           "name" : "format",
           "schema" : {
             "type" : "string",
-            "enum" : [ "jsonld", "json", "yaml", "rdf-nquad" ]
+            "enum" : [ "jsonld", "json", "yaml", "rdf-nquad", "fhir-r4", "fhir-r5" ]
+          }
+        }, {
+          "description" : "For fhir-r4/fhir-r5 downloads, include CEDAR exact pin extensions (default true).",
+          "in" : "query",
+          "name" : "pin_extensions",
+          "schema" : {
+            "type" : "boolean",
+            "default" : true
           }
         }, {
           "description" : "A matching representation tag returns 304.",
@@ -14387,6 +14395,11 @@
         "responses" : {
           "200" : {
             "content" : {
+              "application/fhir+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ValueConstraintRead"
+                }
+              },
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/ValueConstraintRead"
@@ -14419,6 +14432,11 @@
           },
           "400" : {
             "content" : {
+              "application/fhir+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/CedarError"
@@ -14439,6 +14457,11 @@
           },
           "401" : {
             "content" : {
+              "application/fhir+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/CedarError"
@@ -14459,6 +14482,11 @@
           },
           "403" : {
             "content" : {
+              "application/fhir+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/CedarError"
@@ -14479,6 +14507,11 @@
           },
           "404" : {
             "content" : {
+              "application/fhir+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/CedarError"
@@ -14499,6 +14532,11 @@
           },
           "406" : {
             "content" : {
+              "application/fhir+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/CedarError"
@@ -14519,6 +14557,11 @@
           },
           "500" : {
             "content" : {
+              "application/fhir+json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/CedarError"
