@@ -105,6 +105,7 @@ public class OpenArtifactsResource extends CedarMicroserviceResource {
   }
 
   @GET @Timed @Path("/value-constraints/{id}/download")
+  @Produces({MediaType.APPLICATION_JSON, ValueConstraintFhirExport.MEDIA_TYPE_FHIR_JSON})
   @Operation(summary = "Download an open value constraint anonymously", description = "User credentials never broaden access.")
   @ApiResponse(responseCode = "200", description = "The open artifact as JSON",
       content = @Content(schema = @Schema(ref = "#/components/schemas/StoredValueConstraint")))
