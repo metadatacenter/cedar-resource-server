@@ -664,6 +664,10 @@ public class CommandFileSystemResourceTest {
           : new org.metadatacenter.model.folderserver.basic.FolderServerInstance();
       String sourceId = artifact(node, type).getId();
       ObjectNode document = entry.getValue().put("@id", sourceId);
+      // Older instances may omit the coercion until a copy introduces the provenance link.
+      if (type == CedarResourceType.INSTANCE) {
+        ((ObjectNode) document.get("@context")).remove("pav:derivedFrom");
+      }
       SOURCES.put(sourceId, document::deepCopy);
       postedArtifact = null;
 
@@ -675,6 +679,12 @@ public class CommandFileSystemResourceTest {
       String name = document.path("schema:name").asText();
       Assertions.assertEquals("Copy of " + name, postedArtifact.path("schema:name").asText(), type.getValue());
       Assertions.assertEquals(sourceId, postedArtifact.path("pav:derivedFrom").asText(), type.getValue());
+      if (type == CedarResourceType.INSTANCE) {
+        ObjectNode expectedContext = ((ObjectNode) document.get("@context")).deepCopy();
+        expectedContext.putObject("pav:derivedFrom").put("@type", "@id");
+        Assertions.assertEquals(expectedContext, postedArtifact.path("@context"));
+        Assertions.assertFalse(document.path("@context").has("pav:derivedFrom"));
+      }
       if (type.isVersioned()) {
         Assertions.assertEquals("0.0.1", postedArtifact.path("pav:version").asText(), type.getValue());
         Assertions.assertEquals("bibo:draft", postedArtifact.path("bibo:status").asText(), type.getValue());

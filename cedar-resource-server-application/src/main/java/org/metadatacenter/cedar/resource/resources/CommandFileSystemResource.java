@@ -278,6 +278,10 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
       }
       String newName = nameTemplate.replace("{{name}}", oldName);
       ((ObjectNode) jsonNode).put(PAV_DERIVED_FROM, id);
+      // A source with no prior derivation may lack the IRI coercion for this new link.
+      if (resourceType == CedarResourceType.INSTANCE && jsonNode.get(LinkedData.CONTEXT) instanceof ObjectNode context) {
+        context.putObject(PAV_DERIVED_FROM).put(LinkedData.TYPE, LinkedData.ID);
+      }
       if (resourceType.isVersioned()) {
         ((ObjectNode) jsonNode).put(PAV_VERSION, ResourceVersion.ZERO_ZERO_ONE.getValue());
         ((ObjectNode) jsonNode).put(BIBO_STATUS, BiboStatus.DRAFT.getValue());
