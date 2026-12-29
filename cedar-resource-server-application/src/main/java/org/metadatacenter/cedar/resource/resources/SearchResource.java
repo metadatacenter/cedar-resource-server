@@ -39,9 +39,8 @@ public class SearchResource extends AbstractSearchResource {
   @GET
   @Timed
   @Path("/search")
-  @Operation(summary = "Search resources", description = "Search resources using different criteria. All of the parameters are optional, but you need to "
-          + "provide at least one search criteria. The parameters can be combined, but not all of the "
-          + "combinations will work. You can see the type of the executed search in the response body.", tags = {"Search", "Template Fields", "Template Elements", "Templates", "Template Instances", "Folders",
+  @Operation(summary = "Search resources", description = "Omit all parameters to request the default page of resources the caller can access. "
+          + "Some criteria cannot be combined. The response identifies the type of search performed.", tags = {"Search", "Template Fields", "Template Elements", "Templates", "Template Instances", "Folders",
           "Folder Contents", "Versioning"})
   @ApiResponses({
       @ApiResponse(responseCode = "200", description = "A page of resources matching the search",

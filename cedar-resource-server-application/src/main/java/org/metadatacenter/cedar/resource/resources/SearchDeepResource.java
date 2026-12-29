@@ -39,11 +39,9 @@ public class SearchDeepResource extends AbstractSearchResource {
   @GET
   @Timed
   @Path("/search-deep")
-  @Operation(summary = "Search resources", description = "Search resources using different criteria. This call can go further than 10.000 resources, "
-          + "by offset or, for a whole result set, by following the continuation each answer carries. It is "
-          + "not intended for everyday use. All of the parameters are optional, but you need to provide at least "
-          + "one search criteria. The parameters can be combined, but not all of the combinations will work. You "
-          + "can see the type of the executed search in the response body.", tags = {"Search", "Template Fields", "Template Elements", "Templates", "Template Instances", "Folders",
+  @Operation(summary = "Search resources", description = "For large result sets, use an offset or follow the continuation in each response to read beyond 10,000 resources. "
+          + "Omit all parameters to request the default page of resources the caller can access. "
+          + "Some criteria cannot be combined. The response identifies the type of search performed.", tags = {"Search", "Template Fields", "Template Elements", "Templates", "Template Instances", "Folders",
           "Folder Contents", "Versioning"})
   @ApiResponses({
       @ApiResponse(responseCode = "200", description = "A page of resources matching the search",
