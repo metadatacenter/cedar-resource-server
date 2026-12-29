@@ -10,6 +10,7 @@ import org.metadatacenter.exception.CedarProcessingException;
 import org.metadatacenter.id.CedarArtifactId;
 import org.metadatacenter.id.CedarSchemaArtifactId;
 import org.metadatacenter.model.folderserver.basic.FolderServerArtifact;
+import org.metadatacenter.model.folderserver.basic.FolderServerSchemaArtifact;
 import org.metadatacenter.rest.context.CedarRequestContext;
 import org.metadatacenter.rest.context.CedarRequestContextFactory;
 import org.metadatacenter.server.FolderServiceSession;
@@ -73,16 +74,29 @@ public final class ArtifactDeletionCompletionService implements AutoCloseable {
     this.outbox = outbox;
   }
 
-  public ArtifactDeletionJob prepare(CedarArtifactId id,
-                                     FolderServerArtifact artifact,
-                                     @Nullable String artifactEtag,
-                                     @Nullable String previousVersionId,
-                                     boolean artifactDeleted) throws CedarProcessingException {
-    try {
-      return outbox.prepare(id.getId(), artifact.getType(), artifactEtag,
-          JsonMapper.STRICT_MAPPER.writeValueAsString(artifact), previousVersionId, artifactDeleted);
-    } catch (Exception e) {
-      throw new CedarProcessingException("The artifact deletion could not be recorded durably", e);
+  /**
+   * Check the graph and record the intent under the same lock as completion. A late DELETE can
+   * still hold a valid-looking ETag after the winner removed both the graph node and its job.
+   * Leave any pending index cleanup alone and return null when the graph node is gone.
+   */
+  public @Nullable ArtifactDeletionJob prepareIfPresent(CedarArtifactId id,
+                                                        FolderServiceSession folders,
+                                                        @Nullable String artifactEtag,
+                                                        boolean artifactDeleted) throws CedarProcessingException {
+    synchronized (completionLock(id.getId())) {
+      try {
+        FolderServerArtifact artifact = folders.findArtifactById(id);
+        if (artifact == null) {
+          return null;
+        }
+        CedarSchemaArtifactId previousVersion = artifact instanceof FolderServerSchemaArtifact schema
+            ? schema.getPreviousVersion() : null;
+        return outbox.prepare(id.getId(), artifact.getType(), artifactEtag,
+            JsonMapper.STRICT_MAPPER.writeValueAsString(artifact),
+            previousVersion == null ? null : previousVersion.getId(), artifactDeleted);
+      } catch (Exception e) {
+        throw new CedarProcessingException("The artifact deletion could not be recorded durably", e);
+      }
     }
   }
 

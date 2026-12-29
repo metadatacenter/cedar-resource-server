@@ -68,6 +68,7 @@ class ArtifactDeletionCompletionServiceTest {
   private static final Map<String, List<String>> DELETIONS = new ConcurrentHashMap<>();
   /** Live content-store documents for concurrent HTTP DELETE tests (UUID -> ETag). */
   private static final Map<String, String> LIVE_DOCUMENTS = new ConcurrentHashMap<>();
+  private static final Map<String, Runnable> BEFORE_GET_REPLY = new ConcurrentHashMap<>();
   private static HttpServer artifactServer;
   private static CedarConfig config;
   private static FolderServiceSession folders;
@@ -210,6 +211,7 @@ class ArtifactDeletionCompletionServiceTest {
     org.metadatacenter.cedar.resource.resources.AbstractResourceServerResource
         .injectArtifactDeletionCompletionService(healthyCompletion);
     try {
+      assertLateDeleteLeavesNoJob(healthyCompletion);
       runTwentyWayDeleteRace("Concurrent delete healthy index", 204);
       assertEquals(0L, healthyCompletion.getPendingCount(), "no deletion outbox entries remain");
     } finally {
@@ -230,6 +232,7 @@ class ArtifactDeletionCompletionServiceTest {
         .injectArtifactDeletionCompletionService(unavailableIndexCompletion);
     try {
       runTwentyWayDeleteRace("Concurrent delete unavailable index", 202);
+      assertEquals(1L, unavailableIndexCompletion.getPendingCount(), "the winner still owns the pending cleanup");
     } finally {
       unavailableIndexCompletion.close();
       org.metadatacenter.cedar.resource.resources.AbstractResourceServerResource
@@ -237,7 +240,7 @@ class ArtifactDeletionCompletionServiceTest {
     }
   }
 
-  private static void runTwentyWayDeleteRace(String name, int expectedWinnerStatus) throws Exception {
+  private static String createDraft(String name) throws Exception {
     FolderServerTemplate template = new FolderServerTemplate();
     template.setId(config.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.TEMPLATE));
     template.setName(name);
@@ -248,7 +251,39 @@ class ArtifactDeletionCompletionServiceTest {
     template.setLatestPublishedVersion(false);
     FolderServerArtifact created = folders.createResourceAsChildOfId(template, home);
     assertNotNull(created);
-    String resourceId = created.getId();
+    return created.getId();
+  }
+
+  private static void assertLateDeleteLeavesNoJob(ArtifactDeletionCompletionService completion) throws Exception {
+    String resourceId = createDraft("Deletion completed while GET was in flight");
+    String uuid = uuidOf(resourceId);
+    LIVE_DOCUMENTS.put(uuid, "\"1\"");
+    // The losing request has read the graph and the artifact. Let the winner finish before
+    // the loser receives its ETag, so the loser cannot rely on either earlier read.
+    BEFORE_GET_REPLY.put(uuid, () -> {
+      LIVE_DOCUMENTS.remove(uuid);
+      assertTrue(folders.deleteResourceById(CedarTemplateId.build(resourceId)));
+    });
+    try {
+      String encoded = java.net.URLEncoder.encode(resourceId, StandardCharsets.UTF_8);
+      var uri = java.net.URI.create("http://127.0.0.1:" + SERVER.getLocalPort() + "/templates/" + encoded);
+      var request = java.net.http.HttpRequest.newBuilder(uri).DELETE()
+          .header("Authorization", "apiKey " + TestAuthUtil.getTestUser1(config).getFirstActiveApiKey())
+          .header("If-Match", "\"1\"").build();
+      var response = java.net.http.HttpClient.newHttpClient().send(request,
+          java.net.http.HttpResponse.BodyHandlers.discarding());
+      assertEquals(404, response.statusCode());
+      assertFalse(BEFORE_GET_REPLY.containsKey(uuid));
+      assertNull(folders.findArtifactById(CedarTemplateId.build(resourceId)));
+      assertEquals(0L, completion.getPendingCount(), "a late request must not recreate a completed job");
+    } finally {
+      LIVE_DOCUMENTS.remove(uuid);
+      BEFORE_GET_REPLY.remove(uuid);
+    }
+  }
+
+  private static void runTwentyWayDeleteRace(String name, int expectedWinnerStatus) throws Exception {
+    String resourceId = createDraft(name);
     LIVE_DOCUMENTS.put(uuidOf(resourceId), "\"1\"");
 
     int callers = 20;
@@ -349,6 +384,10 @@ class ArtifactDeletionCompletionServiceTest {
     if (LIVE_DOCUMENTS.containsKey(id) || "GET".equals(exchange.getRequestMethod())) {
       if ("GET".equals(exchange.getRequestMethod())) {
         String etag = LIVE_DOCUMENTS.get(id);
+        Runnable beforeReply = BEFORE_GET_REPLY.remove(id);
+        if (beforeReply != null) {
+          beforeReply.run();
+        }
         if (etag == null) {
           exchange.sendResponseHeaders(404, -1);
         } else {

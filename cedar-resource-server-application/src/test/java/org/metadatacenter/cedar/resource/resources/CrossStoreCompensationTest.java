@@ -17,6 +17,7 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.metadatacenter.artifacts.model.core.Annotations;
 import org.metadatacenter.artifacts.model.core.Status;
+import org.metadatacenter.artifacts.model.core.TemplateInstanceArtifact;
 import org.metadatacenter.artifacts.model.core.TemplateSchemaArtifact;
 import org.metadatacenter.artifacts.model.core.Version;
 import org.metadatacenter.artifacts.model.renderer.JsonArtifactRenderer;
@@ -798,6 +799,65 @@ public class CrossStoreCompensationTest {
     Assertions.assertNotEquals(Boolean.TRUE, job.get("parked"), "the job should wait for the relay, not a person");
   }
 
+  @ParameterizedTest(name = "{0}, rename then try DOI {1}")
+  @CsvSource({"TEMPLATE, replacement", "TEMPLATE, omission", "INSTANCE, replacement", "INSTANCE, omission"})
+  public void ordinaryEditsProtectTheReconciledDoi(CedarResourceType type, String change) throws Exception {
+    String doi = "https://doi.org/10.5072/FK2-recovery-" + REVISIONS.incrementAndGet();
+    String id = createWithDocumentDoiOnly(type, doi);
+    CedarArtifactId artifact = CedarArtifactId.build(id, type);
+    String path = "/" + type.getPrefix() + "/" + encode(id);
+    Stored before = DOCUMENTS.get(id);
+    Assertions.assertEquals(doi, documentDoi(before));
+    Assertions.assertNull(folderSession.findArtifactById(artifact).getDOI());
+
+    HttpResponse<String> repair = send("PATCH", path + "/annotations", "{\"doi\":\"" + doi + "\"}",
+        before.etag(), userAuthHeader);
+
+    Assertions.assertEquals(200, repair.statusCode(), repair.body());
+    Assertions.assertEquals(doi, folderSession.findArtifactById(artifact).getDOI());
+    Assertions.assertEquals(before.etag(), repair.headers().firstValue("ETag").orElseThrow());
+    Assertions.assertEquals(before, DOCUMENTS.get(id));
+    Assertions.assertTrue(writesTo(id).isEmpty(), "reconciliation rewrote the document: " + writesTo(id));
+
+    String newName = "Renamed after DOI reconciliation";
+    ObjectNode edited = before.body().deepCopy().put(ModelNodeNames.SCHEMA_ORG_NAME, newName);
+    HttpResponse<String> update = send("PUT", path, edited.toString(), before.etag(), userAuthHeader);
+
+    Assertions.assertEquals(200, update.statusCode(), update.body());
+    Stored after = DOCUMENTS.get(id);
+    Assertions.assertNotEquals(before.etag(), after.etag());
+    Assertions.assertEquals(RevisionPreconditionParser.format(after.revision(), "resource-record"),
+        update.headers().firstValue("ETag").orElseThrow());
+    Assertions.assertEquals(1, writesTo(id).size(), writesTo(id).toString());
+    Assertions.assertEquals(List.of(new Applied("PUT", id, before.etag(), false, after.etag())), appliedTo(id));
+    Assertions.assertEquals(newName, after.body().path(ModelNodeNames.SCHEMA_ORG_NAME).asText());
+    Assertions.assertEquals(doi, documentDoi(after));
+    FolderServerArtifact graph = folderSession.findArtifactById(artifact);
+    Assertions.assertEquals(newName, graph.getName());
+    Assertions.assertEquals(doi, graph.getDOI());
+
+    // Change only the DOI on the revision just saved, so neither a stale ETag nor another edit can explain a refusal.
+    ObjectNode attempted = after.body().deepCopy();
+    if (change.equals("replacement")) {
+      attempted.withObject(ModelNodeNames.ANNOTATIONS).withObject(ModelNodeNames.DATACITE_DOI_URI)
+          .put(ModelNodeNames.JSON_LD_ID, "https://doi.org/10.5072/FK2-replacement");
+    } else {
+      attempted.remove(ModelNodeNames.ANNOTATIONS);
+      attempted.withObject(ModelNodeNames.JSON_LD_CONTEXT).remove(ModelNodeNames.ANNOTATIONS);
+    }
+    List<Seen> writes = writesTo(id);
+    JsonNode graphBefore = JsonMapper.STRICT_MAPPER.valueToTree(graph);
+    HttpResponse<String> refused = send("PUT", path, attempted.toString(), after.etag(), userAuthHeader);
+
+    Assertions.assertEquals(400, refused.statusCode(), refused.body());
+    Assertions.assertEquals("doiCanNotBeAltered", JsonMapper.STRICT_MAPPER.readTree(refused.body()).path("errorKey").asText(),
+        refused.body());
+    Assertions.assertEquals(writes, writesTo(id), "the refused edit reached the artifact server");
+    Assertions.assertEquals(after, DOCUMENTS.get(id), "the document or its ETag changed");
+    Assertions.assertEquals(graphBefore, JsonMapper.STRICT_MAPPER.valueToTree(folderSession.findArtifactById(artifact)),
+        "the refused edit changed the graph");
+  }
+
   /**
    * A DOI is minted for a template or an instance, and an element or a field has none to carry. One whose
    * document carries a DOI annotation is refused, on create and on update, before anything is written.
@@ -973,6 +1033,29 @@ public class CrossStoreCompensationTest {
         .put(ModelNodeNames.SCHEMA_ORG_DESCRIPTION, "Cross-store compensation fixture")
         .put(ModelNodeNames.PAV_VERSION, "0.0.1")
         .put(ModelNodeNames.BIBO_STATUS, "bibo:draft");
+  }
+
+  private static String documentDoi(Stored document) {
+    return document.body().path(ModelNodeNames.ANNOTATIONS).path(ModelNodeNames.DATACITE_DOI_URI)
+        .path(ModelNodeNames.JSON_LD_ID).asText();
+  }
+
+  /** Only the document carries the DOI until the annotation request repairs the graph. */
+  private static String createWithDocumentDoiOnly(CedarResourceType type, String doi) throws Exception {
+    String name = "Missing graph DOI";
+    if (type == CedarResourceType.TEMPLATE) {
+      String id = createTemplate(name);
+      replaceDocument(id, templateDocument(id, name, "0.0.1", doi));
+      return id;
+    }
+    String id = createInstance(name);
+    String templateId = DOCUMENTS.get(id).body().path(ModelNodeNames.SCHEMA_IS_BASED_ON).asText();
+    replaceDocument(id, new JsonArtifactRenderer().renderTemplateInstanceArtifact(TemplateInstanceArtifact.builder()
+        .withJsonLdId(URI.create(id)).withIsBasedOn(URI.create(templateId))
+        .withName(name).withDescription("Cross-store compensation fixture")
+        .withAnnotations(Annotations.builder().withIriAnnotation(ModelNodeNames.DATACITE_DOI_URI, URI.create(doi)).build())
+        .build()));
+    return id;
   }
 
   /** An instance the test user owns, present in both stores, whose document copied its template's lifecycle. */

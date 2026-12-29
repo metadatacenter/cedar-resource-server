@@ -2135,26 +2135,12 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
           .build();
     }
     FolderServiceSession folderSession = dataServices.getFolderServiceSession(c);
-    FolderServerArtifact artifact = folderSession.findArtifactById(id);
-
-    FolderServerSchemaArtifact schemaArtifact = null;
-    boolean isSchemaArtifact = false;
-    if (artifact instanceof FolderServerSchemaArtifact) {
-      schemaArtifact = (FolderServerSchemaArtifact) artifact;
-      isSchemaArtifact = true;
-    }
-
     // Deliberately NOT blocking deletion of a published artifact. Commit 3f26ee7 (2021, "Allow users
     // to delete published resources") disabled this guard on purpose, and that decision stands: making
     // published artifacts un-deletable strands them and their folders with no cleanup path. The user
     // guide no longer claims a published artifact is permanent, and the backend runbook records this
     // under "Artifact write and diagnostic contracts". The re-publish guard is separate and IS
     // enforced (see CommandVersionResource).
-
-    CedarSchemaArtifactId previousVersion = null;
-    if (schemaArtifact != null) {
-      previousVersion = schemaArtifact.getPreviousVersion();
-    }
 
     // Resolve the content-store validator before recording the saga. In particular, turn wildcard
     // deletion into a concrete revision so a delayed retry can never delete a newly recreated object.
@@ -2201,17 +2187,16 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       throw new CedarProcessingException(e);
     }
 
-    if (artifactAlreadyDeleted && folderSession.findArtifactById(id) == null) {
+    var affectedVersionIds = relatedVersionIds(id.getId());
+    ArtifactDeletionJob deletion = artifactDeletionCompletionService().prepareIfPresent(
+        id, folderSession, artifactEtag, artifactAlreadyDeleted);
+    if (deletion == null) {
       return CedarResponse.notFound()
           .id(id)
           .errorKey(CedarErrorKey.ARTIFACT_NOT_FOUND)
           .message("The artifact was not found")
           .build();
     }
-
-    var affectedVersionIds = relatedVersionIds(id.getId());
-    ArtifactDeletionJob deletion = artifactDeletionCompletionService().prepare(id, artifact, artifactEtag,
-        previousVersion == null ? null : previousVersion.getId(), artifactAlreadyDeleted);
 
     if (!artifactAlreadyDeleted) {
       try {

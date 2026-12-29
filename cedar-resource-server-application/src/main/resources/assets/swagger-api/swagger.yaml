@@ -31,7 +31,7 @@ info:
     See the [CEDAR REST APIs guide](https://metadatacenter.readthedocs.io/en/latest/developer-guide/cedar-rest-apis/)
     for authentication, request examples, and complete ETag guidance.
   title: CEDAR Resource Server API
-  version: 3.0.14
+  version: 3.0.15
 tags:
 - name: Templates
 - name: Template Elements
@@ -3735,10 +3735,9 @@ paths:
       - Open artifacts
   /search:
     get:
-      description: "Search resources using different criteria. All of the parameters\
-        \ are optional, but you need to provide at least one search criteria. The\
-        \ parameters can be combined, but not all of the combinations will work. You\
-        \ can see the type of the executed search in the response body."
+      description: Omit all parameters to request the default page of resources the
+        caller can access. Some criteria cannot be combined. The response identifies
+        the type of search performed.
       operationId: search
       parameters:
       - description: "Search query. Plain words are looked up in names, descriptions\
@@ -3974,12 +3973,10 @@ paths:
       - Versioning
   /search-deep:
     get:
-      description: "Search resources using different criteria. This call can go further\
-        \ than 10.000 resources, by offset or, for a whole result set, by following\
-        \ the continuation each answer carries. It is not intended for everyday use.\
-        \ All of the parameters are optional, but you need to provide at least one\
-        \ search criteria. The parameters can be combined, but not all of the combinations\
-        \ will work. You can see the type of the executed search in the response body."
+      description: "For large result sets, use an offset or follow the continuation\
+        \ in each response to read beyond 10,000 resources. Omit all parameters to\
+        \ request the default page of resources the caller can access. Some criteria\
+        \ cannot be combined. The response identifies the type of search performed."
       operationId: searchDeep
       parameters:
       - description: "Search query. Plain words are looked up in names, descriptions\
