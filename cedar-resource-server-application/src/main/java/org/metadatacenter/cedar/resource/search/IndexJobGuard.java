@@ -322,8 +322,7 @@ public final class IndexJobGuard {
 
   /**
    * The instant is supplied so a caller can weigh the deadline as of a chosen moment. A test takes
-   * back a claim of any age by passing one past every deadline it could have set, the way
-   * {@link ValueSetsImportStatusManager#reset(Instant)} is used for the import.
+   * back a claim of any age by passing one past every deadline it could have set.
    */
   public static synchronized boolean reset(Index index, Instant now) {
     Entry entry = entry(index);

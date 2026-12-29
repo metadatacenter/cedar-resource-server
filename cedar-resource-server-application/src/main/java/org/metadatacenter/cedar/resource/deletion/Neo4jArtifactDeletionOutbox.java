@@ -194,6 +194,14 @@ public final class Neo4jArtifactDeletionOutbox implements AutoCloseable {
     }
   }
 
+  public boolean exists(String jobId) {
+    try (Session session = driver.session()) {
+      return session.readTransaction(tx -> tx.run(
+          "MATCH (e:" + LABEL + " {jobId: $jobId}) RETURN e.jobId LIMIT 1",
+          Map.of("jobId", jobId)).hasNext(), GraphTransactionTimeouts.request());
+    }
+  }
+
   public void remove(String jobId) {
     try (Session session = driver.session()) {
       session.writeTransaction(tx -> {

@@ -53,7 +53,7 @@ public class SearchResource extends AbstractSearchResource {
       @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
   })
   public Response search(
-      @Parameter(description = "Search term. It will be looked up in the artifact names")
+      @Parameter(description = QUERY_DESCRIPTION)
       @QueryParam(QP_Q) Optional<String> q,
       @Parameter(description = "Artifact id. If passed, only the artifact or folder with the given id will be returned.")
       @QueryParam(QP_ID) Optional<String> id,
@@ -84,7 +84,8 @@ public class SearchResource extends AbstractSearchResource {
       @QueryParam(QP_BOOLEAN_ANSWER) List<String> booleanAnswers,
       @Parameter(description = "Sort field names as comma separated values. Prepending a field with '-' means descending "
           + "order on that field. The allowed values are: 'name', 'lastUpdatedOnTS', 'createdOnTS', 'foldersFirst'. "
-          + "Prepend 'foldersFirst,' to group folders before artifacts, followed by the desired field and direction.")
+          + "Prepend 'foldersFirst,' to group folders before artifacts, followed by the desired field and direction. "
+          + "A search for text that names no field ranks its results by best match, an exact name first.")
       @QueryParam(QP_SORT) Optional<String> sortParam,
       @Parameter(description = "How many resources to return, from 1 to 500. Defaults to 100.",
           schema = @Schema(type = "integer", minimum = "1", maximum = "500", defaultValue = "100"))
@@ -100,19 +101,26 @@ public class SearchResource extends AbstractSearchResource {
           + "list of special folders will be returned ('/Shared', etc.)",
           schema = @Schema(type = "string", allowableValues = {"special-folders"}))
       @QueryParam(QP_MODE) Optional<String> mode,
-      @Parameter(description = "Category Id. All the artifacts in the given category will be returned.")
+      @Parameter(description = "Category identifier. Returns the artifacts in the category. A value "
+          + "that is not an http or https address is refused with a 400.", schema = @Schema(type = "string", format = "uri"))
       @QueryParam(QP_CATEGORY_ID) Optional<String> categoryIdParam,
       @Parameter(description = ModifiedDateQuery.AFTER_DESCRIPTION, schema = @Schema(type = "string", format = "date-time"))
       @QueryParam(QP_MODIFIED_AFTER) List<String> modifiedAfterParam,
       @Parameter(description = ModifiedDateQuery.BEFORE_DESCRIPTION, schema = @Schema(type = "string", format = "date-time"))
       @QueryParam(QP_MODIFIED_BEFORE) List<String> modifiedBeforeParam,
       @Parameter(description = DATATYPE_DESCRIPTION, schema = @Schema(type = "string", example = "iri,xsd:string"))
-      @QueryParam(QP_DATATYPE) List<String> datatypeParams) throws CedarException {
+      @QueryParam(QP_DATATYPE) List<String> datatypeParams,
+      @Parameter(description = VALUE_COUNT_DESCRIPTION, schema = @Schema(type = "integer", minimum = "1"))
+      @QueryParam(QP_VALUE_COUNT) Optional<Integer> valueCountParam,
+      @Parameter(description = MIN_VALUES_DESCRIPTION, schema = @Schema(type = "integer", minimum = "1"))
+      @QueryParam(QP_MIN_VALUES) Optional<Integer> minValuesParam,
+      @Parameter(description = MAX_VALUES_DESCRIPTION, schema = @Schema(type = "integer", minimum = "1"))
+      @QueryParam(QP_MAX_VALUES) Optional<Integer> maxValuesParam) throws CedarException {
 
     Optional<String> continuationParam = Optional.ofNullable(uriInfo.getQueryParameters().getFirst(QP_CONTINUATION));
     return super.search(q, id, resourceTypes, versionParam, publicationStatusParam, isBasedOnParam, booleanPaths,
         booleanAnswers, sortParam,
         limitParam, offsetParam, sharing, mode, categoryIdParam, continuationParam, modifiedAfterParam,
-        modifiedBeforeParam, datatypeParams, false);
+        modifiedBeforeParam, datatypeParams, valueCountParam, minValuesParam, maxValuesParam, false);
   }
 }

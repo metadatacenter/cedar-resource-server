@@ -11,8 +11,10 @@ import org.junit.jupiter.api.Test;
 import org.metadatacenter.bridge.CedarDataServices;
 import org.metadatacenter.cedar.resource.ResourceServerApplication;
 import org.metadatacenter.cedar.resource.ResourceServerConfiguration;
+import org.metadatacenter.cedar.resource.ScratchNeo4j;
 import org.metadatacenter.config.CedarConfig;
 import org.metadatacenter.config.environment.CedarEnvironmentVariableProvider;
+import org.metadatacenter.id.CedarFilesystemResourceId;
 import org.metadatacenter.id.CedarFolderId;
 import org.metadatacenter.id.CedarTemplateId;
 import org.metadatacenter.model.CedarResourceType;
@@ -21,7 +23,7 @@ import org.metadatacenter.model.folderserver.basic.FolderServerArtifact;
 import org.metadatacenter.model.folderserver.basic.FolderServerTemplate;
 import org.metadatacenter.rest.context.CedarRequestContextFactory;
 import org.metadatacenter.server.FolderServiceSession;
-import org.metadatacenter.server.neo4j.Neo4jConfig;
+import org.metadatacenter.server.search.elasticsearch.service.NoOpNodeIndexingService;
 import org.metadatacenter.util.json.JsonMapper;
 import org.metadatacenter.util.test.EmbeddedCedarNeo4j;
 import org.metadatacenter.util.test.TestAuthUtil;
@@ -64,9 +66,8 @@ class ArtifactDeletionCompletionServiceTest {
   private static final Map<String, String> BODIES = new ConcurrentHashMap<>();
   /** The If-Match of every deletion the artifact server received, by the artifact's UUID. */
   private static final Map<String, List<String>> DELETIONS = new ConcurrentHashMap<>();
-  /** Every artifact this class recorded a deletion for. */
-  private static final List<String> RECORDED = new CopyOnWriteArrayList<>();
-
+  /** Live content-store documents for concurrent HTTP DELETE tests (UUID -> ETag). */
+  private static final Map<String, String> LIVE_DOCUMENTS = new ConcurrentHashMap<>();
   private static HttpServer artifactServer;
   private static CedarConfig config;
   private static FolderServiceSession folders;
@@ -85,33 +86,23 @@ class ArtifactDeletionCompletionServiceTest {
         "CEDAR_ARTIFACT_HTTP_PORT", Integer.toString(artifactServer.getAddress().getPort()),
         "CEDAR_OPENSEARCH_HOST", "127.0.0.1", "CEDAR_OPENSEARCH_REST_PORT", "1"));
     config = CedarConfig.getInstance(CedarEnvironmentVariableProvider.getFor(SystemComponent.SERVER_RESOURCE));
-    Neo4jConfig neo4j = Neo4jConfig.fromCedarConfig(config);
-    driver = GraphDatabase.driver(neo4j.getUri(), AuthTokens.basic(neo4j.getUserName(), neo4j.getUserPassword()));
-    // Other classes share this JVM's embedded graph and can leave pending deletions behind.
-    // Clear that private test outbox before this server starts: a 25-job relay batch otherwise
-    // mixes those jobs with this fixture and gives its seven jobs different retry histories.
-    try (Session session = driver.session()) {
-      session.run("MATCH (e:" + LABEL + ") DELETE e").consume();
-    }
     SERVER.before();
     TestAuthUtil.installInMemoryUserService(config);
     EmbeddedCedarNeo4j.seed(config);
     folders = CedarDataServices.getInstance().getFolderServiceSession(
         CedarRequestContextFactory.fromUser(TestAuthUtil.getTestUser1(config)));
     home = folders.findHomeFolderOf().getResourceId();
-    // Hold the fixture until all seven jobs exist, then make them due together below.
-    outbox = new Neo4jArtifactDeletionOutbox(driver, 60_000);
+    // Only the outbox lives in the scratch graph. The running server's scheduled relay cannot
+    // see a partly prepared batch or change its counters while this test reads them.
+    ScratchNeo4j.blank();
+    driver = GraphDatabase.driver(ScratchNeo4j.boltURI(), AuthTokens.none());
+    outbox = new Neo4jArtifactDeletionOutbox(driver, 0);
   }
 
   @AfterAll
   static void stop() {
     SERVER.after();
     if (outbox != null) {
-      // The graph is shared by every class in this JVM, and a later class's server would carry on
-      // sending these deletions to its own artifact server.
-      try (Session session = driver.session()) {
-        session.run("MATCH (e:" + LABEL + ") WHERE e.resourceId IN $ids DELETE e", Map.of("ids", RECORDED)).consume();
-      }
       outbox.close();
     }
     if (artifactServer != null) {
@@ -124,8 +115,6 @@ class ArtifactDeletionCompletionServiceTest {
     ch.qos.logback.classic.Logger relayLog = (ch.qos.logback.classic.Logger)
         org.slf4j.LoggerFactory.getLogger(ArtifactDeletionCompletionService.class);
     var logged = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
-    logged.start();
-    relayLog.addAppender(logged);
     String deleted = recordedDeletion("Deleted when the relay asks", 204);
     String alreadyGone = recordedDeletion("Already gone when the relay asks", 404);
     String editedSince = recordedDeletion("Edited since its deletion was recorded", 412);
@@ -134,29 +123,34 @@ class ArtifactDeletionCompletionServiceTest {
     String refused = recordedDeletion("Refused by the artifact server", 400);
     String failed = recordedDeletion("Failed inside the artifact server", 500);
     String unavailable = recordedDeletion("Asked while the artifact server is away", 503);
-    try (Session session = driver.session()) {
-      long pending = session.run("MATCH (e:" + LABEL + ") RETURN count(e) AS count")
-          .single().get("count").asLong();
-      assertEquals(7L, pending, "the relay fixture shares an outbox with another test");
-      session.run("MATCH (e:" + LABEL + ") WHERE e.resourceId IN $ids SET e.nextAttemptAt = 0",
-          Map.of("ids", RECORDED)).consume();
+    assertEquals(7L, outbox.count());
+    var index = new NoOpNodeIndexingService(config) {
+      @Override
+      public long removeDocumentFromIndex(CedarFilesystemResourceId resourceId) {
+        throw new IllegalStateException("the index is unavailable");
+      }
+    };
+    var relay = new ArtifactDeletionCompletionService(config, TestAuthUtil.getInMemoryUserService(config), index, outbox);
+    logged.start();
+    relayLog.addAppender(logged);
+    try {
+      // A failed projection and a failed DELETE each consume exactly one attempt per pass.
+      List<String> pending = List.of(deleted, alreadyGone, failed, unavailable);
+      relay.resumeSafely();
+      for (String id : pending) {
+        assertEquals(1L, attempts(id), "first pass over " + id);
+      }
+      try (Session session = driver.session()) {
+        session.run("MATCH (e:" + LABEL + ") SET e.nextAttemptAt = 0").consume();
+      }
+      relay.resumeSafely();
+      for (String id : pending) {
+        assertEquals(2L, attempts(id), "second pass over " + id);
+      }
+    } finally {
+      relayLog.detachAppender(logged);
+      logged.stop();
     }
-
-    // Two attempts at the unavailable one prove that the relay has passed over the others again.
-    long deadline = System.currentTimeMillis() + 40_000;
-    while (attempts(unavailable) < 2 && System.currentTimeMillis() < deadline) {
-      Thread.sleep(250);
-    }
-    assertTrue(attempts(unavailable) >= 2, "the relay did not retry the deletion the artifact server was away for");
-    // The index this server is given cannot be reached, so a deletion the artifact server answered stays
-    // recorded until its index entry is removed. A pass is one attempt at it, as it is at the deletion the
-    // artifact server was away for, so both are parked after the same number of passes. The relay takes
-    // them in the order they were recorded, so the counts are read once both have had the same passes.
-    for (String id : List.of(deleted, alreadyGone)) {
-      assertEquals(attempts(unavailable), attempts(id), "a pass counted more than one attempt at " + id);
-    }
-
-    relayLog.detachAppender(logged);
     for (String id : List.of(deleted, alreadyGone, editedSince, usedByInstances, refused, failed, unavailable)) {
       assertTrue(DELETIONS.containsKey(uuidOf(id)), "the relay never asked to delete " + id);
       for (String condition : DELETIONS.get(uuidOf(id))) {
@@ -170,7 +164,9 @@ class ArtifactDeletionCompletionServiceTest {
     for (String id : List.of(deleted, alreadyGone)) {
       assertNull(folders.findArtifactById(CedarTemplateId.build(id)), "the graph node outlived its artifact");
       Map<String, Object> job = job(id);
-      assertTrue(job == null || Boolean.TRUE.equals(job.get("artifactDeleted")), String.valueOf(job));
+      assertNotNull(job, "a failed index removal should be retried");
+      assertEquals(Boolean.TRUE, job.get("artifactDeleted"), job.toString());
+      assertEquals(Boolean.TRUE, job.get("graphDeleted"), job.toString());
     }
 
     assertNotNull(folders.findArtifactById(CedarTemplateId.build(editedSince)), "an edited artifact lost its node");
@@ -196,12 +192,104 @@ class ArtifactDeletionCompletionServiceTest {
     Map<String, Object> retried = job(failed);
     assertNotEquals(Boolean.TRUE, retried.get("parked"), retried.toString());
     assertNotEquals(Boolean.TRUE, retried.get("artifactDeleted"), retried.toString());
-    assertTrue(attempts(failed) >= 2, "the relay did not retry the deletion the artifact server failed");
+    for (String id : List.of(failed, unavailable)) {
+      assertEquals(2, DELETIONS.get(uuidOf(id)).size(), "the relay should retry the failed DELETE once");
+    }
 
     assertNotNull(folders.findArtifactById(CedarTemplateId.build(unavailable)), "an outage cost the artifact its node");
     Map<String, Object> waiting = job(unavailable);
     assertNotEquals(Boolean.TRUE, waiting.get("parked"), waiting.toString());
     assertNotEquals(Boolean.TRUE, waiting.get("artifactDeleted"), waiting.toString());
+  }
+
+  @Test
+  void twentyConcurrentDeletesYieldOneWinnerAndNineteen404s() throws Exception {
+    // Case 1: With a healthy index, exactly one caller gets 204 and all 19 losers get 404 (zero 202s).
+    var healthyCompletion = new ArtifactDeletionCompletionService(
+        config, TestAuthUtil.getInMemoryUserService(config), new NoOpNodeIndexingService(config));
+    org.metadatacenter.cedar.resource.resources.AbstractResourceServerResource
+        .injectArtifactDeletionCompletionService(healthyCompletion);
+    try {
+      runTwentyWayDeleteRace("Concurrent delete healthy index", 204);
+      assertEquals(0L, healthyCompletion.getPendingCount(), "no deletion outbox entries remain");
+    } finally {
+      healthyCompletion.close();
+    }
+
+    // Case 2: Even when OpenSearch is unreachable (port 1), only the single winner receives 202
+    // for pending index cleanup while all 19 losing callers still receive 404.
+    var failingIndex = new NoOpNodeIndexingService(config) {
+      @Override
+      public long removeDocumentFromIndex(CedarFilesystemResourceId resourceId) {
+        throw new IllegalStateException("the index is unavailable");
+      }
+    };
+    var unavailableIndexCompletion = new ArtifactDeletionCompletionService(
+        config, TestAuthUtil.getInMemoryUserService(config), failingIndex);
+    org.metadatacenter.cedar.resource.resources.AbstractResourceServerResource
+        .injectArtifactDeletionCompletionService(unavailableIndexCompletion);
+    try {
+      runTwentyWayDeleteRace("Concurrent delete unavailable index", 202);
+    } finally {
+      unavailableIndexCompletion.close();
+      org.metadatacenter.cedar.resource.resources.AbstractResourceServerResource
+          .injectArtifactDeletionCompletionService(null);
+    }
+  }
+
+  private static void runTwentyWayDeleteRace(String name, int expectedWinnerStatus) throws Exception {
+    FolderServerTemplate template = new FolderServerTemplate();
+    template.setId(config.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.TEMPLATE));
+    template.setName(name);
+    template.setVersion("1.0.0");
+    template.setPublicationStatus("bibo:draft");
+    template.setLatestVersion(true);
+    template.setLatestDraftVersion(true);
+    template.setLatestPublishedVersion(false);
+    FolderServerArtifact created = folders.createResourceAsChildOfId(template, home);
+    assertNotNull(created);
+    String resourceId = created.getId();
+    LIVE_DOCUMENTS.put(uuidOf(resourceId), "\"1\"");
+
+    int callers = 20;
+    var client = java.net.http.HttpClient.newHttpClient();
+    String encoded = java.net.URLEncoder.encode(resourceId, StandardCharsets.UTF_8);
+    var uri = java.net.URI.create("http://127.0.0.1:" + SERVER.getLocalPort() + "/templates/" + encoded);
+    String auth = "apiKey " + TestAuthUtil.getTestUser1(config).getFirstActiveApiKey();
+    var ready = new java.util.concurrent.CountDownLatch(callers);
+    var go = new java.util.concurrent.CountDownLatch(1);
+    var pool = java.util.concurrent.Executors.newFixedThreadPool(callers);
+    try {
+      List<java.util.concurrent.Future<Integer>> futures = new java.util.ArrayList<>();
+      for (int i = 0; i < callers; i++) {
+        futures.add(pool.submit(() -> {
+          ready.countDown();
+          go.await(10, java.util.concurrent.TimeUnit.SECONDS);
+          var request = java.net.http.HttpRequest.newBuilder(uri)
+              .DELETE()
+              .header("Authorization", auth)
+              .header("If-Match", "\"1\"")
+              .build();
+          return client.send(request, java.net.http.HttpResponse.BodyHandlers.discarding()).statusCode();
+        }));
+      }
+      assertTrue(ready.await(10, java.util.concurrent.TimeUnit.SECONDS));
+      go.countDown();
+      int winners = 0, count404 = 0;
+      List<Integer> statuses = new java.util.ArrayList<>();
+      for (var future : futures) {
+        int code = future.get(30, java.util.concurrent.TimeUnit.SECONDS);
+        statuses.add(code);
+        if (code == expectedWinnerStatus) winners++;
+        else if (code == 404) count404++;
+      }
+      assertEquals(1, winners, "exactly one caller wins the concurrent DELETE (" + expectedWinnerStatus + "): " + statuses);
+      assertEquals(callers - 1, count404, "all losing callers receive 404: " + statuses);
+      assertNull(folders.findArtifactById(CedarTemplateId.build(resourceId)));
+    } finally {
+      pool.shutdownNow();
+      LIVE_DOCUMENTS.remove(uuidOf(resourceId));
+    }
   }
 
   /**
@@ -227,7 +315,6 @@ class ArtifactDeletionCompletionServiceTest {
     if (body != null) {
       BODIES.put(uuidOf(created.getId()), body);
     }
-    RECORDED.add(created.getId());
     outbox.prepare(created.getId(), CedarResourceType.TEMPLATE, etagFor(answer),
         JsonMapper.STRICT_MAPPER.writeValueAsString(created), null, false);
     return created.getId();
@@ -259,6 +346,28 @@ class ArtifactDeletionCompletionServiceTest {
     exchange.getRequestBody().readAllBytes();
     String path = exchange.getRequestURI().getRawPath();
     String id = uuidOf(URLDecoder.decode(path.substring(path.lastIndexOf('/') + 1), StandardCharsets.UTF_8));
+    if (LIVE_DOCUMENTS.containsKey(id) || "GET".equals(exchange.getRequestMethod())) {
+      if ("GET".equals(exchange.getRequestMethod())) {
+        String etag = LIVE_DOCUMENTS.get(id);
+        if (etag == null) {
+          exchange.sendResponseHeaders(404, -1);
+        } else {
+          byte[] bytes = ("{\"@id\":\"" + id + "\"}").getBytes(StandardCharsets.UTF_8);
+          exchange.getResponseHeaders().set("Content-Type", "application/json");
+          exchange.getResponseHeaders().set("ETag", etag);
+          exchange.sendResponseHeaders(200, bytes.length);
+          exchange.getResponseBody().write(bytes);
+        }
+        exchange.close();
+        return;
+      }
+      if ("DELETE".equals(exchange.getRequestMethod()) && !ANSWERS.containsKey(id)) {
+        String removed = LIVE_DOCUMENTS.remove(id);
+        exchange.sendResponseHeaders(removed != null ? 204 : 404, -1);
+        exchange.close();
+        return;
+      }
+    }
     Integer answer = ANSWERS.get(id);
     if (!"DELETE".equals(exchange.getRequestMethod()) || answer == null) {
       exchange.sendResponseHeaders(404, -1);

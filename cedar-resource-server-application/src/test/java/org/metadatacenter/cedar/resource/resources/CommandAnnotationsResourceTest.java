@@ -121,6 +121,7 @@ public class CommandAnnotationsResourceTest {
     synchronized (ARTIFACT_LOCK) {
       currentArtifact = JsonMapper.STRICT_MAPPER.createObjectNode();
       currentArtifact.put("@id", artifactId.getId());
+      currentArtifact.putObject(ModelNodeNames.JSON_LD_CONTEXT);
       currentRevision = 1;
       rejectPut = false;
       deleteGraphAfterNextWrite = false;
@@ -229,7 +230,7 @@ public class CommandAnnotationsResourceTest {
       FolderServerArtifact graphArtifact = CedarDataServices.getInstance().getFolderServiceSession(userContext)
           .findArtifactById(artifactId);
       Assertions.assertEquals(documentDoi, graphArtifact.getDOI());
-      Assertions.assertTrue(documentDoi.equals("10.1234/first") || documentDoi.equals("10.1234/second"));
+      Assertions.assertTrue(documentDoi.equals("https://doi.org/10.1234/first") || documentDoi.equals("https://doi.org/10.1234/second"));
     } finally {
       executor.shutdownNow();
     }
@@ -272,8 +273,19 @@ public class CommandAnnotationsResourceTest {
 
     FileSystemResource indexed = indexing.lastIndexed(artifactId.getId());
     Assertions.assertNotNull(indexed, "the DOI write did not reindex the artifact");
-    Assertions.assertEquals("10.1234/reindexed", ((FolderServerArtifact) indexed).getDOI(),
+    Assertions.assertEquals("https://doi.org/10.1234/reindexed", ((FolderServerArtifact) indexed).getDOI(),
         "the artifact was reindexed as it stood before the write");
+  }
+
+  @Test
+  void conflictingAnnotationDefinitionsAreNeverOverwritten() throws Exception {
+    synchronized (ARTIFACT_LOCK) {
+      currentArtifact.putObject("@context").put("_annotations", "urn:occupied");
+    }
+    Assertions.assertEquals(400, setDoi("https://doi.org/10.1234/test").statusCode());
+    Assertions.assertEquals(0, PUT_REQUESTS.get());
+    Assertions.assertNull(CedarDataServices.getInstance().getFolderServiceSession(userContext)
+        .findArtifactById(artifactId).getDOI());
   }
 
   /** A DOI joins the annotations an artifact already carries, and every one of them is written back. */
@@ -291,9 +303,12 @@ public class CommandAnnotationsResourceTest {
     JsonNode annotations = currentArtifact.path("_annotations");
     Assertions.assertEquals("kept beside the DOI", annotations.path(subject).path("@value").asText(),
         "the DOI write dropped an annotation the artifact already carried: " + annotations);
-    Assertions.assertEquals("10.1234/beside", annotations.path(ModelNodeNames.DATACITE_DOI_URI).path("@id").asText(),
+    Assertions.assertEquals("https://doi.org/10.1234/beside", annotations.path(ModelNodeNames.DATACITE_DOI_URI).path("@id").asText(),
         "the DOI write did not add the DOI: " + annotations);
     Assertions.assertEquals(2, annotations.size(), "the DOI write should add one annotation: " + annotations);
+    Assertions.assertEquals(ModelNodeNames.JSON_LD_NEST,
+        currentArtifact.path(ModelNodeNames.JSON_LD_CONTEXT).path(ModelNodeNames.ANNOTATIONS).asText(),
+        "the DOI write must nest _annotations in @context: " + currentArtifact);
   }
 
   @Test

@@ -29,6 +29,7 @@ import org.metadatacenter.server.ResourcePermissionServiceSession;
 import org.metadatacenter.server.cache.user.ProvenanceNameUtil;
 import org.metadatacenter.server.search.elasticsearch.service.DeepSearchPageResponse;
 import org.metadatacenter.server.search.elasticsearch.worker.BooleanAnswerFilter;
+import org.metadatacenter.server.search.elasticsearch.worker.ValueCountFilter;
 import org.metadatacenter.server.search.util.SearchPhaseEvent;
 import org.metadatacenter.server.security.model.auth.CedarPermission;
 import org.metadatacenter.server.security.model.permission.resource.ResourceAuthority;
@@ -61,10 +62,30 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
   protected static final String QP_BOOLEAN_ANSWER = "boolean_answer";
   /** Keeps only value constraints of the given datatypes, one or several separated by commas. */
   protected static final String QP_DATATYPE = "datatype";
+  /** Keeps only value constraints and fields with exactly this many indexed answers. */
+  protected static final String QP_VALUE_COUNT = "value_count";
+  /** Keeps only value constraints and fields with at least this many indexed answers. */
+  protected static final String QP_MIN_VALUES = "min_values";
+  /** Keeps only value constraints and fields with at most this many indexed answers. */
+  protected static final String QP_MAX_VALUES = "max_values";
+  static final String QUERY_DESCRIPTION =
+      "Search query. Plain words are looked up in names, descriptions and versions. 'field:value' "
+          + "searches the fields of artifacts by name and value. '[pv]answer' finds value constraints "
+          + "and fields whose listed or locally expanded (<= 1,000 terms) answers match the word, phrase, "
+          + "code/CURIE, IRI or synonym, and '[pv]=answer' matches an exact whole answer, code/CURIE or IRI. "
+          + "Quoted phrases, the wildcards * and ?, AND, OR, NOT and parentheses are supported.";
+
   static final String DATATYPE_DESCRIPTION = "Value-constraint datatypes as comma separated values, such as "
       + "'xsd:string' or 'iri,xsd:decimal'. When passed, only value constraints whose datatype is one of them are "
       + "returned, counted before paging. A value constraint indexed before its datatype was recorded matches none "
       + "until it is indexed again. It can not be combined with 'id', 'is_based_on' or 'mode'.";
+  static final String VALUE_COUNT_DESCRIPTION = "Exact number of indexed answers (>= 1) a value constraint or field "
+      + "must hold, counted before paging. Useful with '[pv]=' to find exact value sets (for example 'value_count=2' "
+      + "with '[pv]=Yes AND [pv]=No'). Can not be combined with 'min_values', 'max_values', 'id', 'is_based_on' or 'mode'.";
+  static final String MIN_VALUES_DESCRIPTION = "Inclusive minimum number of indexed answers (>= 1) a value constraint "
+      + "or field must hold, counted before paging. Can not be combined with 'value_count', 'id', 'is_based_on' or 'mode'.";
+  static final String MAX_VALUES_DESCRIPTION = "Inclusive maximum number of indexed answers (>= 1) a value constraint "
+      + "or field must hold, counted before paging. Can not be combined with 'value_count', 'id', 'is_based_on' or 'mode'.";
   private static final java.util.regex.Pattern DATATYPE =
       java.util.regex.Pattern.compile("iri|[A-Za-z][A-Za-z0-9_-]*:[A-Za-z][A-Za-z0-9_.-]*");
   private static final int MAX_DATATYPES = 20;
@@ -92,6 +113,34 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
                          @QueryParam(QP_MODIFIED_BEFORE) List<String> modifiedBeforeParam,
                          @QueryParam(QP_DATATYPE) List<String> datatypeParams,
                          boolean searchDeep) throws CedarException {
+    return search(q, id, resourceTypes, versionParam, publicationStatusParam, isBasedOnParam, booleanPaths,
+        booleanAnswers, sortParam, limitParam, offsetParam, sharingParam, modeParam, categoryIdParam,
+        continuationParam, modifiedAfterParam, modifiedBeforeParam, datatypeParams, Optional.empty(),
+        Optional.empty(), Optional.empty(), searchDeep);
+  }
+
+  public Response search(@QueryParam(QP_Q) Optional<String> q,
+                         @QueryParam(QP_ID) Optional<String> id,
+                         @QueryParam(QP_RESOURCE_TYPES) Optional<String> resourceTypes,
+                         @QueryParam(QP_VERSION) Optional<String> versionParam,
+                         @QueryParam(QP_PUBLICATION_STATUS) Optional<String> publicationStatusParam,
+                         @QueryParam(QP_IS_BASED_ON) Optional<String> isBasedOnParam,
+                         @QueryParam(QP_BOOLEAN_PATH) List<String> booleanPaths,
+                         @QueryParam(QP_BOOLEAN_ANSWER) List<String> booleanAnswers,
+                         @QueryParam(QP_SORT) Optional<String> sortParam,
+                         @QueryParam(QP_LIMIT) Optional<Integer> limitParam,
+                         @QueryParam(QP_OFFSET) Optional<Integer> offsetParam,
+                         @QueryParam(QP_SHARING) Optional<String> sharingParam,
+                         @QueryParam(QP_MODE) Optional<String> modeParam,
+                         @QueryParam(QP_CATEGORY_ID) Optional<String> categoryIdParam,
+                         @QueryParam(QP_CONTINUATION) Optional<String> continuationParam,
+                         @QueryParam(QP_MODIFIED_AFTER) List<String> modifiedAfterParam,
+                         @QueryParam(QP_MODIFIED_BEFORE) List<String> modifiedBeforeParam,
+                         @QueryParam(QP_DATATYPE) List<String> datatypeParams,
+                         @QueryParam(QP_VALUE_COUNT) Optional<Integer> valueCountParam,
+                         @QueryParam(QP_MIN_VALUES) Optional<Integer> minValuesParam,
+                         @QueryParam(QP_MAX_VALUES) Optional<Integer> maxValuesParam,
+                         boolean searchDeep) throws CedarException {
 
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
@@ -115,6 +164,11 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
     if (!datatypes.isEmpty() && (id.isPresent() || isBasedOnParam.isPresent() || modeParam.isPresent())) {
       throw new CedarAssertionException("The datatype filter can not be combined with id, is_based_on or mode.")
           .parameter(QP_DATATYPE, String.join(",", datatypes)).badRequest();
+    }
+    Optional<ValueCountFilter> valueCount = valueCountFilter(valueCountParam, minValuesParam, maxValuesParam);
+    if (valueCount.isPresent() && (id.isPresent() || isBasedOnParam.isPresent() || modeParam.isPresent())) {
+      throw new CedarAssertionException("The value_count/min_values/max_values filter can not be combined with id, is_based_on or mode.")
+          .badRequest();
     }
     NodeListQueryType nlqt = NodeListQueryTypeDetector.detect(q, id, isBasedOnParam, sharingParam, modeParam, categoryIdParam);
     SearchSharingFilter sharing;
@@ -141,7 +195,10 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
         .queryParam(QP_CATEGORY_ID, categoryIdParam)
         // Continuation links add their own token. Graph-backed listings accept "start" but page by
         // offset, so copying that token here would make the next link ask for two pages at once.
-        .queryParam(QP_DATATYPE, datatypes.isEmpty() ? Optional.empty() : Optional.of(String.join(",", datatypes)));
+        .queryParam(QP_DATATYPE, datatypes.isEmpty() ? Optional.empty() : Optional.of(String.join(",", datatypes)))
+        .queryParam(QP_VALUE_COUNT, valueCountParam)
+        .queryParam(QP_MIN_VALUES, minValuesParam)
+        .queryParam(QP_MAX_VALUES, maxValuesParam);
 
     PagedSortedTypedSearchQuery pagedSearchQuery = new PagedSortedTypedSearchQuery(
         cedarConfig.getResourceRESTAPI().getPagination())
@@ -193,8 +250,8 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
     FolderServerNodeListResponse r;
     String absoluteUrl = builder.build().toString();
 
-    // Only typed template searches and datatype filters use the index. Plain is_based_on keeps graph pagination.
-    if (answer.isEmpty() && datatypes.isEmpty() && (nlqt == NodeListQueryType.VIEW_SHARED_WITH_ME || nlqt == NodeListQueryType.VIEW_SHARED_WITH_EVERYBODY ||
+    // Only typed template searches, datatype filters and value-count filters use the index. Plain is_based_on keeps graph pagination.
+    if (answer.isEmpty() && datatypes.isEmpty() && valueCount.isEmpty() && (nlqt == NodeListQueryType.VIEW_SHARED_WITH_ME || nlqt == NodeListQueryType.VIEW_SHARED_WITH_EVERYBODY ||
         nlqt == NodeListQueryType.VIEW_ALL || nlqt == NodeListQueryType.SEARCH_ID ||
         nlqt == NodeListQueryType.SEARCH_IS_BASED_ON || nlqt == NodeListQueryType.VIEW_SPECIAL_FOLDERS)) {
 
@@ -215,7 +272,7 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
       // The graph-backed branch above pages with SKIP and is bounded by none of them.
       if (continuationParam.isPresent()) {
         return continuationPage(c, pagedSearchQuery, continuationParam.get(), queryString, idString, resourceTypeList,
-            version, publicationStatus, categoryId, sortList, limit, absoluteUrl, nlqt, sharing, answer, datatypes);
+            version, publicationStatus, categoryId, sortList, limit, absoluteUrl, nlqt, sharing, answer, datatypes, valueCount);
       }
       if (searchDeep) pagedSearchQuery.validateDeepOffset();
       else pagedSearchQuery.validateShallowWindow(cedarConfig.getElasticsearchConfig().getMaxResultWindow());
@@ -225,9 +282,9 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
       for (int pass = 0; ; pass++) {
         r = searchDeep
             ? nodeSearchingService().searchDeep(c, queryString, idString, resourceTypeList, version, publicationStatus,
-                categoryId, sortList, limit, offset, absoluteUrl, modified, sharing, answer, datatypes)
+                categoryId, sortList, limit, offset, absoluteUrl, modified, sharing, answer, datatypes, ownedElsewhere(c, sharing), valueCount)
             : nodeSearchingService().search(c, queryString, idString, resourceTypeList, version, publicationStatus,
-                categoryId, sortList, limit, offset, absoluteUrl, modified, sharing, answer, datatypes);
+                categoryId, sortList, limit, offset, absoluteUrl, modified, sharing, answer, datatypes, ownedElsewhere(c, sharing), valueCount);
         if (!authorizeIndexedHits(c, r) || pass == ORPHAN_REPAIR_PASSES) break;
         nodeIndexingService().refreshIndex();
       }
@@ -249,14 +306,20 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
                                     ResourcePublicationStatusFilter publicationStatus, @Nullable String categoryId,
                                     List<String> sortList, int limit, String absoluteUrl,
                                     NodeListQueryType nlqt, SearchSharingFilter sharing,
-                                    Optional<BooleanAnswerFilter> answer, List<String> datatypes) throws CedarException {
+                                    Optional<BooleanAnswerFilter> answer, List<String> datatypes,
+                                    Optional<ValueCountFilter> valueCount) throws CedarException {
     ModifiedDateRange modified = pagedSearchQuery.getModified();
     String userId = c.requireCedarUser().getId();
     String fingerprint = SearchContinuation.fingerprint(queryString, idString, resourceTypeList,
         pagedSearchQuery.getVersionAsString(), pagedSearchQuery.getPublicationStatusAsString(), categoryId, sortList, modified);
     if (sharing != SearchSharingFilter.ALL) fingerprint += "|sharing=" + sharing.value();
-    // A continuation can only resume the walk it began, so the datatype filter is part of what it resumes.
+    // A continuation can only resume the walk it began, so the datatype and value-count filters are part of what it resumes.
     if (!datatypes.isEmpty()) fingerprint += "|datatype=" + String.join(",", datatypes);
+    if (valueCount.isPresent()) {
+      ValueCountFilter f = valueCount.get();
+      fingerprint += "|valueCount=" + (f.minValues() == null ? "" : f.minValues())
+          + ":" + (f.maxValues() == null ? "" : f.maxValues());
+    }
 
     if (answer.isPresent()) {
       BooleanAnswerFilter filter = answer.get();
@@ -275,7 +338,7 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
         current == null ? 0 : current.getTotalCount(),
         current == null ? null : current.getPointInTimeId(),
         current == null ? null : current.getSearchAfterValues(),
-        absoluteUrl, modified, sharing, answer, datatypes);
+        absoluteUrl, modified, sharing, answer, datatypes, ownedElsewhere(c, sharing), valueCount);
 
     FolderServerNodeListResponse r = page.response();
     String nextContinuation = null;
@@ -366,8 +429,56 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
     return List.copyOf(datatypes);
   }
 
+  /**
+   * Parses and validates exact ({@code value_count}) or inclusive range ({@code min_values}/{@code max_values})
+   * cardinality bounds on indexed possible values.
+   */
+  static Optional<ValueCountFilter> valueCountFilter(Optional<Integer> valueCount, Optional<Integer> minValues,
+                                                     Optional<Integer> maxValues) throws CedarException {
+    if (valueCount.isEmpty() && minValues.isEmpty() && maxValues.isEmpty()) {
+      return Optional.empty();
+    }
+    if (valueCount.isPresent() && (minValues.isPresent() || maxValues.isPresent())) {
+      throw new CedarAssertionException("Specify value_count or min_values/max_values, not both.")
+          .parameter(QP_VALUE_COUNT, valueCount.get().toString()).badRequest();
+    }
+    if (valueCount.isPresent()) {
+      int exact = valueCount.get();
+      if (exact < 1) {
+        throw new CedarAssertionException("value_count must be an integer >= 1.")
+            .parameter(QP_VALUE_COUNT, Integer.toString(exact)).badRequest();
+      }
+      return Optional.of(ValueCountFilter.exact(exact));
+    }
+    Integer min = minValues.orElse(null);
+    Integer max = maxValues.orElse(null);
+    if (min != null && min < 1) {
+      throw new CedarAssertionException("min_values must be an integer >= 1.")
+          .parameter(QP_MIN_VALUES, min.toString()).badRequest();
+    }
+    if (max != null && max < 1) {
+      throw new CedarAssertionException("max_values must be an integer >= 1.")
+          .parameter(QP_MAX_VALUES, max.toString()).badRequest();
+    }
+    if (min != null && max != null && min > max) {
+      throw new CedarAssertionException("min_values must not exceed max_values.")
+          .parameter(QP_MIN_VALUES, min.toString()).badRequest();
+    }
+    return Optional.of(new ValueCountFilter(min, max));
+  }
+
   /** How many times an offset page is asked for again after removing documents of deleted resources. */
   private static final int ORPHAN_REPAIR_PASSES = 2;
+
+  /**
+   * What the user owns inside folders they cannot open, for a search of what is shared with them. Shared with Me
+   * lists it, and the index does not record it.
+   */
+  private List<String> ownedElsewhere(CedarRequestContext c, SearchSharingFilter sharing) {
+    return sharing == SearchSharingFilter.SHARED_WITH_ME
+        ? dataServices.getFolderServiceSession(c).ownedElsewhereIds()
+        : List.of();
+  }
 
   /**
    * An index projection can outlive a grant even without a retained search snapshot, and a document
@@ -395,6 +506,7 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
             .evaluate(access.authority(), access.context(), c.getCedarUser())
             .contains(ResourceCapability.READ_RESOURCE)) {
           PathInfoBuilder.addCurrentUserPermissions(access.authority(), resource);
+          resource.setIsShared(access.shared());
           authorized.add(resource);
         }
       }
@@ -535,6 +647,7 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
         var access = accessById.get(resourceExtract.getId());
         PathInfoBuilder.addCurrentUserPermissions(
             access == null ? new ResourceAuthority(null, false) : access.authority(), resourceExtract);
+        resourceExtract.setIsShared(access != null && access.shared());
       }
     }
 

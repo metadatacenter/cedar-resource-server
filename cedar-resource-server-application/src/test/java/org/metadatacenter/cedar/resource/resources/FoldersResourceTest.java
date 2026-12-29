@@ -385,6 +385,28 @@ public class FoldersResourceTest {
     request("DELETE", "/folders/" + encode(folderId), null, authHeaderUser1, "\"1\"");
   }
 
+  /** The graph can not index a very long name, and answered one with a 500. */
+  @Test
+  public void aFolderNameTooLongToStoreIsRefused() throws Exception {
+    String longest = "n".repeat(1000);
+    HttpResponse<String> created = request("POST", "/folders", "{\"folderId\": \"" + homeFolderId
+        + "\", \"schema:name\": \"" + longest + "\", \"schema:description\": \"\"}", authHeaderUser1);
+    Assertions.assertEquals(201, created.statusCode(), created.body());
+    String path = "/folders/" + encode(JsonMapper.STRICT_MAPPER.readTree(created.body()).get("@id").asText());
+
+    String named = "\"schema:name\": \"" + longest + "n\", \"schema:description\": \"\"";
+    for (HttpResponse<String> refused : java.util.List.of(
+        request("POST", "/folders", "{\"folderId\": \"" + homeFolderId + "\", " + named + "}", authHeaderUser1),
+        request("PUT", path, "{" + named + "}", authHeaderUser1, "\"1\""))) {
+      Assertions.assertEquals(400, refused.statusCode(), refused.body());
+      Assertions.assertEquals(1000, JsonMapper.STRICT_MAPPER.readTree(refused.body())
+          .path("parameters").path("maximumLength").asInt(), refused.body());
+    }
+    HttpResponse<String> after = request("GET", path, null, authHeaderUser1);
+    Assertions.assertEquals(longest, JsonMapper.STRICT_MAPPER.readTree(after.body()).get("schema:name").asText());
+    Assertions.assertEquals(204, request("DELETE", path, null, authHeaderUser1, "\"1\"").statusCode());
+  }
+
   @Test
   public void recursiveDeletionInventoriesAllFoldersAndRequiresCurrentConfirmation() throws Exception {
     String root = createRecursiveTestFolder(homeFolderId);
@@ -883,6 +905,52 @@ public class FoldersResourceTest {
     Assertions.assertEquals(200, request("GET", "/folders/" + encode(parent), null, authHeaderUser1).statusCode());
   }
 
+  /** A folder name holds the letters and punctuation of any language, and a refusal identifies the character. */
+  @Test
+  public void aFolderNameHoldsAnyWrittenCharacterButTheSeparator() throws Exception {
+    String suffix = " " + UUID.randomUUID();
+    for (String name : List.of("Café Study", "Phase 2: Dosing", "R&D (2026)", "Team’s notes", "Gyakorlás", "数据")) {
+      HttpResponse<String> created = request("POST", "/folders", json(Map.of("folderId", homeFolderId,
+          "schema:name", name + suffix, "schema:description", "d")), authHeaderUser1);
+      Assertions.assertEquals(201, created.statusCode(), created.body());
+      JsonNode folder = JsonMapper.STRICT_MAPPER.readTree(created.body());
+      Assertions.assertEquals(name + suffix, folder.path("schema:name").asText());
+      HttpResponse<String> renamed = request("PATCH", "/folders/" + encode(folder.path("@id").asText()),
+          json(Map.of("schema:name", name + " – second" + suffix)), authHeaderUser1, "\"1\"");
+      Assertions.assertEquals(200, renamed.statusCode(), renamed.body());
+    }
+    String existing = createRecursiveTestFolder(homeFolderId);
+    HttpResponse<String> refusedCreate = request("POST", "/folders", json(Map.of("folderId", homeFolderId,
+        "schema:name", "In/Out", "schema:description", "d")), authHeaderUser1);
+    assertRefusal(refusedCreate, 400, "createInvalidFolderName", null, null);
+    Assertions.assertEquals("/", JsonMapper.STRICT_MAPPER.readTree(refusedCreate.body()).at("/parameters/refusedCharacter").asText());
+    HttpResponse<String> refusedRename = request("PATCH", "/folders/" + encode(existing),
+        json(Map.of("schema:name", "In\tOut")), authHeaderUser1, "\"1\"");
+    assertRefusal(refusedRename, 400, "updateInvalidFolderName", null, null);
+    Assertions.assertEquals("\t", JsonMapper.STRICT_MAPPER.readTree(refusedRename.body()).at("/parameters/refusedCharacter").asText());
+  }
+
+  /**
+   * A new folder is refused a name that any item beside it has, and a rename follows the same rule. The graph's own
+   * constraint covers folders alone, so the item here is a template.
+   */
+  @Test
+  public void aFolderIsNotRenamedToTheNameOfAnyItemBesideIt() throws Exception {
+    String parent = createRecursiveTestFolder(homeFolderId);
+    String folder = createRecursiveTestFolder(parent);
+    String taken = "Taken " + UUID.randomUUID();
+    createTemplateNode(parent, taken);
+
+    assertRefusal(request("POST", "/folders", json(Map.of("folderId", parent, "schema:name", taken.toUpperCase(),
+        "schema:description", "d")), authHeaderUser1), 409, "nodeAlreadyPresent", null, null);
+    assertRefusal(request("PATCH", "/folders/" + encode(folder), json(Map.of("schema:name", taken.toUpperCase())),
+        authHeaderUser1, "\"1\""), 409, "uniqueConstraintCollision", null, null);
+    Assertions.assertEquals(200, request("PATCH", "/folders/" + encode(folder), json(Map.of("schema:name", "own name")),
+        authHeaderUser1, "\"1\"").statusCode());
+    Assertions.assertEquals(200, request("PATCH", "/folders/" + encode(folder), json(Map.of("schema:name", "Own Name")),
+        authHeaderUser1, "\"2\"").statusCode(), "a folder may change the case of its own name");
+  }
+
   /**
    * A folder's name and description change under its current ETag, through the folder route.
    * Each refusal names what is wrong, and a home folder keeps its name.
@@ -909,6 +977,21 @@ public class FoldersResourceTest {
     HttpResponse<String> renamed = request("PATCH", "/folders/" + encode(first), rename, authHeaderUser1, "\"1\"");
     Assertions.assertEquals(200, renamed.statusCode(), renamed.body());
     Assertions.assertEquals("\"2\"", renamed.headers().firstValue("ETag").orElse(null));
+  }
+
+  private static void createTemplateNode(String parentId, String name) throws Exception {
+    var template = new org.metadatacenter.model.folderserver.basic.FolderServerTemplate();
+    template.setId("https://repo.metadatacenter.org/templates/" + UUID.randomUUID());
+    template.setName(name);
+    template.setDescription("d");
+    template.setVersion("0.0.1");
+    template.setPublicationStatus("bibo:draft");
+    template.setLatestVersion(true);
+    template.setLatestDraftVersion(true);
+    var context = CedarRequestContextFactory.fromUser(TestAuthUtil.getTestUser1(
+        CedarConfig.getInstance(CedarEnvironmentVariableProvider.getFor(SystemComponent.SERVER_RESOURCE))));
+    Assertions.assertNotNull(CedarDataServices.getInstance().getFolderServiceSession(context)
+        .createResourceAsChildOfId(template, org.metadatacenter.id.CedarFolderId.build(parentId)));
   }
 
   /** A new identifier in this deployment's folder namespace. */

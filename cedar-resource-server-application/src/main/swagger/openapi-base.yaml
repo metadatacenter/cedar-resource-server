@@ -82,6 +82,20 @@ components:
           description: |
             The datatype a value constraint states, such as xsd:string or iri. Search results carry it for a
             value constraint whose search document records it; other summaries, and other kinds, omit it.
+        valueCount:
+          type: integer
+          format: int32
+          description: |
+            Exact count of distinct admitted answers recorded in the search index for a value constraint or field.
+            Omitted for non-coded artifacts, graph-backed views and unexpanded intensional constraints exceeding
+            the indexing cap.
+        matchedValues:
+          type: array
+          items:
+            type: string
+          description: |
+            Up to three answer labels, codes, synonyms or identifiers from this artifact that matched a '[pv]'
+            search query. Omitted when no answer query was issued or no snippet was highlighted.
       additionalProperties: true
     NodeListRequest:
       type: object
@@ -159,23 +173,44 @@ components:
     OpenPathSegment:
       type: object
       description: |
-        One breadcrumb segment. Ancestor names are public when a folder is open, but ancestor
-        identifiers and all other graph properties are not.
+        One breadcrumb segment. The breadcrumb starts at the highest open folder, so every segment is
+        itself publicly readable. Private folders above it are left out.
       required:
+        - '@id'
         - 'schema:name'
       properties:
+        '@id':
+          type: string
+          format: uri
         'schema:name':
           type: string
           nullable: true
+      additionalProperties: false
+    OpenFolderSummary:
+      type: object
+      description: The listed folder itself, with the name and description its owner gave it.
+      required:
+        - '@id'
+        - 'schema:name'
+      properties:
+        '@id':
+          type: string
+          format: uri
+        'schema:name':
+          type: string
+          nullable: true
+        'schema:description':
+          type: string
       additionalProperties: false
     OpenFolderResponse:
       type: object
       description: |
         One page of an anonymously readable folder. Opening a folder makes the full subtree below
-        it public. The response is caller-independent and contains only public child summaries,
-        ancestor names, and normalized paging metadata. OpenView relays this body under its own URL
-        as its OpenViewFolderResponse.
+        it public. The response is caller-independent and contains only the folder's name and
+        description, public child summaries, the public part of its path, and normalized paging
+        metadata. OpenView relays this body under its own URL as its OpenViewFolderResponse.
       required:
+        - folder
         - resources
         - pathInfo
         - totalCount
@@ -184,6 +219,8 @@ components:
         - request
         - '@context'
       properties:
+        folder:
+          $ref: '#/components/schemas/OpenFolderSummary'
         resources:
           type: array
           items:
@@ -576,6 +613,12 @@ components:
         isOpen:
           type: boolean
           description: Whether the resource is served to everyone through OpenView.
+        isShared:
+          type: boolean
+          nullable: true
+          description: |
+            Whether a user or a group has a role given on the resource itself. A role that comes
+            from a folder does not count. Folder listings and search results say this for each row.
         everybodyPermission:
           type: string
           enum: [read, write]
@@ -631,6 +674,7 @@ components:
         'schema:name':
           type: string
           minLength: 1
+          maxLength: 1000
         'schema:description':
           type: string
       additionalProperties: false
@@ -657,6 +701,7 @@ components:
         'schema:name':
           type: string
           minLength: 1
+          maxLength: 1000
         'schema:description':
           type: string
       additionalProperties: false
@@ -668,6 +713,7 @@ components:
         'schema:name':
           type: string
           minLength: 1
+          maxLength: 1000
         'schema:description':
           type: string
           nullable: true
@@ -774,6 +820,8 @@ components:
       type: object
       description: The release the code was resolved in.
       nullable: true
+      required:
+        - id
       properties:
         declaredVersion:
           type: string
@@ -1175,7 +1223,7 @@ components:
           type: string
         kind:
           type: string
-          enum: [search-index, value-sets-import, inclusion-subgraph]
+          enum: [search-index, inclusion-subgraph]
         command:
           type: string
           nullable: true
@@ -1209,10 +1257,6 @@ components:
           allOf:
             - $ref: '#/components/schemas/IndexingProgress'
           description: How far a search index rebuild got.
-        importStatus:
-          type: string
-          enum: [NOT_YET_INITIATED, IN_PROGRESS, COMPLETE, ERROR]
-          description: A value sets import's state under the name the caDSR ingestor reads.
         submittedAt:
           type: string
           format: date-time
@@ -1242,7 +1286,7 @@ components:
       properties:
         phase:
           type: string
-          enum: [PENDING, LOADING_VALUE_SETS, ENUMERATING, COMPARING, INDEXING, VERIFYING, PROMOTING, DONE]
+          enum: [PENDING, ENUMERATING, COMPARING, INDEXING, VERIFYING, PROMOTING, DONE]
         phaseDescription:
           type: string
           description: The phase in words, so a client need not keep its own table of these names.

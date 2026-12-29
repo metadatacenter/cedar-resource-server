@@ -19,6 +19,7 @@ import org.metadatacenter.exception.CedarException;
 import org.neo4j.driver.exceptions.ClientException;
 import org.metadatacenter.exception.CedarBackendException;
 import org.metadatacenter.util.http.CedarError;
+import org.metadatacenter.util.http.NameLength;
 import io.swagger.v3.oas.annotations.media.Content;
 import java.util.Locale;
 
@@ -157,6 +158,25 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     if (versionProjectionService != null) versionProjectionService.completeRelated(ids,nodeIndexingService(),context);
   }
 
+
+  /** Refuses a folder name that holds a character no folder name may hold, and says which character it is. */
+  protected Response invalidFolderNameResponse(CedarErrorKey errorKey, String name, String refusedCharacter) {
+    return CedarResponse.badRequest()
+        .errorKey(errorKey)
+        .message(refusedCharacter.equals("/")
+            ? "A folder name can not contain \"/\""
+            : "A folder name can not contain a control character")
+        .parameter("name", name)
+        .parameter("refusedCharacter", refusedCharacter)
+        .build();
+  }
+
+  private static boolean nameIsTaken(FolderServiceSession folderSession, FolderServerFolder folder, String name) {
+    List<FolderServerFolder> path = folderSession.findFolderPath(folder);
+    if (path == null || path.size() < 2) return false;
+    CedarFolderId parentId = path.get(path.size() - 2).getResourceId();
+    return folderSession.findFilesystemResourceByParentFolderIdAndName(parentId, name) != null;
+  }
 
   protected Response siblingNameConflictResponse(@Nullable String name) {
     return CedarResponse.conflict()
@@ -623,6 +643,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
         return refusal.response;
       }
     }
+    checkNameLength(resourceType, content);
     if (resourceType == CedarResourceType.VALUE_CONSTRAINT) {
       Response composition = compositionRefusal(readTreeOrMissing(content), CedarErrorKey.VALUE_CONSTRAINT_NOT_CREATED);
       if (composition != null) return composition;
@@ -1310,6 +1331,11 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     }
   }
 
+  /** Refuses a document whose name the graph could not store, before either store is written. */
+  private static void checkNameLength(CedarResourceType resourceType, String content) throws CedarException {
+    NameLength.check(ModelUtil.extractNameFromResource(resourceType, readTreeOrMissing(content)).getValue());
+  }
+
   /** The JSON tree of a request body, or a missing node when it is not JSON; the write refuses it later. */
   protected static JsonNode readTreeOrMissing(String content) {
     try {
@@ -1377,6 +1403,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
         throw new CedarProcessingException(e);
       }
     }
+    checkNameLength(resourceType, content);
     if (resourceType == CedarResourceType.VALUE_CONSTRAINT && !verbatim) {
       JsonNode requested = readTreeOrMissing(content);
       Response composition = compositionRefusal(requested, CedarErrorKey.VALUE_CONSTRAINT_NOT_UPDATED);
@@ -2174,6 +2201,14 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       throw new CedarProcessingException(e);
     }
 
+    if (artifactAlreadyDeleted && folderSession.findArtifactById(id) == null) {
+      return CedarResponse.notFound()
+          .id(id)
+          .errorKey(CedarErrorKey.ARTIFACT_NOT_FOUND)
+          .message("The artifact was not found")
+          .build();
+    }
+
     var affectedVersionIds = relatedVersionIds(id.getId());
     ArtifactDeletionJob deletion = artifactDeletionCompletionService().prepare(id, artifact, artifactEtag,
         previousVersion == null ? null : previousVersion.getId(), artifactAlreadyDeleted);
@@ -2211,8 +2246,9 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       log.warn("Artifact not found on artifact server; resuming durable graph deletion. Id:{}", id);
     }
 
+    boolean completed;
     try {
-      artifactDeletionCompletionService().completeAfterArtifactDeletion(deletion, c);
+      completed = artifactDeletionCompletionService().completeIfPending(deletion, c);
     } catch (CedarProcessingException e) {
       log.error("Artifact {} was removed from the content store; durable cleanup remains pending", id, e);
       return deletionAccepted(id, "cleanup");
@@ -2221,6 +2257,14 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       // must not leave search describing them as they stood before the deletion until the background
       // relay catches up.
       completeVersionProjections(c, affectedVersionIds);
+    }
+
+    if (!completed) {
+      return CedarResponse.notFound()
+          .id(id)
+          .errorKey(CedarErrorKey.ARTIFACT_NOT_FOUND)
+          .message("The artifact was not found")
+          .build();
     }
 
     return Response.noContent().build();
@@ -2591,14 +2635,10 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     String nameV = null;
     if (!name.isEmpty()) {
       nameV = presentValue(name);
-      String normalizedName = folderSession.sanitizeName(nameV);
-      if (!normalizedName.equals(nameV)) {
-        return CedarResponse.badRequest()
-            .errorKey(CedarErrorKey.UPDATE_INVALID_FOLDER_NAME)
-            .message("The folder name contains invalid characters!")
-            .operation(CedarOperations.update(FolderServerFolder.class, "id", folderId.getId()))
-            .parameter("name", name.stringValue())
-            .build();
+      NameLength.check(nameV);
+      String refusedCharacter = folderSession.refusedFolderNameCharacter(nameV);
+      if (refusedCharacter != null) {
+        return invalidFolderNameResponse(CedarErrorKey.UPDATE_INVALID_FOLDER_NAME, nameV, refusedCharacter);
       }
       // A user's home folder and the system folders carry meaningful, fixed names, and delete already
       // refuses to remove them. Renaming one was still possible, which left the instance in a state
@@ -2612,6 +2652,11 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
             .message("Home and system folders can not be renamed")
             .parameter("name", nameV)
             .build();
+      }
+      // The graph's constraint covers folders alone, so the lookup that refuses a new folder under a name
+      // that any other item has refuses a rename too. A change of case or no change keeps the folder's own name.
+      if (!nameV.toLowerCase(Locale.ROOT).equals(oldName.toLowerCase(Locale.ROOT)) && nameIsTaken(folderSession, folderServerFolder, nameV)) {
+        return siblingNameConflictResponse(nameV);
       }
     }
 

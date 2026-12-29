@@ -398,6 +398,39 @@ public class CommandFileSystemResourceTest {
     Assertions.assertEquals("nothingToDo", unchanged.path("errorKey").asText(), unchanged.toString());
   }
 
+  /** The graph can not index a very long name, so the document is refused before the artifact server stores it. */
+  @Test
+  @Order(17)
+  public void anArtifactNameTooLongToStoreIsRefusedBeforeEitherStoreIsWritten() throws Exception {
+    String longest = "n".repeat(1000);
+    receivedPutBody = null;
+    postedArtifact = null;
+
+    JsonNode renamed = refusal(patchResource("{\"@id\":\"" + sourceArtifact.getId() + "\",\"schema:name\":\""
+        + longest + "n\"}", "\"1\""), 400);
+    Assertions.assertEquals(1000, renamed.path("parameters").path("maximumLength").asInt(), renamed.toString());
+    Assertions.assertNull(receivedPutBody, "the rename reached the artifact server");
+
+    HttpResponse<String> created = CLIENT.send(HttpRequest.newBuilder()
+        .uri(URI.create("http://localhost:" + SERVER.getLocalPort() + "/templates"))
+        .header("Authorization", authHeader)
+        .header("Content-Type", "application/json")
+        .POST(HttpRequest.BodyPublishers.ofString(new JsonArtifactRenderer().renderTemplateSchemaArtifact(
+            TemplateSchemaArtifact.builder().withName(longest + "n").build()).toString()))
+        .build(), HttpResponse.BodyHandlers.ofString());
+    refusal(created, 400);
+    Assertions.assertNull(postedArtifact, "the create reached the artifact server");
+
+    // The longest name can be stored, and the name its copy would take can not.
+    SOURCES.put(sourceArtifact.getId(), () -> sourceDocument().put("schema:name", longest));
+    try {
+      refusal(postCommand("copy-artifact-to-folder", copyBody()), 400);
+    } finally {
+      SOURCES.put(sourceArtifact.getId(), CommandFileSystemResourceTest::sourceDocument);
+    }
+    Assertions.assertNull(postedArtifact, "the copy reached the artifact server");
+  }
+
   @Test
   @Order(16)
   public void anArtifactDescriptionCanBeClearedWithoutChangingOtherFields() throws Exception {
@@ -631,6 +664,10 @@ public class CommandFileSystemResourceTest {
           : new org.metadatacenter.model.folderserver.basic.FolderServerInstance();
       String sourceId = artifact(node, type).getId();
       ObjectNode document = entry.getValue().put("@id", sourceId);
+      // Older instances may omit the coercion until a copy introduces the provenance link.
+      if (type == CedarResourceType.INSTANCE) {
+        ((ObjectNode) document.get("@context")).remove("pav:derivedFrom");
+      }
       SOURCES.put(sourceId, document::deepCopy);
       postedArtifact = null;
 
@@ -642,6 +679,12 @@ public class CommandFileSystemResourceTest {
       String name = document.path("schema:name").asText();
       Assertions.assertEquals("Copy of " + name, postedArtifact.path("schema:name").asText(), type.getValue());
       Assertions.assertEquals(sourceId, postedArtifact.path("pav:derivedFrom").asText(), type.getValue());
+      if (type == CedarResourceType.INSTANCE) {
+        ObjectNode expectedContext = ((ObjectNode) document.get("@context")).deepCopy();
+        expectedContext.putObject("pav:derivedFrom").put("@type", "@id");
+        Assertions.assertEquals(expectedContext, postedArtifact.path("@context"));
+        Assertions.assertFalse(document.path("@context").has("pav:derivedFrom"));
+      }
       if (type.isVersioned()) {
         Assertions.assertEquals("0.0.1", postedArtifact.path("pav:version").asText(), type.getValue());
         Assertions.assertEquals("bibo:draft", postedArtifact.path("bibo:status").asText(), type.getValue());

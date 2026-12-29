@@ -13,6 +13,7 @@ import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.metadatacenter.util.http.CedarError;
+import org.metadatacenter.util.http.NameLength;
 import org.metadatacenter.bridge.CedarDataServices;
 import org.metadatacenter.bridge.GraphDbPermissionReader;
 import org.metadatacenter.config.CedarConfig;
@@ -521,14 +522,10 @@ public class FoldersResource extends AbstractResourceServerResource {
     c.must(name).be(NonEmpty);
 
     String nameV = presentValue(name);
-    // test new folder name syntax
-    String normalizedName = folderSession.sanitizeName(nameV);
-    if (!normalizedName.equals(nameV)) {
-      return CedarResponse.badRequest()
-          .errorKey(CedarErrorKey.CREATE_INVALID_FOLDER_NAME)
-          .message("The new folder name contains invalid characters!")
-          .parameter(SCHEMA_ORG_NAME, name.stringValue())
-          .build();
+    NameLength.check(nameV);
+    String refusedCharacter = folderSession.refusedFolderNameCharacter(nameV);
+    if (refusedCharacter != null) {
+      return invalidFolderNameResponse(CedarErrorKey.CREATE_INVALID_FOLDER_NAME, nameV, refusedCharacter);
     }
 
     CedarParameter description = c.request().getRequestBody().get(SCHEMA_ORG_DESCRIPTION);

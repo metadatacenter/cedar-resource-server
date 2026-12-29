@@ -20,6 +20,7 @@ import org.apache.hc.core5.http.ClassicHttpResponse;
 import org.apache.hc.core5.http.HttpStatus;
 import org.apache.hc.core5.http.io.entity.EntityUtils;
 import org.metadatacenter.util.http.CedarError;
+import org.metadatacenter.util.http.NameLength;
 import org.metadatacenter.util.artifact.ArtifactDocument;
 import org.metadatacenter.config.CedarConfig;
 import org.metadatacenter.constant.LinkedData;
@@ -277,6 +278,10 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
       }
       String newName = nameTemplate.replace("{{name}}", oldName);
       ((ObjectNode) jsonNode).put(PAV_DERIVED_FROM, id);
+      // A source with no prior derivation may lack the IRI coercion for this new link.
+      if (resourceType == CedarResourceType.INSTANCE && jsonNode.get(LinkedData.CONTEXT) instanceof ObjectNode context) {
+        context.putObject(PAV_DERIVED_FROM).put(LinkedData.TYPE, LinkedData.ID);
+      }
       if (resourceType.isVersioned()) {
         ((ObjectNode) jsonNode).put(PAV_VERSION, ResourceVersion.ZERO_ZERO_ONE.getValue());
         ((ObjectNode) jsonNode).put(BIBO_STATUS, BiboStatus.DRAFT.getValue());
@@ -303,6 +308,7 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
         // CDE artifacts have the schema:identifier between brackets as part of their name so we need to remove it too
         newName = newName.replace("(" + schemaId + ")", "").trim();
       }
+      NameLength.check(newName);
       ((ObjectNode) jsonNode).put(SCHEMA_ORG_NAME, newName);
       originalDocument = jsonNode.toString();
     } catch (CedarException e) {

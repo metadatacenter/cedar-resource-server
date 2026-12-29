@@ -105,6 +105,7 @@ public class OpenArtifactsResource extends CedarMicroserviceResource {
   }
 
   @GET @Timed @Path("/value-constraints/{id}/download")
+  @Produces({MediaType.APPLICATION_JSON, ValueConstraintFhirExport.MEDIA_TYPE_FHIR_JSON})
   @Operation(summary = "Download an open value constraint anonymously", description = "User credentials never broaden access.")
   @ApiResponse(responseCode = "200", description = "The open artifact as JSON",
       content = @Content(schema = @Schema(ref = "#/components/schemas/StoredValueConstraint")))
@@ -112,8 +113,41 @@ public class OpenArtifactsResource extends CedarMicroserviceResource {
     Response result = valueConstraint(id);
     if (result.getStatus() != 200) return result;
     String resolved = linkedDataUtil.resolveResourceId(CedarResourceType.VALUE_CONSTRAINT, id);
+    String stem = java.util.Objects.requireNonNull(linkedDataUtil.getUUID(resolved, CedarResourceType.VALUE_CONSTRAINT));
+    var fhirFormat = ValueConstraintFhirExport.requestedFhirFormat(uriInfo.getQueryParameters());
+    if (fhirFormat.isPresent()) {
+      Boolean includePinExt = ValueConstraintFhirExport.parsePinExtensions(uriInfo.getQueryParameters());
+      if (includePinExt == null) {
+        return ValueConstraintEvaluation.invalidParameter(
+            ValueConstraintFhirExport.QP_PIN_EXTENSIONS, "pin_extensions must be true or false");
+      }
+      Object entity = result.getEntity();
+      com.fasterxml.jackson.databind.JsonNode parsed;
+      try {
+        if (entity instanceof com.fasterxml.jackson.databind.JsonNode jn) {
+          parsed = jn;
+        } else if (entity instanceof byte[] bytes) {
+          parsed = org.metadatacenter.util.json.JsonMapper.STRICT_MAPPER.readTree(bytes);
+        } else if (entity instanceof String str) {
+          parsed = org.metadatacenter.util.json.JsonMapper.STRICT_MAPPER.readTree(str);
+        } else if (entity instanceof java.io.InputStream is) {
+          parsed = org.metadatacenter.util.json.JsonMapper.STRICT_MAPPER.readTree(is.readAllBytes());
+        } else {
+          return CedarResponse.internalServerError().errorKey(CedarErrorKey.INVALID_DATA)
+              .message("Open value constraint body was not readable for FHIR export").build();
+        }
+      } catch (java.io.IOException e) {
+        throw new org.metadatacenter.exception.CedarProcessingException(e);
+      }
+      if (!(parsed instanceof com.fasterxml.jackson.databind.node.ObjectNode storedJson)) {
+        return CedarResponse.internalServerError().errorKey(CedarErrorKey.INVALID_DATA)
+            .message("Stored open value constraint is not a JSON object").build();
+      }
+      return ValueConstraintFhirExport.exportStored(
+          cedarConfig, null, null, storedJson, stem, fhirFormat.get(), includePinExt);
+    }
     return Response.fromResponse(result).header("Content-Disposition", "attachment; filename=\""
-        + linkedDataUtil.getUUID(resolved, CedarResourceType.VALUE_CONSTRAINT) + ".json\"").build();
+        + stem + ".json\"").build();
   }
 
   @GET @Timed @Path("/value-constraints/{id}/expand")
@@ -215,8 +249,9 @@ public class OpenArtifactsResource extends CedarMicroserviceResource {
   @Operation(summary = "List the contents of an open folder anonymously",
       description = "Return a caller-independent public projection of what an open folder holds. A folder is "
           + "listed when it is open itself or when a folder above it is, and opening a folder makes its whole "
-          + "subtree readable here. The breadcrumb carries ancestor names only. A child summary carries its "
-          + "identifier, type and name, and for a field, element, template or value constraint also its version and publication "
+          + "subtree readable here. The answer states the folder's own name and description. The breadcrumb "
+          + "starts at the highest open folder and carries each folder's identifier and name. Private folders above "
+          + "it are left out. A child summary carries its identifier, type and name, and for a field, element, template or value constraint also its version and publication "
           + "status. No ACL, provenance, timestamp, DOI or caller-specific permission is returned. User "
           + "credentials never broaden access. Openness is checked before any parameter, so a private folder "
           + "answers 401 whatever the request asks for.")
@@ -287,7 +322,7 @@ public class OpenArtifactsResource extends CedarMicroserviceResource {
     NodeListRequest request = NodeListUtil.buildNodeListRequest(query);
     List<FolderServerResourceExtract> resources = folders.findFolderContentsExtract(folderId, request);
     long total = folders.findFolderContentsCount(folderId, request);
-    OpenFolderResponse body = new OpenFolderResponse(request, total,
+    OpenFolderResponse body = new OpenFolderResponse(folder, request, total,
         LinkHeaderUtil.getPagingLinkHeaders(absoluteURI.toString(), total, request.getLimit(), request.getOffset()),
         resources, pathInfo);
     // Openness can be revoked at any moment, so a listing is never served from a cache.

@@ -106,7 +106,8 @@ public class FolderContentsResource extends AbstractResourceServerResource {
       @Parameter(description = ModifiedDateQuery.BEFORE_DESCRIPTION, schema = @Schema(type = "string", format = "date-time"))
       @QueryParam(QP_MODIFIED_BEFORE) List<String> modifiedBeforeParam,
       @Parameter(description = "Category identifier. Only the artifacts in the category, or in any category beneath it, "
-          + "are returned. Folders have no category.")
+          + "are returned. Folders have no category. A value that is not an http or https address is refused with a 400.",
+          schema = @Schema(type = "string", format = "uri"))
       @QueryParam(QP_CATEGORY_ID) Optional<String> categoryIdParam) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
@@ -182,6 +183,7 @@ public class FolderContentsResource extends AbstractResourceServerResource {
         PathInfoBuilder.addCurrentUserPermissions(access == null
             ? new ResourceAuthority(null, false)
             : access.authority(), resource);
+        resource.setIsShared(access != null && access.shared());
       }
     }
 
@@ -237,7 +239,8 @@ public class FolderContentsResource extends AbstractResourceServerResource {
       @Parameter(description = ModifiedDateQuery.BEFORE_DESCRIPTION, schema = @Schema(type = "string", format = "date-time"))
       @QueryParam(QP_MODIFIED_BEFORE) List<String> modifiedBeforeParam,
       @Parameter(description = "Category identifier. Only the artifacts in the category, or in any category beneath it, "
-          + "are returned. Folders have no category.")
+          + "are returned. Folders have no category. A value that is not an http or https address is refused with a 400.",
+          schema = @Schema(type = "string", format = "uri"))
       @QueryParam(QP_CATEGORY_ID) Optional<String> categoryIdParam) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
