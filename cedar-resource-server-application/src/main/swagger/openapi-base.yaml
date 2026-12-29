@@ -82,6 +82,20 @@ components:
           description: |
             The datatype a value constraint states, such as xsd:string or iri. Search results carry it for a
             value constraint whose search document records it; other summaries, and other kinds, omit it.
+        valueCount:
+          type: integer
+          format: int32
+          description: |
+            Exact count of distinct admitted answers recorded in the search index for a value constraint or field.
+            Omitted for non-coded artifacts, graph-backed views and unexpanded intensional constraints exceeding
+            the indexing cap.
+        matchedValues:
+          type: array
+          items:
+            type: string
+          description: |
+            Up to three answer labels, codes, synonyms or identifiers from this artifact that matched a '[pv]'
+            search query. Omitted when no answer query was issued or no snippet was highlighted.
       additionalProperties: true
     NodeListRequest:
       type: object

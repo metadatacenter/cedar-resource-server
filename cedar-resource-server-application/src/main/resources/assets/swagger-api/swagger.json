@@ -5267,7 +5267,7 @@
         "description" : "Search resources using different criteria. All of the parameters are optional, but you need to provide at least one search criteria. The parameters can be combined, but not all of the combinations will work. You can see the type of the executed search in the response body.",
         "operationId" : "search",
         "parameters" : [ {
-          "description" : "Search query. Plain words are looked up in names, descriptions and versions. 'field:value' searches the fields of artifacts by name and value. '[pv]answer' finds the value constraints and fields that list an answer containing the word or phrase, and '[pv]=answer' those that list exactly that answer. Quoted phrases, the wildcards * and ?, AND, OR, NOT and parentheses are supported.",
+          "description" : "Search query. Plain words are looked up in names, descriptions and versions. 'field:value' searches the fields of artifacts by name and value. '[pv]answer' finds value constraints and fields whose listed or locally expanded (<= 1,000 terms) answers match the word, phrase, code/CURIE, IRI or synonym, and '[pv]=answer' matches an exact whole answer, code/CURIE or IRI. Quoted phrases, the wildcards * and ?, AND, OR, NOT and parentheses are supported.",
           "in" : "query",
           "name" : "q",
           "schema" : {
@@ -5403,6 +5403,33 @@
             "type" : "string",
             "example" : "iri,xsd:string"
           }
+        }, {
+          "description" : "Exact number of indexed answers (>= 1) a value constraint or field must hold, counted before paging. Useful with '[pv]=' to find exact value sets (for example 'value_count=2' with '[pv]=Yes AND [pv]=No'). Can not be combined with 'min_values', 'max_values', 'id', 'is_based_on' or 'mode'.",
+          "in" : "query",
+          "name" : "value_count",
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64",
+            "minimum" : 1
+          }
+        }, {
+          "description" : "Inclusive minimum number of indexed answers (>= 1) a value constraint or field must hold, counted before paging. Can not be combined with 'value_count', 'id', 'is_based_on' or 'mode'.",
+          "in" : "query",
+          "name" : "min_values",
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64",
+            "minimum" : 1
+          }
+        }, {
+          "description" : "Inclusive maximum number of indexed answers (>= 1) a value constraint or field must hold, counted before paging. Can not be combined with 'value_count', 'id', 'is_based_on' or 'mode'.",
+          "in" : "query",
+          "name" : "max_values",
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64",
+            "minimum" : 1
+          }
         } ],
         "responses" : {
           "200" : {
@@ -5478,7 +5505,7 @@
         "description" : "Search resources using different criteria. This call can go further than 10.000 resources, by offset or, for a whole result set, by following the continuation each answer carries. It is not intended for everyday use. All of the parameters are optional, but you need to provide at least one search criteria. The parameters can be combined, but not all of the combinations will work. You can see the type of the executed search in the response body.",
         "operationId" : "searchDeep",
         "parameters" : [ {
-          "description" : "Search query. Plain words are looked up in names, descriptions and versions. 'field:value' searches the fields of artifacts by name and value. '[pv]answer' finds the value constraints and fields that list an answer containing the word or phrase, and '[pv]=answer' those that list exactly that answer. Quoted phrases, the wildcards * and ?, AND, OR, NOT and parentheses are supported.",
+          "description" : "Search query. Plain words are looked up in names, descriptions and versions. 'field:value' searches the fields of artifacts by name and value. '[pv]answer' finds value constraints and fields whose listed or locally expanded (<= 1,000 terms) answers match the word, phrase, code/CURIE, IRI or synonym, and '[pv]=answer' matches an exact whole answer, code/CURIE or IRI. Quoted phrases, the wildcards * and ?, AND, OR, NOT and parentheses are supported.",
           "in" : "query",
           "name" : "q",
           "schema" : {
@@ -5620,6 +5647,33 @@
           "schema" : {
             "type" : "string",
             "example" : "iri,xsd:string"
+          }
+        }, {
+          "description" : "Exact number of indexed answers (>= 1) a value constraint or field must hold, counted before paging. Useful with '[pv]=' to find exact value sets (for example 'value_count=2' with '[pv]=Yes AND [pv]=No'). Can not be combined with 'min_values', 'max_values', 'id', 'is_based_on' or 'mode'.",
+          "in" : "query",
+          "name" : "value_count",
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64",
+            "minimum" : 1
+          }
+        }, {
+          "description" : "Inclusive minimum number of indexed answers (>= 1) a value constraint or field must hold, counted before paging. Can not be combined with 'value_count', 'id', 'is_based_on' or 'mode'.",
+          "in" : "query",
+          "name" : "min_values",
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64",
+            "minimum" : 1
+          }
+        }, {
+          "description" : "Inclusive maximum number of indexed answers (>= 1) a value constraint or field must hold, counted before paging. Can not be combined with 'value_count', 'id', 'is_based_on' or 'mode'.",
+          "in" : "query",
+          "name" : "max_values",
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64",
+            "minimum" : 1
           }
         } ],
         "responses" : {
@@ -17962,6 +18016,13 @@
             "type" : "integer",
             "format" : "int64"
           },
+          "matchedValues" : {
+            "type" : "array",
+            "description" : "Up to three answer labels, codes, synonyms or identifiers from this artifact that matched a '[pv]'\nsearch query. Omitted when no answer query was issued or no snippet was highlighted.\n",
+            "items" : {
+              "type" : "string"
+            }
+          },
           "resourceType" : {
             "type" : "string",
             "enum" : [ "folder", "field", "element", "template", "instance", "value-constraint" ]
@@ -17973,6 +18034,11 @@
           "schema:name" : {
             "type" : "string",
             "nullable" : true
+          },
+          "valueCount" : {
+            "type" : "integer",
+            "format" : "int32",
+            "description" : "Exact count of distinct admitted answers recorded in the search index for a value constraint or field.\nOmitted for non-coded artifacts, graph-backed views and unexpanded intensional constraints exceeding\nthe indexing cap.\n"
           }
         },
         "required" : [ "@id", "resourceType" ]

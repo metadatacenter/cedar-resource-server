@@ -4,14 +4,17 @@ import org.junit.jupiter.api.Test;
 import org.metadatacenter.exception.CedarException;
 import org.metadatacenter.model.folderserver.extract.FolderServerValueConstraintExtract;
 import org.metadatacenter.model.response.FolderServerNodeListResponse;
+import org.metadatacenter.server.search.elasticsearch.worker.ValueCountFilter;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The search datatype filter takes one datatype or several separated by commas, in one value or several, and keeps
@@ -64,5 +67,31 @@ class SearchDatatypeFilterTest {
     assertEquals(List.of(readable.getId()), queried);
     assertEquals("iri", readable.getDatatype());
     assertNull(redacted.getDatatype());
+  }
+
+  @Test
+  void valueCountFilterParsesExactAndBoundedCountsAndRejectsInvalidCombinations() throws CedarException {
+    assertTrue(AbstractSearchResource.valueCountFilter(Optional.empty(), Optional.empty(), Optional.empty()).isEmpty());
+    assertEquals(Optional.of(ValueCountFilter.exact(2)),
+        AbstractSearchResource.valueCountFilter(Optional.of(2), Optional.empty(), Optional.empty()));
+    assertEquals(Optional.of(new ValueCountFilter(2, 10)),
+        AbstractSearchResource.valueCountFilter(Optional.empty(), Optional.of(2), Optional.of(10)));
+    assertEquals(Optional.of(new ValueCountFilter(5, null)),
+        AbstractSearchResource.valueCountFilter(Optional.empty(), Optional.of(5), Optional.empty()));
+    assertEquals(Optional.of(new ValueCountFilter(null, 20)),
+        AbstractSearchResource.valueCountFilter(Optional.empty(), Optional.empty(), Optional.of(20)));
+
+    assertThrows(CedarException.class, () ->
+        AbstractSearchResource.valueCountFilter(Optional.of(0), Optional.empty(), Optional.empty()));
+    assertThrows(CedarException.class, () ->
+        AbstractSearchResource.valueCountFilter(Optional.of(2), Optional.of(1), Optional.empty()));
+    assertThrows(CedarException.class, () ->
+        AbstractSearchResource.valueCountFilter(Optional.of(2), Optional.empty(), Optional.of(5)));
+    assertThrows(CedarException.class, () ->
+        AbstractSearchResource.valueCountFilter(Optional.empty(), Optional.of(0), Optional.of(5)));
+    assertThrows(CedarException.class, () ->
+        AbstractSearchResource.valueCountFilter(Optional.empty(), Optional.of(1), Optional.of(0)));
+    assertThrows(CedarException.class, () ->
+        AbstractSearchResource.valueCountFilter(Optional.empty(), Optional.of(10), Optional.of(5)));
   }
 }

@@ -109,12 +109,18 @@ public class SearchResource extends AbstractSearchResource {
       @Parameter(description = ModifiedDateQuery.BEFORE_DESCRIPTION, schema = @Schema(type = "string", format = "date-time"))
       @QueryParam(QP_MODIFIED_BEFORE) List<String> modifiedBeforeParam,
       @Parameter(description = DATATYPE_DESCRIPTION, schema = @Schema(type = "string", example = "iri,xsd:string"))
-      @QueryParam(QP_DATATYPE) List<String> datatypeParams) throws CedarException {
+      @QueryParam(QP_DATATYPE) List<String> datatypeParams,
+      @Parameter(description = VALUE_COUNT_DESCRIPTION, schema = @Schema(type = "integer", minimum = "1"))
+      @QueryParam(QP_VALUE_COUNT) Optional<Integer> valueCountParam,
+      @Parameter(description = MIN_VALUES_DESCRIPTION, schema = @Schema(type = "integer", minimum = "1"))
+      @QueryParam(QP_MIN_VALUES) Optional<Integer> minValuesParam,
+      @Parameter(description = MAX_VALUES_DESCRIPTION, schema = @Schema(type = "integer", minimum = "1"))
+      @QueryParam(QP_MAX_VALUES) Optional<Integer> maxValuesParam) throws CedarException {
 
     Optional<String> continuationParam = Optional.ofNullable(uriInfo.getQueryParameters().getFirst(QP_CONTINUATION));
     return super.search(q, id, resourceTypes, versionParam, publicationStatusParam, isBasedOnParam, booleanPaths,
         booleanAnswers, sortParam,
         limitParam, offsetParam, sharing, mode, categoryIdParam, continuationParam, modifiedAfterParam,
-        modifiedBeforeParam, datatypeParams, false);
+        modifiedBeforeParam, datatypeParams, valueCountParam, minValuesParam, maxValuesParam, false);
   }
 }
