@@ -14,9 +14,11 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.metadatacenter.artifacts.model.core.Annotations;
 import org.metadatacenter.artifacts.model.core.Status;
+import org.metadatacenter.artifacts.model.core.TemplateInstanceArtifact;
 import org.metadatacenter.artifacts.model.core.TemplateSchemaArtifact;
 import org.metadatacenter.artifacts.model.core.Version;
 import org.metadatacenter.artifacts.model.renderer.JsonArtifactRenderer;
@@ -798,6 +800,44 @@ public class CrossStoreCompensationTest {
     Assertions.assertNotEquals(Boolean.TRUE, job.get("parked"), "the job should wait for the relay, not a person");
   }
 
+  @ParameterizedTest
+  @EnumSource(value = CedarResourceType.class, names = {"TEMPLATE", "INSTANCE"})
+  public void anOrdinaryEditKeepsTheReconciledDoi(CedarResourceType type) throws Exception {
+    String doi = "https://doi.org/10.5072/FK2-recovery-" + REVISIONS.incrementAndGet();
+    String id = createWithDocumentDoiOnly(type, doi);
+    CedarArtifactId artifact = CedarArtifactId.build(id, type);
+    String path = "/" + type.getPrefix() + "/" + encode(id);
+    Stored before = DOCUMENTS.get(id);
+    Assertions.assertEquals(doi, documentDoi(before));
+    Assertions.assertNull(folderSession.findArtifactById(artifact).getDOI());
+
+    HttpResponse<String> repair = send("PATCH", path + "/annotations", "{\"doi\":\"" + doi + "\"}",
+        before.etag(), userAuthHeader);
+
+    Assertions.assertEquals(200, repair.statusCode(), repair.body());
+    Assertions.assertEquals(doi, folderSession.findArtifactById(artifact).getDOI());
+    Assertions.assertEquals(before.etag(), repair.headers().firstValue("ETag").orElseThrow());
+    Assertions.assertEquals(before, DOCUMENTS.get(id));
+    Assertions.assertTrue(writesTo(id).isEmpty(), "reconciliation rewrote the document: " + writesTo(id));
+
+    String newName = "Renamed after DOI reconciliation";
+    ObjectNode edited = before.body().deepCopy().put(ModelNodeNames.SCHEMA_ORG_NAME, newName);
+    HttpResponse<String> update = send("PUT", path, edited.toString(), before.etag(), userAuthHeader);
+
+    Assertions.assertEquals(200, update.statusCode(), update.body());
+    Stored after = DOCUMENTS.get(id);
+    Assertions.assertNotEquals(before.etag(), after.etag());
+    Assertions.assertEquals(RevisionPreconditionParser.format(after.revision(), "resource-record"),
+        update.headers().firstValue("ETag").orElseThrow());
+    Assertions.assertEquals(1, writesTo(id).size(), writesTo(id).toString());
+    Assertions.assertEquals(List.of(new Applied("PUT", id, before.etag(), false, after.etag())), appliedTo(id));
+    Assertions.assertEquals(newName, after.body().path(ModelNodeNames.SCHEMA_ORG_NAME).asText());
+    Assertions.assertEquals(doi, documentDoi(after));
+    FolderServerArtifact graph = folderSession.findArtifactById(artifact);
+    Assertions.assertEquals(newName, graph.getName());
+    Assertions.assertEquals(doi, graph.getDOI());
+  }
+
   /**
    * A DOI is minted for a template or an instance, and an element or a field has none to carry. One whose
    * document carries a DOI annotation is refused, on create and on update, before anything is written.
@@ -973,6 +1013,29 @@ public class CrossStoreCompensationTest {
         .put(ModelNodeNames.SCHEMA_ORG_DESCRIPTION, "Cross-store compensation fixture")
         .put(ModelNodeNames.PAV_VERSION, "0.0.1")
         .put(ModelNodeNames.BIBO_STATUS, "bibo:draft");
+  }
+
+  private static String documentDoi(Stored document) {
+    return document.body().path(ModelNodeNames.ANNOTATIONS).path(ModelNodeNames.DATACITE_DOI_URI)
+        .path(ModelNodeNames.JSON_LD_ID).asText();
+  }
+
+  /** Only the document carries the DOI until the annotation request repairs the graph. */
+  private static String createWithDocumentDoiOnly(CedarResourceType type, String doi) throws Exception {
+    String name = "Missing graph DOI";
+    if (type == CedarResourceType.TEMPLATE) {
+      String id = createTemplate(name);
+      replaceDocument(id, templateDocument(id, name, "0.0.1", doi));
+      return id;
+    }
+    String id = createInstance(name);
+    String templateId = DOCUMENTS.get(id).body().path(ModelNodeNames.SCHEMA_IS_BASED_ON).asText();
+    replaceDocument(id, new JsonArtifactRenderer().renderTemplateInstanceArtifact(TemplateInstanceArtifact.builder()
+        .withJsonLdId(URI.create(id)).withIsBasedOn(URI.create(templateId))
+        .withName(name).withDescription("Cross-store compensation fixture")
+        .withAnnotations(Annotations.builder().withIriAnnotation(ModelNodeNames.DATACITE_DOI_URI, URI.create(doi)).build())
+        .build()));
+    return id;
   }
 
   /** An instance the test user owns, present in both stores, whose document copied its template's lifecycle. */
