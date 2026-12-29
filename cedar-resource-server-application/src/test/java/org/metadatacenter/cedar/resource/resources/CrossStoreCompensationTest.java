@@ -14,7 +14,6 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
-import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.metadatacenter.artifacts.model.core.Annotations;
 import org.metadatacenter.artifacts.model.core.Status;
@@ -800,9 +799,9 @@ public class CrossStoreCompensationTest {
     Assertions.assertNotEquals(Boolean.TRUE, job.get("parked"), "the job should wait for the relay, not a person");
   }
 
-  @ParameterizedTest
-  @EnumSource(value = CedarResourceType.class, names = {"TEMPLATE", "INSTANCE"})
-  public void anOrdinaryEditKeepsTheReconciledDoi(CedarResourceType type) throws Exception {
+  @ParameterizedTest(name = "{0}, rename then try DOI {1}")
+  @CsvSource({"TEMPLATE, replacement", "TEMPLATE, omission", "INSTANCE, replacement", "INSTANCE, omission"})
+  public void ordinaryEditsProtectTheReconciledDoi(CedarResourceType type, String change) throws Exception {
     String doi = "https://doi.org/10.5072/FK2-recovery-" + REVISIONS.incrementAndGet();
     String id = createWithDocumentDoiOnly(type, doi);
     CedarArtifactId artifact = CedarArtifactId.build(id, type);
@@ -836,6 +835,27 @@ public class CrossStoreCompensationTest {
     FolderServerArtifact graph = folderSession.findArtifactById(artifact);
     Assertions.assertEquals(newName, graph.getName());
     Assertions.assertEquals(doi, graph.getDOI());
+
+    // Change only the DOI on the revision just saved, so neither a stale ETag nor another edit can explain a refusal.
+    ObjectNode attempted = after.body().deepCopy();
+    if (change.equals("replacement")) {
+      attempted.withObject(ModelNodeNames.ANNOTATIONS).withObject(ModelNodeNames.DATACITE_DOI_URI)
+          .put(ModelNodeNames.JSON_LD_ID, "https://doi.org/10.5072/FK2-replacement");
+    } else {
+      attempted.remove(ModelNodeNames.ANNOTATIONS);
+      attempted.withObject(ModelNodeNames.JSON_LD_CONTEXT).remove(ModelNodeNames.ANNOTATIONS);
+    }
+    List<Seen> writes = writesTo(id);
+    JsonNode graphBefore = JsonMapper.STRICT_MAPPER.valueToTree(graph);
+    HttpResponse<String> refused = send("PUT", path, attempted.toString(), after.etag(), userAuthHeader);
+
+    Assertions.assertEquals(400, refused.statusCode(), refused.body());
+    Assertions.assertEquals("doiCanNotBeAltered", JsonMapper.STRICT_MAPPER.readTree(refused.body()).path("errorKey").asText(),
+        refused.body());
+    Assertions.assertEquals(writes, writesTo(id), "the refused edit reached the artifact server");
+    Assertions.assertEquals(after, DOCUMENTS.get(id), "the document or its ETag changed");
+    Assertions.assertEquals(graphBefore, JsonMapper.STRICT_MAPPER.valueToTree(folderSession.findArtifactById(artifact)),
+        "the refused edit changed the graph");
   }
 
   /**
