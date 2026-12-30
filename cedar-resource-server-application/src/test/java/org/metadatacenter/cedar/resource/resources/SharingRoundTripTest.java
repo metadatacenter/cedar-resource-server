@@ -1,5 +1,6 @@
 package org.metadatacenter.cedar.resource.resources;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import org.metadatacenter.id.CedarUserId;
 import org.metadatacenter.server.security.model.auth.CedarPermission;
 import io.dropwizard.testing.DropwizardTestSupport;
@@ -450,6 +451,126 @@ public class SharingRoundTripTest {
       Assertions.assertEquals(List.of(SearchPermissionQueueEventType.RESOURCE_PERMISSION_CHANGED),
           outbox.eventsFor(target.id().getId()),
           "the transfer should record exactly one resource-permission event for the " + target.label());
+    }
+  }
+
+  // ── version history: which releases a caller is told about ────────────────
+
+  /**
+   * The version history lists only the releases the caller can read, for every versioned kind. User 2 may
+   * read the first two of three releases, so both of their histories end at the second. The third is absent
+   * from the list, the count and the rest of the answer. The owner still sees all three.
+   */
+  @Test
+  public void versionHistoryListsOnlyReadableReleases() throws Exception {
+    for (Series series : releaseSeries("readable")) {
+      grantToUser2(series.releases().get(0), ResourceRole.VIEWER);
+      grantToUser2(series.releases().get(1), ResourceRole.VIEWER);
+
+      assertHistory(series, 0, user1Header, List.of(2, 1, 0));
+      assertHistory(series, 0, user2Header, List.of(1, 0));
+      assertHistory(series, 1, user2Header, List.of(1, 0));
+      Assertions.assertEquals(403, send("GET", series.versionsPath(2), null, user2Header).statusCode(),
+          "the history of an unreadable " + series.kind() + " release should be refused");
+    }
+  }
+
+  /** A release the caller cannot read is left out wherever it stands in the series, not only at its newest end. */
+  @Test
+  public void versionHistoryOmitsAnUnreadableReleaseBetweenReadableOnes() throws Exception {
+    for (Series series : releaseSeries("gap")) {
+      grantToUser2(series.releases().get(0), ResourceRole.VIEWER);
+      grantToUser2(series.releases().get(2), ResourceRole.VIEWER);
+
+      assertHistory(series, 0, user2Header, List.of(2, 0));
+      assertHistory(series, 2, user2Header, List.of(2, 0));
+    }
+  }
+
+  /** Withdrawing a grant removes the release from the history at once. */
+  @Test
+  public void versionHistoryFollowsAWithdrawnGrant() throws Exception {
+    Series series = releaseSeries("withdrawn").get(0);
+    grantToUser2(series.releases().get(0), ResourceRole.VIEWER);
+    grantToUser2(series.releases().get(1), ResourceRole.VIEWER);
+    assertHistory(series, 0, user2Header, List.of(1, 0));
+
+    BackendCallResult withdrawn = CedarDataServices.getInstance().getResourcePermissionServiceSession(user1Context)
+        .updateResourcePermissions(series.releases().get(1).id(), ownedByUser1());
+    Assertions.assertFalse(withdrawn.isError(), "the grant should be withdrawn");
+
+    assertHistory(series, 0, user2Header, List.of(0));
+  }
+
+  private static final List<String> RELEASES = List.of("1.0.0", "1.1.0", "2.0.0");
+
+  /** Three published releases of one artifact, oldest first, owned by user 1. */
+  private record Series(String kind, String prefix, List<Target> releases) {
+    String versionsPath(int release) {
+      return prefix + "/" + URLEncoder.encode(releases.get(release).id().getId(), StandardCharsets.UTF_8) + "/versions";
+    }
+  }
+
+  /** One series of each versioned kind. */
+  private static List<Series> releaseSeries(String tag) {
+    record Kind(String label, String prefix, CedarResourceType type, Supplier<FolderServerSchemaArtifact> factory) {
+    }
+    List<Kind> kinds = List.of(
+        new Kind("template", "/templates", CedarResourceType.TEMPLATE, FolderServerTemplate::new),
+        new Kind("element", "/template-elements", CedarResourceType.ELEMENT, FolderServerElement::new),
+        new Kind("field", "/template-fields", CedarResourceType.FIELD, FolderServerField::new),
+        new Kind("value constraint", "/value-constraints", CedarResourceType.VALUE_CONSTRAINT,
+            org.metadatacenter.model.folderserver.basic.FolderServerValueConstraint::new));
+
+    List<Series> series = new ArrayList<>();
+    for (Kind kind : kinds) {
+      List<Target> releases = new ArrayList<>();
+      for (String version : RELEASES) {
+        boolean newest = version.equals(RELEASES.get(RELEASES.size() - 1));
+        FolderServerSchemaArtifact release = kind.factory().get();
+        release.setId(cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(kind.type()));
+        release.setName(releaseName(tag, kind.label(), version));
+        release.setDescription("Created by SharingRoundTripTest");
+        release.setVersion(version);
+        release.setPublicationStatus("bibo:published");
+        release.setLatestVersion(newest);
+        release.setLatestDraftVersion(false);
+        release.setLatestPublishedVersion(newest);
+        if (!releases.isEmpty()) {
+          release.setPreviousVersion(org.metadatacenter.id.CedarUntypedSchemaArtifactId.build(
+              releases.get(releases.size() - 1).id().getId()));
+        }
+        FolderServerArtifact created = CedarDataServices.getInstance().getFolderServiceSession(user1Context)
+            .createResourceAsChildOfId(release, user1HomeId);
+        Assertions.assertNotNull(created, "the fixture " + kind.label() + " " + version + " should be created");
+        releases.add(new Target(kind.label() + " " + version, null, created.getResourceId()));
+      }
+      series.add(new Series(kind.label(), kind.prefix(), releases));
+    }
+    return series;
+  }
+
+  private static String releaseName(String tag, String kind, String version) {
+    return "History " + tag + " " + kind + " release " + version;
+  }
+
+  /** Reads the history of one release and checks that it lists exactly the expected ones, in order. */
+  private static void assertHistory(Series series, int release, String authHeader, List<Integer> expected)
+      throws Exception {
+    HttpResponse<String> response = send("GET", series.versionsPath(release), null, authHeader);
+    Assertions.assertEquals(200, response.statusCode(), response.body());
+    JsonNode history = JsonMapper.STRICT_MAPPER.readTree(response.body());
+    List<String> listed = new ArrayList<>();
+    history.path("resources").forEach(row -> listed.add(row.path("@id").asText()));
+    Assertions.assertEquals(expected.stream().map(index -> series.releases().get(index).id().getId()).toList(), listed,
+        "the history of the " + series.releases().get(release).label() + " lists the wrong releases");
+    Assertions.assertEquals(expected.size(), history.path("totalCount").asInt(),
+        "the count should describe the list the caller received");
+    for (int index = 0; index < RELEASES.size(); index++) {
+      if (!expected.contains(index)) {
+        Assertions.assertFalse(response.body().contains(" release " + RELEASES.get(index)),
+            "the answer should not name the unreadable " + series.releases().get(index).label());
+      }
     }
   }
 

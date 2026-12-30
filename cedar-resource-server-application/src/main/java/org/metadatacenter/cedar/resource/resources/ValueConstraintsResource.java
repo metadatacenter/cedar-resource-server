@@ -658,7 +658,7 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
   @Operation(summary = "Get a list of versions of a value constraint", description = "Get a list of versions of a value "
       + "constraint.", tags = {"Value Constraints", "Resource Report", "Versioning"})
   @ApiResponses({
-      @ApiResponse(responseCode = "200", description = "The value constraint's versions, newest first",
+      @ApiResponse(responseCode = "200", description = "The value constraint's versions the caller can read, newest first",
           content = @Content(schema = @Schema(ref = "#/components/schemas/VersionListResponse"))),
       @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),

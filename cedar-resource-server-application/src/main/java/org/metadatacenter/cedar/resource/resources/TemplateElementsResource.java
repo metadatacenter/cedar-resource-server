@@ -396,7 +396,7 @@ public class TemplateElementsResource extends AbstractResourceServerResource {
   @Path("/{id}/versions")
   @Operation(summary = "Get a list of versions of a template element", description = "Get a list of versions of a template element.", tags = {"Template Elements", "Resource Report", "Versioning"})
   @ApiResponses({
-      @ApiResponse(responseCode = "200", description = "The template element's versions, newest first",
+      @ApiResponse(responseCode = "200", description = "The template element's versions the caller can read, newest first",
           content = @Content(schema = @Schema(ref = "#/components/schemas/VersionListResponse"))),
       @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),

@@ -2688,6 +2688,10 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     }
   }
 
+  /**
+   * The artifact's version history, newest first, holding only the versions the caller can read. A version
+   * the caller cannot read is left out of the count as well as the list, so the answer does not disclose it.
+   */
   protected Response generateNodeVersionsResponse(CedarRequestContext c, CedarSchemaArtifactId artifactId) throws CedarException {
     FolderServiceSession folderSession = dataServices.getFolderServiceSession(c);
 
@@ -2712,7 +2716,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
           .build();
     }
 
-    List<FolderServerArtifactExtract> resources = folderSession.getVersionHistory(artifactId);
+    List<FolderServerArtifactExtract> resources = folderSession.getVersionHistoryWithPermission(artifactId);
     for (FolderServerResourceExtract node : resources) {
       ProvenanceNameUtil.addProvenanceDisplayName(node);
     }
