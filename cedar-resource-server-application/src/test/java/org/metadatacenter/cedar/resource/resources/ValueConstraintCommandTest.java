@@ -520,11 +520,16 @@ public class ValueConstraintCommandTest {
 
     SchemaBindingWrite legacy = publishedRules("datatype: xsd:time");
     for (String precision : List.of("second", "minute")) {
-      String local = yaml + "granularity: " + precision + "\ninputTimeZone: false\n";
+      String local = yaml + "granularity: " + precision + "\ntimezoneEnabled: false\n";
       ObjectNode old = json(legacy.prepare(CedarResourceType.FIELD, local, true, true, null));
       Assertions.assertEquals(precision, old.at("/_ui/temporalGranularity").asText());
+      Assertions.assertEquals(Boolean.FALSE, old.at("/_ui/timezoneEnabled").booleanValue());
+      Assertions.assertTrue(old.at("/_ui/timezoneEnabled").isBoolean());
       Assertions.assertFalse(old.path("_valueConstraints").has("temporalGranularity"));
-      Assertions.assertTrue(ArtifactYamlTranscoder.jsonToYaml(old, CedarResourceType.FIELD, false).contains("inputTimeZone:"));
+      Assertions.assertFalse(old.path("_valueConstraints").has("timezoneEnabled"));
+      String legacyYaml = ArtifactYamlTranscoder.jsonToYaml(old, CedarResourceType.FIELD, false);
+      Assertions.assertTrue(legacyYaml.contains("timezoneEnabled: false"), legacyYaml);
+      Assertions.assertFalse(legacyYaml.contains("inputTimeZone:"), legacyYaml);
     }
   }
 
