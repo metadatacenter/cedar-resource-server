@@ -475,6 +475,37 @@ public class TemplateFieldsResource extends AbstractResourceServerResource {
   public Response publishArtifact(@PathParam(PP_ID) String id) throws CedarException {
     return operationResource(new CommandVersionResource(cedarConfig)).publishArtifact("template-fields", id);
   }
+
+  @jakarta.ws.rs.PATCH
+  @Timed
+  @Path("/{id}/version")
+  @Operation(summary = "Renumber a draft template field", description = "Change the semantic version ('pav:version') of the head draft of a template field series without publishing it. "
+          + "Refuses published artifacts, drafts with a successor, and versions not strictly greater than the published predecessor's version. "
+          + "Send the ETag returned by GET /template-fields/{id} in If-Match.",
+      tags = {"Command", "Versioning"},
+      parameters = @Parameter(ref = "#/components/parameters/IfMatch"))
+  @RequestBody(description = "Target version for the head draft", required = true, content = @Content(schema = @Schema(implementation = org.metadatacenter.cedar.resource.resources.swaggermodel.RenumberDraftRequest.class)))
+  @ApiResponses({
+      @ApiResponse(responseCode = "200", description = "The renumbered draft template field",
+          content = @Content(schema = @Schema(ref = "#/components/schemas/ArtifactRecord")),
+          headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
+      @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Invalid version, version not above predecessor, or artifact is published"),
+      @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
+      @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)),
+          description = "Only the artifact's owner may renumber its draft, whatever role another user holds "
+              + "(versioningOnlyByOwner). A caller who cannot read or update the artifact, or lacks the permission to "
+              + "update artifacts of its type, is also refused."),
+      @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "409", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "The draft has a successor or another lifecycle transition conflicted"),
+      @ApiResponse(responseCode = "412", ref = "#/components/responses/PreconditionFailed"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
+      @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
+      @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
+  })
+  @Consumes(MediaType.APPLICATION_JSON)
+  public Response renumberDraft(@PathParam(PP_ID) String id) throws CedarException {
+    return operationResource(new CommandVersionResource(cedarConfig)).renumberDraft("template-fields", id);
+  }
   @PATCH
   @Timed
   @Path("/{id}/annotations")

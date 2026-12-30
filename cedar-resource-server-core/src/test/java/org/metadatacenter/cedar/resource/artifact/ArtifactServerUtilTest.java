@@ -47,6 +47,8 @@ class ArtifactServerUtilTest {
     String base = "http://artifact:9001/value-constraints/https%3A%2F%2Frepo%2Fvalue-constraints%2Fabc";
     assertEquals(base + "?value_constraint_transition=publish", ArtifactServerUtil.withValueConstraintTransition(base,
         ArtifactServerUtil.ValueConstraintTransition.PUBLISH));
+    assertEquals(base + "?value_constraint_transition=renumber", ArtifactServerUtil.withValueConstraintTransition(base,
+        ArtifactServerUtil.ValueConstraintTransition.RENUMBER));
     assertEquals("http://artifact:9001/value-constraints?value_constraint_transition=successor",
         ArtifactServerUtil.withValueConstraintTransition("http://artifact:9001/value-constraints",
             ArtifactServerUtil.ValueConstraintTransition.SUCCESSOR));
@@ -70,5 +72,9 @@ class ArtifactServerUtilTest {
         ArtifactServerUtil.putValueConstraintPublicationToArtifactServer(null, null, "{}", null, null));
     assertThrows(IllegalArgumentException.class, () ->
         ArtifactServerUtil.putValueConstraintPublicationToArtifactServer(null, null, "{}", null, " "));
+    assertThrows(IllegalArgumentException.class, () ->
+        ArtifactServerUtil.putValueConstraintRenumberToArtifactServer(null, null, "{}", null, null));
+    assertThrows(IllegalArgumentException.class, () ->
+        ArtifactServerUtil.putValueConstraintRenumberToArtifactServer(null, null, "{}", null, " "));
   }
 }

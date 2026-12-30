@@ -1030,6 +1030,36 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
         .publishArtifact(ValueConstraintLifecycle.ROUTE_KIND, valueConstraintId(id).getId());
   }
 
+  @PATCH
+  @Timed
+  @Path("/{id}/version")
+  @Consumes(MediaType.APPLICATION_JSON)
+  @Operation(summary = "Renumber a draft value constraint", description = "Change the semantic version ('pav:version') of the head draft of a value constraint series without publishing it. "
+      + "Requires the draft ETag in If-Match and owner authority. Refuses published revisions, drafts with a successor, and versions not strictly greater than the published predecessor's version.",
+      tags = {"Value Constraints", "Versioning"}, parameters = @Parameter(ref = "#/components/parameters/IfMatch"))
+  @RequestBody(required = true, content = @Content(schema = @Schema(implementation =
+      org.metadatacenter.cedar.resource.resources.swaggermodel.RenumberDraftRequest.class)))
+  @ApiResponses({
+      @ApiResponse(responseCode = "200", description = "Renumbered draft revision",
+          content = @Content(schema = @Schema(ref = "#/components/schemas/ArtifactRecord")),
+          headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
+      @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Invalid version, version not above predecessor, or revision is published"),
+      @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Authentication required"),
+      @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Definition writes disabled or caller is not owner"),
+      @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "No such revision"),
+      @ApiResponse(responseCode = "409", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Draft has a successor or lifecycle conflict"),
+      @ApiResponse(responseCode = "412", ref = "#/components/responses/PreconditionFailed"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
+      @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
+      @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
+  })
+  public Response renumberDraft(@PathParam(PP_ID) String id) throws CedarException {
+    CedarRequestContext c = buildRequestContext();
+    c.must(c.user()).be(LoggedIn);
+    return operationResource(new CommandVersionResource(cedarConfig))
+        .renumberDraft(ValueConstraintLifecycle.ROUTE_KIND, valueConstraintId(id).getId());
+  }
+
   private static Response writesDisabled(CedarErrorKey errorKey) {
     return CedarResponse.status(CedarResponseStatus.FORBIDDEN)
         .errorKey(errorKey)

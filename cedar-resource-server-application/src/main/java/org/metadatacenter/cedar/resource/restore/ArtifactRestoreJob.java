@@ -21,5 +21,15 @@ public record ArtifactRestoreJob(String jobId,
                                  CedarResourceType resourceType,
                                  String preImage,
                                  String conditionEtag,
-                                 boolean verbatim) {
+                                 boolean verbatim,
+                                 @Nullable String transition) {
+
+  public ArtifactRestoreJob(String jobId,
+                            String resourceId,
+                            CedarResourceType resourceType,
+                            String preImage,
+                            String conditionEtag,
+                            boolean verbatim) {
+    this(jobId, resourceId, resourceType, preImage, conditionEtag, verbatim, null);
+  }
 }

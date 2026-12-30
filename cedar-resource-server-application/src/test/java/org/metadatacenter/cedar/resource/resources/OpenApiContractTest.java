@@ -334,4 +334,27 @@ class OpenApiContractTest {
       assertTrue(spec.path("paths").path("/open/value-constraints/{id}" + suffix).has("get"));
     }
   }
+
+  @Test
+  void everySchemaArtifactDocumentsDraftVersionRenumbering() throws IOException {
+    JsonNode spec = readSpec();
+    JsonNode requestSchema = spec.at("/components/schemas/RenumberDraftRequest");
+    assertFalse(requestSchema.isMissingNode(), "RenumberDraftRequest schema missing");
+    assertFalse(requestSchema.path("additionalProperties").asBoolean(true), "RenumberDraftRequest must be closed");
+    assertTrue(requestSchema.path("properties").has("newVersion"));
+
+    for (String path : new String[]{"/templates/{id}/version", "/template-elements/{id}/version",
+        "/template-fields/{id}/version", "/value-constraints/{id}/version"}) {
+      JsonNode patch = spec.path("paths").path(path).path("patch");
+      assertFalse(patch.isMissingNode(), "Missing PATCH on " + path);
+      assertEquals("#/components/schemas/RenumberDraftRequest",
+          patch.at("/requestBody/content/application~1json/schema/$ref").asText(), path);
+      assertEquals("#/components/schemas/ArtifactRecord",
+          patch.at("/responses/200/content/application~1json/schema/$ref").asText(), path);
+      assertTrue(patch.at("/responses/200/headers").has("ETag"), path + " missing ETag response header");
+      for (String code : new String[]{"400", "401", "403", "404", "409", "412", "415", "428", "500"}) {
+        assertTrue(patch.path("responses").has(code), path + " missing response " + code);
+      }
+    }
+  }
 }

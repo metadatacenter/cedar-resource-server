@@ -5500,6 +5500,96 @@ paths:
       - Template Elements
       - Resource Report
       - Versioning
+  /template-elements/{id}/version:
+    patch:
+      description: "Change the semantic version ('pav:version') of the head draft\
+        \ of a template element series without publishing it. Refuses published artifacts,\
+        \ drafts with a successor, and versions not strictly greater than the published\
+        \ predecessor's version. Send the ETag returned by GET /template-elements/{id}\
+        \ in If-Match."
+      operationId: renumberDraft
+      parameters:
+      - $ref: "#/components/parameters/IfMatch"
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RenumberDraftRequest"
+        description: Target version for the head draft
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArtifactRecord"
+          description: The renumbered draft template element
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+              style: simple
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: "Invalid version, version not above predecessor, or artifact\
+            \ is published"
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: "Only the artifact's owner may renumber its draft, whatever\
+            \ role another user holds (versioningOnlyByOwner). A caller who cannot\
+            \ read or update the artifact, or lacks the permission to update artifacts\
+            \ of its type, is also refused."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Not found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: The draft has a successor or another lifecycle transition conflicted
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "415":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Unsupported media type
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Internal server error
+      security:
+      - api_key: []
+      summary: Renumber a draft template element
+      tags:
+      - Command
+      - Versioning
+      - Template Elements
   /template-elements/{id}/versions:
     get:
       description: Get a list of versions of a template element.
@@ -6732,6 +6822,96 @@ paths:
       - Template Fields
       - Resource Report
       - Versioning
+  /template-fields/{id}/version:
+    patch:
+      description: "Change the semantic version ('pav:version') of the head draft\
+        \ of a template field series without publishing it. Refuses published artifacts,\
+        \ drafts with a successor, and versions not strictly greater than the published\
+        \ predecessor's version. Send the ETag returned by GET /template-fields/{id}\
+        \ in If-Match."
+      operationId: renumberDraft_1
+      parameters:
+      - $ref: "#/components/parameters/IfMatch"
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RenumberDraftRequest"
+        description: Target version for the head draft
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArtifactRecord"
+          description: The renumbered draft template field
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+              style: simple
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: "Invalid version, version not above predecessor, or artifact\
+            \ is published"
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: "Only the artifact's owner may renumber its draft, whatever\
+            \ role another user holds (versioningOnlyByOwner). A caller who cannot\
+            \ read or update the artifact, or lacks the permission to update artifacts\
+            \ of its type, is also refused."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Not found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: The draft has a successor or another lifecycle transition conflicted
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "415":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Unsupported media type
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Internal server error
+      security:
+      - api_key: []
+      summary: Renumber a draft template field
+      tags:
+      - Command
+      - Versioning
+      - Template Fields
   /template-fields/{id}/versions:
     get:
       description: Get a list of versions of a template field.
@@ -9201,6 +9381,96 @@ paths:
       - Templates
       - Resource Report
       - Versioning
+  /templates/{id}/version:
+    patch:
+      description: "Change the semantic version ('pav:version') of the head draft\
+        \ of a template series without publishing it. Refuses published artifacts,\
+        \ drafts with a successor, and versions not strictly greater than the published\
+        \ predecessor's version. Send the ETag returned by GET /templates/{id} in\
+        \ If-Match."
+      operationId: renumberDraft_2
+      parameters:
+      - $ref: "#/components/parameters/IfMatch"
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RenumberDraftRequest"
+        description: Target version for the head draft
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArtifactRecord"
+          description: The renumbered draft template
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+              style: simple
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: "Invalid version, version not above predecessor, or artifact\
+            \ is published"
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: "Only the artifact's owner may renumber its draft, whatever\
+            \ role another user holds (versioningOnlyByOwner). A caller who cannot\
+            \ read or update the artifact, or lacks the permission to update artifacts\
+            \ of its type, is also refused."
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Not found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: The draft has a successor or another lifecycle transition conflicted
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "415":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Unsupported media type
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Internal server error
+      security:
+      - api_key: []
+      summary: Renumber a draft template
+      tags:
+      - Command
+      - Versioning
+      - Templates
   /templates/{id}/versions:
     get:
       description: Get a list of versions of a template.
@@ -10836,6 +11106,91 @@ paths:
       summary: Check whether a coded value constraint admits a term
       tags:
       - Value Constraints
+  /value-constraints/{id}/version:
+    patch:
+      description: "Change the semantic version ('pav:version') of the head draft\
+        \ of a value constraint series without publishing it. Requires the draft ETag\
+        \ in If-Match and owner authority. Refuses published revisions, drafts with\
+        \ a successor, and versions not strictly greater than the published predecessor's\
+        \ version."
+      operationId: renumberDraft_3
+      parameters:
+      - $ref: "#/components/parameters/IfMatch"
+      - in: path
+        name: id
+        required: true
+        schema:
+          type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RenumberDraftRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ArtifactRecord"
+          description: Renumbered draft revision
+          headers:
+            ETag:
+              $ref: "#/components/headers/ETag"
+              style: simple
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: "Invalid version, version not above predecessor, or revision\
+            \ is published"
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Authentication required
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Definition writes disabled or caller is not owner
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: No such revision
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Draft has a successor or lifecycle conflict
+        "412":
+          $ref: "#/components/responses/PreconditionFailed"
+        "415":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Unsupported media type
+        "428":
+          $ref: "#/components/responses/PreconditionRequired"
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Internal server error
+      security:
+      - api_key: []
+      summary: Renumber a draft value constraint
+      tags:
+      - Value Constraints
+      - Versioning
   /value-constraints/{id}/versions:
     get:
       description: Get a list of versions of a value constraint.
@@ -13059,6 +13414,18 @@ components:
           nullable: true
         schema:name:
           type: string
+    RenumberDraftRequest:
+      type: object
+      additionalProperties: false
+      description: Target semantic version for the head draft.
+      properties:
+        newVersion:
+          type: string
+          description: "Semantic version string (three non-negative decimal numbers\
+            \ separated by periods, above 0.0.0, and strictly greater than the published\
+            \ predecessor's version when one exists)."
+      required:
+      - newVersion
     ResourceAclUpdateRequest:
       type: object
       additionalProperties: false
