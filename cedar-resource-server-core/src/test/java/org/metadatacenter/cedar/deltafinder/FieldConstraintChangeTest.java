@@ -55,7 +55,6 @@ public class FieldConstraintChangeTest {
   private static final URI NCIT = URI.create("https://data.bioontology.org/ontologies/NCIT");
   private static final URI DISEASE = URI.create("http://purl.obolibrary.org/obo/DOID_4");
   private static final URI CANCER = URI.create("http://purl.obolibrary.org/obo/DOID_162");
-  private static final URI VALUE_SET = URI.create("https://cadsr.nci.nih.gov/metadata/CADSR-VS/ae9ba5ab");
 
   private static DurationField.DurationFieldBuilder elapsed() {
     return DurationField.builder().withName("Elapsed");
@@ -176,22 +175,16 @@ public class FieldConstraintChangeTest {
                 .withBranchValueConstraint(DISEASE, "Human Disease Ontology (DOID)", "DOID", "disease", 3).build(),
             ControlledTermField.builder().withName("Disease")
                 .withBranchValueConstraint(DISEASE, "Human Disease Ontology (DOID)", "DOID", "disease", 1).build()),
-        Arguments.of("a controlled term field that loses a value set",
-            ControlledTermField.builder().withName("Disease")
-                .withOntologyValueConstraint(DOID, "DOID", "Human Disease Ontology")
-                .withValueSetValueConstraint(VALUE_SET, "CADSR-VS", "Disease Type").build(),
-            ControlledTermField.builder().withName("Disease")
-                .withOntologyValueConstraint(DOID, "DOID", "Human Disease Ontology").build()),
         Arguments.of("an unconstrained controlled term field given an ontology",
             ControlledTermField.builder().withName("Disease").build(),
             ControlledTermField.builder().withName("Disease").withOntologyValueConstraint(DOID, "DOID", "Human Disease Ontology").build()),
-        Arguments.of("a controlled term field that removes a term from its value set",
+        Arguments.of("a controlled term field that removes a term from its ontology",
             ControlledTermField.builder().withName("Disease")
-                .withValueSetValueConstraint(VALUE_SET, "CADSR-VS", "Disease Type").build(),
+                .withOntologyValueConstraint(DOID, "DOID", "Human Disease Ontology").build(),
             ControlledTermField.builder().withName("Disease")
-                .withValueSetValueConstraint(VALUE_SET, "CADSR-VS", "Disease Type")
-                .withValueConstraintsAction(CANCER, "CADSR-VS", ValueType.VALUE, ValueConstraintsActionType.DELETE,
-                    VALUE_SET, 0).build()),
+                .withOntologyValueConstraint(DOID, "DOID", "Human Disease Ontology")
+                .withValueConstraintsAction(CANCER, "DOID", ValueType.ONTOLOGY_CLASS, ValueConstraintsActionType.DELETE,
+                    DOID, 0).build()),
         Arguments.of("a multi-instance field whose minimum count rises",
             repeatedNotes().withMinItems(1).build(),
             repeatedNotes().withMinItems(2).build()),

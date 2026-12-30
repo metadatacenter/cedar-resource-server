@@ -477,8 +477,8 @@ public class ValueConstraintEvaluationResourceTest {
   // Fixtures
 
   private static ObjectNode classOperand(String code) {
-    return JsonMapper.STRICT_MAPPER.createObjectNode().put("type", "class").put("sourceAcronym", "CL")
-        .put("termIri", "http://purl.obolibrary.org/obo/CL_" + code).put("termType", "class")
+    return JsonMapper.STRICT_MAPPER.createObjectNode().put("type", "term").put("sourceAcronym", "CL")
+        .put("termIri", "http://purl.obolibrary.org/obo/CL_" + code)
         .put("termLabel", "cell " + code);
   }
 

@@ -96,7 +96,6 @@ public class DeltaFinder {
       }
     }
 
-
     // Step 2: Additions
     for (String newKey : newFields.keySet()) {
       if (!oldFields.containsKey(newKey) && !matchedNewKeys.contains(newKey)) {
@@ -203,7 +202,6 @@ public class DeltaFinder {
     }
 
   }
-
 
   private boolean isSpecialRename(Map<String, FieldSchemaArtifact> oldFields,
                                   Map<String, FieldSchemaArtifact> newFields,
@@ -538,10 +536,6 @@ public class DeltaFinder {
         changes.add("ontologies changed");
         destructive |= !newOffersAnyTerm && (oldOffersAnyTerm || !newOntologies.containsAll(oldOntologies));
       }
-      if (!Objects.equals(oldTermVC.valueSets(), newTermVC.valueSets())) {
-        changes.add("valueSets changed");
-        destructive |= !newOffersAnyTerm && (oldOffersAnyTerm || !newTermVC.valueSets().containsAll(oldTermVC.valueSets()));
-      }
       if (!Objects.equals(oldTermVC.classes(), newTermVC.classes())) {
         changes.add("classes changed");
         destructive |= !newOffersAnyTerm && (oldOffersAnyTerm || !newTermVC.classes().containsAll(oldTermVC.classes()));
@@ -552,7 +546,7 @@ public class DeltaFinder {
       }
       if (!Objects.equals(oldTermVC.actions(), newTermVC.actions())) {
         changes.add("actions changed");
-        // A new deletion takes a term out of a value set
+        // A new deletion takes a term out of the allowed terms
         destructive |= newTermVC.actions().stream().anyMatch(action ->
             action.action() == ValueConstraintsActionType.DELETE && !oldTermVC.actions().contains(action));
       }
@@ -639,11 +633,9 @@ public class DeltaFinder {
   }
 
   private static boolean offersAnyTerm(ControlledTermValueConstraints constraints) {
-    return constraints.ontologies().isEmpty() && constraints.valueSets().isEmpty()
+    return constraints.ontologies().isEmpty()
         && constraints.classes().isEmpty() && constraints.branches().isEmpty();
   }
-
-
 
   /** The child under a key the comparison took from the map's own key set. */
   private static <T> T present(Map<String, T> children, String key) {

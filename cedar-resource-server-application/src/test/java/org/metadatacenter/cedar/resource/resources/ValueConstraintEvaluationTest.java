@@ -331,10 +331,9 @@ class ValueConstraintEvaluationTest {
 
   private static String classOperand(String code, String label) {
     return """
-          - type: class
+          - type: term
             sourceAcronym: CL
             termIri: http://purl.obolibrary.org/obo/CL_%s
-            termType: class
             termLabel: %s
         """.formatted(code, label);
   }

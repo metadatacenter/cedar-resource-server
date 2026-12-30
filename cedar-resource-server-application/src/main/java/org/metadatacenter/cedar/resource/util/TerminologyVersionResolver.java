@@ -110,16 +110,6 @@ public class TerminologyVersionResolver implements ControlledTermVersionFreezer.
         + sourceSystemParam(sourceSystem));
   }
 
-  @Override
-  public Optional<VersionSpec> currentVersionByValueSetCollection(String vsCollection) {
-    return get("versions/current?collection=" + enc(vsCollection));
-  }
-
-  @Override
-  public Optional<VersionSpec> currentVersionByValueSetCollection(String sourceSystem, String vsCollection) {
-    return get("versions/current?collection=" + enc(vsCollection) + sourceSystemParam(sourceSystem));
-  }
-
   /**
    * Check a pre-existing pin by content identity, including historical releases. The resolver
    * lives for one publication. A missing catalogue or a malformed response proves nothing.
