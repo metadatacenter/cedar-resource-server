@@ -907,7 +907,8 @@ public class CommandVersionResource extends AbstractResourceServerResource {
 
       JsonArtifactReader reader = new JsonArtifactReader();
       TemplateSchemaArtifact oldModelArtifact = reader.readTemplateSchemaArtifact(oldTemplateObjectNode);
-      TemplateSchemaArtifact newModelArtifact = reader.readTemplateSchemaArtifact(newTemplateObjectNode);
+      TemplateSchemaArtifact newModelArtifact =
+          JsonArtifactReader.forAuthoring().readTemplateSchemaArtifact(newTemplateObjectNode);
 
       DeltaFinder finder = new DeltaFinder();
       Delta delta = finder.findDelta(oldModelArtifact, newModelArtifact);
@@ -1443,7 +1444,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
           .message(source + " must be the template definition, as a JSON object"));
     }
     try {
-      new JsonArtifactReader().readTemplateSchemaArtifact(submitted.deepCopy());
+      JsonArtifactReader.forAuthoring().readTemplateSchemaArtifact(submitted.deepCopy());
     } catch (RuntimeException e) {
       throw new CedarBadRequestException(new CedarErrorPack()
           .message(source + " is not a template the artifact library can read: " + e.getMessage()));

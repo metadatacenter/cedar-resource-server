@@ -405,18 +405,20 @@ public class CommandVersionResourceTest {
    */
   @Test
   public void aChangedDefinitionCannotReplaceATemplateThatHasInstances() throws Exception {
+    URI diagnosisUri = URI.create("https://schema.metadatacenter.org/properties/diagnosis");
+    URI notesUri = URI.create("https://schema.metadatacenter.org/properties/notes");
     scriptedDocument = new JsonArtifactRenderer().renderTemplateSchemaArtifact(TemplateSchemaArtifact.builder()
         .withJsonLdId(URI.create(templateId.getId()))
         .withName("Version check fixture")
         .withVersion(Version.fromString("1.2.3"))
-        .withFieldSchema(TextField.builder().withName("Diagnosis").build())
-        .withFieldSchema(TextField.builder().withName("Notes").build())
+        .withFieldSchema(TextField.builder().withName("Diagnosis").withPropertyUri(diagnosisUri).build())
+        .withFieldSchema(TextField.builder().withName("Notes").withPropertyUri(notesUri).build())
         .build());
     ObjectNode withoutNotes = new JsonArtifactRenderer().renderTemplateSchemaArtifact(TemplateSchemaArtifact.builder()
         .withJsonLdId(URI.create(templateId.getId()))
         .withName("Version check fixture")
         .withVersion(Version.fromString("9.9.9"))
-        .withFieldSchema(TextField.builder().withName("Diagnosis").build())
+        .withFieldSchema(TextField.builder().withName("Diagnosis").withPropertyUri(diagnosisUri).build())
         .build());
     int sent = SENT_REQUESTS.size();
 

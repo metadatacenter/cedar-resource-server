@@ -269,7 +269,7 @@ final class SchemaBindingWrite implements ValueConstraintResolver {
   }
 
   private static SchemaArtifact read(CedarResourceType kind, ObjectNode node) {
-    JsonArtifactReader reader = new JsonArtifactReader();
+    JsonArtifactReader reader = JsonArtifactReader.forAuthoring();
     return switch (kind) {
       case FIELD -> reader.readFieldSchemaArtifact(node);
       case ELEMENT -> reader.readElementSchemaArtifact(node);

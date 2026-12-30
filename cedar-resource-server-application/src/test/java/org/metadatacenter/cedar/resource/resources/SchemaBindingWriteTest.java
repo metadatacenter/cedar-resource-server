@@ -155,7 +155,7 @@ class SchemaBindingWriteTest {
 
   @Test
   void newAccessIsDecidedPerOccurrenceBeforeCollectingTheIds() {
-    var reader = new JsonArtifactReader();
+    var reader = JsonArtifactReader.forAuthoring();
     var prior = reader.readTemplateSchemaArtifact(json(write().prepare(TEMPLATE, nested(""), true, true, null)));
     assertEquals(Set.of(), SchemaBindingWrite.newBindingUses(prior, prior));
     for (String added : List.of(ID, SECOND)) {
@@ -169,7 +169,7 @@ class SchemaBindingWriteTest {
 
   @Test
   void anUnrecognizedBindingPathRequiresAccessToEverySource() {
-    var reader = new JsonArtifactReader();
+    var reader = JsonArtifactReader.forAuthoring();
     var prior = reader.readTemplateSchemaArtifact(json(write().prepare(TEMPLATE, nested(""), true, true, null)));
     var writer = new SchemaBindingWrite(SchemaBindingWriteTest::definition);
     var request = reader.readTemplateSchemaArtifact(json(writer.prepare(TEMPLATE,

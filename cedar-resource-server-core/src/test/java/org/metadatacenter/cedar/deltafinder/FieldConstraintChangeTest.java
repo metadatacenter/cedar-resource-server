@@ -594,7 +594,7 @@ public class FieldConstraintChangeTest {
       if (child instanceof FieldSchemaArtifact field) builder.withFieldSchema(field);
     }
     TemplateSchemaArtifact template = builder.build();
-    return new JsonArtifactReader().readTemplateSchemaArtifact(
+    return JsonArtifactReader.forAuthoring().readTemplateSchemaArtifact(
         new JsonArtifactRenderer().renderTemplateSchemaArtifact(template));
   }
 }
