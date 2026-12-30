@@ -1381,23 +1381,55 @@ components:
       type: object
       description: |
         Whether a stored template can be replaced by the submitted one, and what replacing it would
-        cost. A template with no instances answers `canBeUpdated` alone. For every other template
-        the changes between the two documents are counted and the versions are reported.
+        cost. A template with no instances answers `canBeUpdated` and the instance counts. For every
+        other template the changes between the two documents are counted and the versions are reported.
       required:
         - canBeUpdated
+        - numberOfInstances
+        - numberOfReadableInstances
+        - numberOfHiddenInstances
       properties:
         canBeUpdated:
           type: boolean
+          description: |
+            Whether `PUT /templates/{id}` would save the submitted template without
+            `allow_breaking_update`, as far as its instances are concerned.
         destructiveChanges:
           type: integer
           format: int32
-          description: Changes that would invalidate existing instances.
+          description: Changes to the template that would invalidate existing instances.
         nonDestructiveChanges:
           type: integer
           format: int32
         numberOfInstances:
           type: integer
           format: int64
+          description: Every instance of the template, including those the caller cannot read.
+        numberOfReadableInstances:
+          type: integer
+          format: int64
+          description: The instances the caller can read.
+        numberOfHiddenInstances:
+          type: integer
+          format: int64
+          description: The instances the caller cannot read. Nothing but their number is reported.
+        storedSchemaChanges:
+          type: boolean
+          description: |
+            Whether saving would change the JSON Schema that instances are validated against. A save can
+            rewrite an older schema shape without any change to the template it describes.
+        invalidatedInstances:
+          type: integer
+          format: int64
+          description: |
+            Instances that are valid now and would not be once the schema was rewritten. Reported only
+            when the stored schema changes and the template it describes does not.
+        unverifiedInstances:
+          type: integer
+          format: int64
+          description: |
+            Instances that could not be validated against the rewritten schema, or that were too many to
+            validate in one request. Reported with `invalidatedInstances`.
         oldVersion:
           type: string
           description: The stored template's version.

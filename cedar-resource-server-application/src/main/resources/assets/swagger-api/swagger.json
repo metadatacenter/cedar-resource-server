@@ -11463,7 +11463,7 @@
     },
     "/template-update-checks/{id}" : {
       "post" : {
-        "description" : "Check whether an existing template can be updated with the supplied template definition. The destructive and non-destructive changes between the stored template and the supplied template are computed, and the number of affected instances is reported.",
+        "description" : "Check whether an existing template can be updated with the supplied template definition. The destructive and non-destructive changes between the stored template and the supplied template are computed, and every instance of the template is counted, including those the caller cannot read. A save can also rewrite an older JSON Schema shape without changing the template it describes. In that case the instances are validated against both schemas, and the template can be updated only if each of them stays valid. PUT /templates/{id} applies the same rule.",
         "operationId" : "checkUpdateTemplate",
         "parameters" : [ {
           "description" : "Template identifier.",
@@ -12164,7 +12164,7 @@
         "tags" : [ "Templates", "OpenView" ]
       },
       "put" : {
-        "description" : "Update a template. The body can be JSON or YAML, selected via the Content-Type header. A YAML body must be the full or minimal form: the compact form is a lossy read-time convenience and is rejected.",
+        "description" : "Update a template. The body can be JSON or YAML, selected via the Content-Type header. A YAML body must be the full or minimal form: the compact form is a lossy read-time convenience and is rejected. An update that changes the schema of a template with instances is refused with 409, even when it only adds to the template. Publish the template and apply the change to a new draft, or set allow_breaking_update. POST /template-update-checks/{id} reports the impact without writing.",
         "operationId" : "updateTemplate",
         "parameters" : [ {
           "$ref" : "#/components/parameters/IfMatchForCreateOrReplace"
@@ -12194,6 +12194,13 @@
           "description" : "Admin only. Replace the artifact with exactly the document supplied: no provenance stamped, no child identifier minted. The artifact must exist and the body must be JSON. A published artifact may be replaced this way, since a verbatim write states the whole document rather than editing it.",
           "in" : "query",
           "name" : "verbatim",
+          "schema" : {
+            "type" : "boolean"
+          }
+        }, {
+          "description" : "Save the update even though it changes the schema of a template that has instances. Stored instances can become invalid. It permits changes to existing fields and elements. Adding, removing or replacing a child of a template with instances is refused regardless.",
+          "in" : "query",
+          "name" : "allow_breaking_update",
           "schema" : {
             "type" : "boolean"
           }
@@ -12341,6 +12348,26 @@
               }
             },
             "description" : "Not found"
+          },
+          "409" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "The template has instances and the update changes the schema they are validated against (templateReferencedInInstances). The parameters count the instances, readable and hidden, and the changes. Nothing was written"
           },
           "412" : {
             "$ref" : "#/components/responses/PreconditionFailed"
@@ -18683,23 +18710,40 @@
       "TemplateUpdateCheck" : {
         "type" : "object",
         "additionalProperties" : false,
-        "description" : "Whether a stored template can be replaced by the submitted one, and what replacing it would\ncost. A template with no instances answers `canBeUpdated` alone. For every other template\nthe changes between the two documents are counted and the versions are reported.\n",
+        "description" : "Whether a stored template can be replaced by the submitted one, and what replacing it would\ncost. A template with no instances answers `canBeUpdated` and the instance counts. For every\nother template the changes between the two documents are counted and the versions are reported.\n",
         "properties" : {
           "canBeUpdated" : {
-            "type" : "boolean"
+            "type" : "boolean",
+            "description" : "Whether `PUT /templates/{id}` would save the submitted template without\n`allow_breaking_update`, as far as its instances are concerned.\n"
           },
           "destructiveChanges" : {
             "type" : "integer",
             "format" : "int32",
-            "description" : "Changes that would invalidate existing instances."
+            "description" : "Changes to the template that would invalidate existing instances."
+          },
+          "invalidatedInstances" : {
+            "type" : "integer",
+            "format" : "int64",
+            "description" : "Instances that are valid now and would not be once the schema was rewritten. Reported only\nwhen the stored schema changes and the template it describes does not.\n"
           },
           "nonDestructiveChanges" : {
             "type" : "integer",
             "format" : "int32"
           },
+          "numberOfHiddenInstances" : {
+            "type" : "integer",
+            "format" : "int64",
+            "description" : "The instances the caller cannot read. Nothing but their number is reported."
+          },
           "numberOfInstances" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "description" : "Every instance of the template, including those the caller cannot read."
+          },
+          "numberOfReadableInstances" : {
+            "type" : "integer",
+            "format" : "int64",
+            "description" : "The instances the caller can read."
           },
           "oldVersion" : {
             "type" : "string",
@@ -18712,9 +18756,18 @@
           "schema:name" : {
             "type" : "string",
             "description" : "The stored template's name."
+          },
+          "storedSchemaChanges" : {
+            "type" : "boolean",
+            "description" : "Whether saving would change the JSON Schema that instances are validated against. A save can\nrewrite an older schema shape without any change to the template it describes.\n"
+          },
+          "unverifiedInstances" : {
+            "type" : "integer",
+            "format" : "int64",
+            "description" : "Instances that could not be validated against the rewritten schema, or that were too many to\nvalidate in one request. Reported with `invalidatedInstances`.\n"
           }
         },
-        "required" : [ "canBeUpdated" ]
+        "required" : [ "canBeUpdated", "numberOfHiddenInstances", "numberOfInstances", "numberOfReadableInstances" ]
       },
       "TermVerification" : {
         "type" : "object",

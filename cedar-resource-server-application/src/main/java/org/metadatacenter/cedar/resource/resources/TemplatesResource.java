@@ -56,6 +56,7 @@ import static org.metadatacenter.constant.CedarPathParameters.PP_ID;
 import static org.metadatacenter.constant.CedarQueryParameters.QP_VERBATIM;
 import static org.metadatacenter.constant.CedarQueryParameters.QP_FOLDER_ID;
 import static org.metadatacenter.rest.assertion.GenericAssertions.LoggedIn;
+import static org.metadatacenter.util.http.TemplateUpdateQuery.ALLOW_BREAKING_UPDATE;
 
 @Path("/templates")
 @Produces(MediaType.APPLICATION_JSON)
@@ -214,7 +215,10 @@ public class TemplatesResource extends AbstractResourceServerResource {
   @Consumes({MediaType.APPLICATION_JSON, HttpConstants.CONTENT_TYPE_APPLICATION_YAML, "application/yaml"})
   @Operation(summary = "Update a template", description = "Update a template. The body can be JSON or YAML, selected via "
       + "the Content-Type header. A YAML body must be the full or minimal form: the compact form is "
-      + "a lossy read-time convenience and is rejected.",
+      + "a lossy read-time convenience and is rejected. An update that changes the schema of a template with "
+      + "instances is refused with 409, even when it only adds to the template. Publish the template and apply "
+      + "the change to a new draft, or set allow_breaking_update. POST /template-update-checks/{id} reports the "
+      + "impact without writing.",
       parameters = @Parameter(ref = "#/components/parameters/IfMatchForCreateOrReplace"))
   @RequestBody(description = "The template to be updated", required = true, content = @Content(schema = @Schema(implementation = SchemaArtifactDocument.class)))
   @ApiResponses({
@@ -228,6 +232,10 @@ public class TemplatesResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
       @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Forbidden"),
       @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Not found"),
+      @ApiResponse(responseCode = "409", content = @Content(schema = @Schema(implementation = CedarError.class)),
+          description = "The template has instances and the update changes the schema they are validated against "
+              + "(templateReferencedInInstances). The parameters count the instances, readable and hidden, and "
+              + "the changes. Nothing was written"),
       @ApiResponse(responseCode = "412", ref = "#/components/responses/PreconditionFailed"),
       @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
       @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
@@ -240,6 +248,8 @@ public class TemplatesResource extends AbstractResourceServerResource {
       @QueryParam(QP_COMPACT) Optional<Boolean> compactParam,
       @Parameter(description = "Admin only. Replace the artifact with exactly the document supplied: no provenance stamped, no child identifier minted. The artifact must exist and the body must be JSON. A published artifact may be replaced this way, since a verbatim write states the whole document rather than editing it.")
       @QueryParam(QP_VERBATIM) Optional<Boolean> verbatimParam,
+      @Parameter(description = "Save the update even though it changes the schema of a template that has instances. Stored instances can become invalid. It permits changes to existing fields and elements. Adding, removing or replacing a child of a template with instances is refused regardless.")
+      @QueryParam(ALLOW_BREAKING_UPDATE) Optional<Boolean> allowBreakingUpdateParam,
       @Parameter(hidden = true) String requestBody) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
@@ -253,7 +263,8 @@ public class TemplatesResource extends AbstractResourceServerResource {
     }
     rejectYamlVerbatimWrite(verbatim);
     String content = schemaRequestBody(requestBody, CedarResourceType.TEMPLATE);
-    Response artifactResponse = executeResourceCreateOrUpdateViaPut(c, CedarResourceType.TEMPLATE, tid, folderId, content, verbatim);
+    Response artifactResponse = executeResourceCreateOrUpdateViaPut(c, CedarResourceType.TEMPLATE, tid, folderId, content, verbatim,
+        c.getIfMatchHeader(), allowBreakingUpdateParam.orElse(false));
     return negotiateArtifactResponse(artifactResponse, CedarResourceType.TEMPLATE);
   }
 

@@ -843,7 +843,8 @@ public class PublishCreateDraftTemplateTest {
   private static void handleArtifactRequest(HttpExchange exchange) throws IOException {
     byte[] requestBody = exchange.getRequestBody().readAllBytes();
     String method = exchange.getRequestMethod();
-    String path = exchange.getRequestURI().getPath();
+    // A template edit that must find no instances is written through a route of its own, which stores it alike.
+    String path = exchange.getRequestURI().getPath().replaceFirst("/inclusion$", "");
     boolean judgement = path.endsWith("/replacement-judgement");
     if (judgement) path = path.substring(0, path.length() - "/replacement-judgement".length());
     String artifactId = path.contains("/templates/")

@@ -3,6 +3,10 @@ package org.metadatacenter.cedar.resource.resources;
 import static org.metadatacenter.rest.assertion.GenericAssertions.LoggedIn;
 import static org.metadatacenter.model.ModelNodeNames.*;
 import jakarta.ws.rs.POST;
+import org.metadatacenter.rest.context.CedarRequestContextFactory;
+import org.metadatacenter.id.CedarTemplateId;
+import org.metadatacenter.cedar.deltafinder.TemplateUpdateComparison;
+import org.metadatacenter.artifacts.model.reader.JsonArtifactReader;
 import org.metadatacenter.server.VersionedResourcePermissions;
 import org.metadatacenter.server.VersionedResource;
 import org.metadatacenter.server.SiblingNameConflictException;
@@ -1239,6 +1243,14 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
   protected Response executeResourceCreateOrUpdateViaPut(CedarRequestContext context, CedarResourceType resourceType,
                                                           CedarArtifactId id, Optional<String> folderId, String content,
                                                           boolean verbatim, @Nullable String expectedEtag) throws CedarException {
+    return executeResourceCreateOrUpdateViaPut(context, resourceType, id, folderId, content, verbatim, expectedEtag, false);
+  }
+
+  /** As above. {@code allowBreakingUpdate} saves a template edit that its instances would otherwise prevent. */
+  protected Response executeResourceCreateOrUpdateViaPut(CedarRequestContext context, CedarResourceType resourceType,
+                                                          CedarArtifactId id, Optional<String> folderId, String content,
+                                                          boolean verbatim, @Nullable String expectedEtag,
+                                                          boolean allowBreakingUpdate) throws CedarException {
     if (uriInfo != null && (resourceType == CedarResourceType.VALUE_CONSTRAINT || SchemaBindingWrite.schema(resourceType))) {
       Response refusal = ValueConstraintCopy.callerParameterRefusal(uriInfo.getQueryParameters(), resourceType.getValue());
       if (refusal != null) return refusal;
@@ -1261,7 +1273,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       }
       userMustHaveCapabilityOnArtifact(context, id, ResourceCapability.UPDATE_RESOURCE);
       return executeResourceUpdateOnArtifactServerAndGraphDb(context, resourceType, id, content, verbatim,
-          expectedEtag);
+          expectedEtag, allowBreakingUpdate);
     } else {
       CedarPermission createPermission = CedarPermission.getCreateForArtifactType(resourceType);
       if (createPermission == null) {
@@ -1344,6 +1356,16 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
                                                                        CedarResourceType resourceType,
                                                                        CedarArtifactId id, String content,
                                                                        boolean verbatim, @Nullable String expectedEtag)
+      throws CedarException {
+    return executeResourceUpdateOnArtifactServerAndGraphDb(context, resourceType, id, content, verbatim, expectedEtag,
+        false);
+  }
+
+  protected Response executeResourceUpdateOnArtifactServerAndGraphDb(CedarRequestContext context,
+                                                                       CedarResourceType resourceType,
+                                                                       CedarArtifactId id, String content,
+                                                                       boolean verbatim, @Nullable String expectedEtag,
+                                                                       boolean allowBreakingUpdate)
       throws CedarException {
     FolderServiceSession folderSession = dataServices.getFolderServiceSession(context);
     FolderServerArtifact folderServerOldResource = folderSession.findArtifactById(id);
@@ -1467,10 +1489,62 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     AtomicReference<Undo> undo = new AtomicReference<>();
     try {
       return describeUndo(updateArtifactThenGraph(context, resourceType, id, content, verbatim, expectedEtag,
-          folderSession, folderServerOldResource, undo, detachBindings), undo.get());
+          folderSession, folderServerOldResource, undo, detachBindings, allowBreakingUpdate), undo.get());
     } catch (CedarException e) {
       throw describeUndo(e, undo.get());
     }
+  }
+
+  /**
+   * How an edit of a template may be written.
+   *
+   * @param refusal            the answer when the template's instances prevent the edit, or null
+   * @param requireNoInstances whether the artifact server must refuse the edit if any instance references the template
+   * @param etag               the revision the write must replace
+   */
+  private record TemplateUpdateGuard(@Nullable Response refusal, boolean requireNoInstances, @Nullable String etag) {
+  }
+
+  /**
+   * Judges an edit of a template against its instances before it is written. The artifact server enforces what this
+   * request cannot: that a template with no instances still has none when it is written, and an edit of a document
+   * this server could not compare. It checks both together with the write.
+   */
+  private TemplateUpdateGuard templateUpdateGuard(CedarTemplateId templateId, ArtifactPreImage preImage, String content,
+                                                  @Nullable String expectedEtag, FolderServiceSession folderSession) {
+    String storedContent = preImage.content();
+    JsonNode stored = storedContent == null ? MissingNode.getInstance() : readTreeOrMissing(storedContent);
+    JsonNode proposed = readTreeOrMissing(content);
+    String etag = preImage.etag();
+    // The write itself answers a stale precondition or a body that is not an object.
+    if (!(stored instanceof ObjectNode before) || !(proposed instanceof ObjectNode after) || etag == null
+        || expectedEtag == null || RevisionPreconditionParser.parse(etag).revisions().stream()
+            .noneMatch(RevisionPreconditionParser.parse(expectedEtag)::matches)) {
+      return new TemplateUpdateGuard(null, true, expectedEtag);
+    }
+    TemplateUpdateComparison comparison;
+    try {
+      comparison = TemplateUpdateComparison.of(new JsonArtifactReader().readTemplateSchemaArtifact(before.deepCopy()),
+          before, after);
+    } catch (RuntimeException unreadable) {
+      // The artifact server validates the body first, and says what is wrong with one that is not a template.
+      return new TemplateUpdateGuard(null, !TemplateUpdateComparison.sameDefinition(before, after), etag);
+    }
+    if (comparison.unchanged()) {
+      return new TemplateUpdateGuard(null, false, etag);
+    }
+    TemplateUpdateImpact.Dependents dependents = TemplateUpdateImpact.Dependents.of(folderSession, templateId);
+    if (dependents.total() == 0) {
+      return new TemplateUpdateGuard(null, true, etag);
+    }
+    TemplateUpdateImpact impact = TemplateUpdateImpact.assess(dependents, comparison, before, after, templateId,
+        instanceSource());
+    return new TemplateUpdateGuard(impact.canBeUpdated() ? null : impact.refusal(templateId), false, etag);
+  }
+
+  protected final TemplateUpdateImpact.InstanceSource instanceSource() {
+    CedarRequestContext service = CedarRequestContextFactory.fromAdminUser(cedarConfig, dataServices.getNeoUserService());
+    return new TemplateUpdateImpact.InstanceSource(cedarConfig, service, dataServices.getFolderServiceSession(service));
   }
 
   /**
@@ -1482,7 +1556,8 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
                                            CedarArtifactId id, String content, boolean verbatim,
                                            @Nullable String expectedEtag, FolderServiceSession folderSession,
                                            FolderServerArtifact folderServerOldResource,
-                                           AtomicReference<Undo> undo, boolean detachBindings) throws CedarException {
+                                           AtomicReference<Undo> undo, boolean detachBindings,
+                                           boolean allowBreakingUpdate) throws CedarException {
     boolean artifactUpdated = false;
     boolean graphUpdated = false;
     boolean supersededWrite = false;
@@ -1529,11 +1604,23 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
       // Even a wildcard client precondition must not overwrite a link repair or publication
       // that lands after this request read the document used for its lifecycle check.
       if (resourceType.isVersioned() && "*".equals(expectedEtag)) expectedEtag = artifactPreImage.etag();
+      // A verbatim write is an administrator's repair of the stored document, under a permission of its own.
+      if (id instanceof CedarTemplateId templateId && !verbatim && !allowBreakingUpdate) {
+        TemplateUpdateGuard guard = templateUpdateGuard(templateId, artifactPreImage, content, expectedEtag, folderSession);
+        if (guard.refusal() != null) return guard.refusal();
+        if (guard.requireNoInstances()) url += "/inclusion";
+        expectedEtag = guard.etag();
+      }
       ClassicHttpResponse templateProxyResponse = new ArtifactServiceClient(cedarConfig).put(bindingTarget(url, resourceType, content, detachBindings), context, content, expectedEtag);
       ProxyUtil.proxyResponseHeaders(templateProxyResponse, response);
       int statusCode = templateProxyResponse.getCode();
       if (statusCode != HttpConstants.CREATED && statusCode != HttpConstants.OK) {
         String templateProxyResponseContent = EntityUtils.toString(templateProxyResponse.getEntity(), StandardCharsets.UTF_8);
+        if (id instanceof CedarTemplateId templateId && !verbatim
+            && ArtifactServerRefusal.refusesForInstances(statusCode, templateProxyResponseContent)) {
+          return new TemplateUpdateImpact(TemplateUpdateImpact.Dependents.of(folderSession, templateId), null, null)
+              .refusalByArtifactServer(templateId, allowBreakingUpdate);
+        }
         return CedarResponse.status(statusCode).entity(templateProxyResponseContent).build();
       }
       artifactUpdated = true;

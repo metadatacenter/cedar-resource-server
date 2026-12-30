@@ -29,9 +29,7 @@ import org.metadatacenter.cedar.resource.util.TerminologyVersionResolver;
 import org.metadatacenter.bridge.CedarDataServices;
 import org.metadatacenter.bridge.PathInfoBuilder;
 import org.metadatacenter.cedar.resource.artifact.ArtifactServerUtil;
-import org.metadatacenter.cedar.deltafinder.Delta;
-import org.metadatacenter.cedar.deltafinder.DeltaFinder;
-import org.metadatacenter.cedar.deltafinder.change.Change;
+import org.metadatacenter.cedar.deltafinder.TemplateUpdateComparison;
 import org.metadatacenter.config.CedarConfig;
 import org.metadatacenter.error.CedarErrorKey;
 import org.metadatacenter.error.CedarErrorPack;
@@ -1154,7 +1152,10 @@ public class CommandVersionResource extends AbstractResourceServerResource {
   @Path("/template-update-checks/{id}")
   @Operation(summary = "Check whether a template can be updated", description = "Check whether an existing template can be updated with the supplied template definition. The "
           + "destructive and non-destructive changes between the stored template and the supplied template are "
-          + "computed, and the number of affected instances is reported.", tags = {"Command", "Versioning"})
+          + "computed, and every instance of the template is counted, including those the caller cannot read. "
+          + "A save can also rewrite an older JSON Schema shape without changing the template it describes. In "
+          + "that case the instances are validated against both schemas, and the template can be updated only "
+          + "if each of them stays valid. PUT /templates/{id} applies the same rule.", tags = {"Command", "Versioning"})
   @RequestBody(description = "The template definition the stored template would be replaced by", required = true,
       content = @Content(schema = @Schema(implementation = SchemaArtifactDocument.class)))
   @ApiResponses({
@@ -1182,11 +1183,10 @@ public class CommandVersionResource extends AbstractResourceServerResource {
     ObjectNode newTemplateObjectNode = submittedTemplate(c.request().getRequestBody().asJson(), "The request body");
     Map<String, Object> resp = new HashMap<>();
 
-    FolderServiceSession folderSession = dataServices.getFolderServiceSession(c);
-    long instanceCount = folderSession.getNumberOfInstances(CedarTemplateId.build(id));
-    resp.put("numberOfInstances", instanceCount);
-
-    if (instanceCount == 0) {
+    TemplateUpdateImpact.Dependents dependents =
+        TemplateUpdateImpact.Dependents.of(dataServices.getFolderServiceSession(c), tid);
+    if (dependents.total() == 0) {
+      dependents.describe(resp);
       resp.put("canBeUpdated", true);
       return Response.ok().entity(resp).build();
     }
@@ -1203,20 +1203,13 @@ public class CommandVersionResource extends AbstractResourceServerResource {
         throw new IllegalArgumentException("The stored template is not a JSON object");
       }
 
-      JsonArtifactReader reader = new JsonArtifactReader();
-      TemplateSchemaArtifact oldModelArtifact = reader.readTemplateSchemaArtifact(oldTemplateObjectNode);
-      TemplateSchemaArtifact newModelArtifact =
-          JsonArtifactReader.forAuthoring().readTemplateSchemaArtifact(newTemplateObjectNode);
-
-      DeltaFinder finder = new DeltaFinder();
-      Delta delta = finder.findDelta(oldModelArtifact, newModelArtifact);
-
-      List<Change> destructive = delta.getDestructiveChanges();
-      List<Change> nonDestructive = delta.getNonDestructiveChanges();
-      resp.put("destructiveChanges", destructive.size());
-      resp.put("nonDestructiveChanges", nonDestructive.size());
-      resp.put("canBeUpdated", destructive.isEmpty() && nonDestructive.isEmpty());
-      resp.put("numberOfInstances", instanceCount);
+      TemplateSchemaArtifact oldModelArtifact =
+          new JsonArtifactReader().readTemplateSchemaArtifact(oldTemplateObjectNode.deepCopy());
+      TemplateUpdateImpact impact = TemplateUpdateImpact.assess(dependents,
+          TemplateUpdateComparison.of(oldModelArtifact, oldTemplateObjectNode, newTemplateObjectNode),
+          oldTemplateObjectNode, newTemplateObjectNode, tid, instanceSource());
+      resp.putAll(impact.describe());
+      resp.put("canBeUpdated", impact.canBeUpdated());
 
       // The version this call reports as "old", and the next version it predicts, both come from the
       // stored template. Reading them off the submitted body instead made the prediction a function

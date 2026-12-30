@@ -939,7 +939,7 @@ public class CommandFileSystemResourceTest {
 
   /** The stub's answer for an identity a case chose, or false when the request names no such identity. */
   private static boolean answeredAtAChosenIdentity(HttpExchange exchange) throws IOException {
-    String path = exchange.getRequestURI().getPath();
+    String path = artifactPath(exchange);
     if (!path.startsWith("/templates/")) {
       return false;
     }
@@ -1099,9 +1099,17 @@ public class CommandFileSystemResourceTest {
     exchange.close();
   }
 
+  /**
+   * The path of the artifact a request is about. A template edit that must find no instances is written through
+   * a route of its own, which stores it alike.
+   */
+  private static String artifactPath(HttpExchange exchange) {
+    return exchange.getRequestURI().getPath().replaceFirst("/inclusion$", "");
+  }
+
   /** The artifact a request to the stub names, or null when its path names none. */
   private static String artifactIdIn(HttpExchange exchange) {
-    String path = exchange.getRequestURI().getPath();
+    String path = artifactPath(exchange);
     for (CedarResourceType type : List.of(CedarResourceType.TEMPLATE, CedarResourceType.ELEMENT,
         CedarResourceType.FIELD, CedarResourceType.INSTANCE)) {
       String collection = "/" + type.getPrefix() + "/";
