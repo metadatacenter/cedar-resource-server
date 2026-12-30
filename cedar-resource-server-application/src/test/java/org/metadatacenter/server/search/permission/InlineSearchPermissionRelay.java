@@ -30,12 +30,14 @@ public final class InlineSearchPermissionRelay implements AutoCloseable {
                                                          IndexUtils indexUtils, NodeSearchingService searching,
                                                          NodeIndexingService indexing) {
     CedarDataServices services = CedarDataServices.getInstance();
-    return new InlineSearchPermissionRelay(cedarConfig, new SearchPermissionExecutorService(indexUtils, searching,
+    Neo4jSearchPermissionOutbox outbox = new Neo4jSearchPermissionOutbox(cedarConfig);
+    return new InlineSearchPermissionRelay(cedarConfig, outbox, new SearchPermissionExecutorService(indexUtils, searching,
         indexing, services.getFolderServiceSession(context), services.getResourcePermissionServiceSession(context),
-        services.getCategoryServiceSession(context), context));
+        services.getCategoryServiceSession(context), context, outbox));
   }
 
-  private InlineSearchPermissionRelay(CedarConfig cedarConfig, SearchPermissionExecutorService executor) {
+  private InlineSearchPermissionRelay(CedarConfig cedarConfig, Neo4jSearchPermissionOutbox outbox,
+                                      SearchPermissionExecutorService executor) {
     this.executor = executor;
     PermissionQueueService projectInline = new PermissionQueueService(cedarConfig.getCacheConfig().getPersistent()) {
       @Override
@@ -48,7 +50,7 @@ public final class InlineSearchPermissionRelay implements AutoCloseable {
         }
       }
     };
-    enqueueService = new SearchPermissionEnqueueService(projectInline, new Neo4jSearchPermissionOutbox(cedarConfig));
+    enqueueService = new SearchPermissionEnqueueService(projectInline, outbox);
   }
 
   /** The service to inject where the server expects one; it records events and relays nothing itself. */
