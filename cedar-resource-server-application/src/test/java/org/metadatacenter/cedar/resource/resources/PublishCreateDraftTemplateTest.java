@@ -489,7 +489,8 @@ public class PublishCreateDraftTemplateTest {
         .withName("Template whose draft was put back")
         .withVersion(Version.fromString(SOURCE_VERSION))
         .withStatus(Status.DRAFT)
-        .withFieldSchema(TextField.builder().withName("Notes").build())
+        .withFieldSchema(TextField.builder().withName("Notes")
+            .withPropertyUri(URI.create("https://schema.metadatacenter.org/properties/notes")).build())
         .build());
     withAField.put(ModelNodeNames.JSON_LD_ID, sourceId.getId());
     ARTIFACTS.put(sourceId.getId(), withAField);

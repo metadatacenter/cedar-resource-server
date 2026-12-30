@@ -648,6 +648,7 @@ public class RepresentationMatrixTest {
       CREATED.set(created.deepCopy());
       String mintedId = cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(kind);
       created.put(ModelNodeNames.JSON_LD_ID, mintedId);
+      cedarConfig.getLinkedDataUtil().addChildPropertyIris(created, kind);
       DOCUMENTS.put(mintedId, created);
       REVISIONS.put(mintedId, NEXT_REVISION.getAndIncrement());
       WRITES.add(method + " " + path);
@@ -658,6 +659,7 @@ public class RepresentationMatrixTest {
       // A PUT to an identifier nothing is stored at creates there, as the artifact server's does.
       boolean creates = !DOCUMENTS.containsKey(artifactId);
       ObjectNode replacement = (ObjectNode) JsonMapper.STRICT_MAPPER.readTree(requestBody);
+      cedarConfig.getLinkedDataUtil().addChildPropertyIris(replacement, kind);
       DOCUMENTS.put(artifactId, replacement);
       REVISIONS.put(artifactId, NEXT_REVISION.getAndIncrement());
       WRITES.add(method + " " + path);
