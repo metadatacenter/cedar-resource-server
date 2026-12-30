@@ -709,23 +709,8 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     String storedId = artifactId.orElse(null);
     boolean registered = false;
     try {
-      String url;
-      ClassicHttpResponse templateProxyResponse;
-      try {
-        if (artifactId.isEmpty()) {
-          // Create by POST, empty @id
-          url = microserviceUrlUtil.getArtifact().getResourceType(resourceType);
-          templateProxyResponse = new ArtifactServiceClient(cedarConfig).post(bindingTarget(url, resourceType, content), context, content);
-        } else {
-          // Create by PUT, filled @id
-          url = microserviceUrlUtil.getArtifact().getArtifactTypeWithId(resourceType, artifactId.get(), Optional.empty());
-          templateProxyResponse = new ArtifactServiceClient(cedarConfig).put(bindingTarget(url, resourceType, content), context, content);
-        }
-      } catch (ArtifactRequestNotSentException notSent) {
-        // The artifact server never received the create, so it stored nothing for the cleanup to find.
-        artifactCreateCleanupService().notSent(cleanupJob);
-        throw notSent;
-      }
+      ClassicHttpResponse templateProxyResponse = sendCreateToArtifactServer(context, resourceType,
+          artifactId.map(chosen -> CedarArtifactId.build(chosen, resourceType)), content, cleanupJob);
       ProxyUtil.proxyResponseHeaders(templateProxyResponse, response);
 
       int statusCode = templateProxyResponse.getCode();
