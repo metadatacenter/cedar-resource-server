@@ -94,7 +94,9 @@ class SchemaBindingCompositionTest {
   private static String classOperand(String code, String label) {
     return """
           - type: term
-            sourceAcronym: CL
+            vocabulary:
+              acronym: CL
+              system: bioportal
             termIri: http://purl.obolibrary.org/obo/CL_%s
             termLabel: %s
         """.formatted(code, label);
@@ -255,7 +257,9 @@ class SchemaBindingCompositionTest {
           - type: intersection
             of:
               - type: term
-                sourceAcronym: CL
+                vocabulary:
+                  acronym: CL
+                  system: bioportal
                 termIri: http://purl.obolibrary.org/obo/CL_0000066
                 termLabel: epithelial cell
               - type: reference
