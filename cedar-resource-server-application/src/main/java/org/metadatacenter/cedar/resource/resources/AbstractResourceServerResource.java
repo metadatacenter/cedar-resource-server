@@ -2526,6 +2526,15 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
   }
 
   /**
+   * The event a change of a folder's openness requires. Whether OpenView serves a resource depends on every folder
+   * above it, so this one projects the folder and everything beneath it, where {@link #folderChangedEvent} projects
+   * the folder alone.
+   */
+  protected static GraphWrite folderOpenStateChangedEvent(CedarFolderId id) {
+    return searchPermissionEnqueueService().permissionsChangedEvent(id, true);
+  }
+
+  /**
    * Writes a folder's search document out at once, so the folder can be found when the request is
    * answered. The change is already committed with its {@link #folderChangedEvent}, which does the same
    * work, so a failure here does not fail the request.
@@ -2614,8 +2623,8 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     FolderServiceSession folderSession = dataServices.getFolderServiceSession(c);
     try {
       VersionedResource<FolderServerFolder> updated = open
-          ? folderSession.setOpen(folderId, precondition, folderChangedEvent(folderId))
-          : folderSession.setNotOpen(folderId, precondition, folderChangedEvent(folderId));
+          ? folderSession.setOpen(folderId, precondition, folderOpenStateChangedEvent(folderId))
+          : folderSession.setNotOpen(folderId, precondition, folderOpenStateChangedEvent(folderId));
       if (updated == null) {
         return CedarResponse.notFound().id(folderId).errorKey(CedarErrorKey.FOLDER_NOT_FOUND)
             .message("The folder can not be found by id").build();

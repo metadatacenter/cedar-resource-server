@@ -279,18 +279,20 @@ public class TemplatesResourceWriteRejectionTest {
   }
 
   /**
-   * A search by template applies no sharing view, so a request combining the two is refused rather than
-   * answered as though it named no view. The route parses the view for its own use, and the library's query
-   * does the refusing, so the route has to hand the query the view as well.
+   * A search by template returns instances of that template, so selectors and filters incompatible with instances
+   * are refused before reaching OpenSearch.
    */
   @Test
-  public void aSearchByTemplateRefusesASharingView() throws Exception {
-    String query = "?is_based_on=templates%2F00000000-0000-0000-0000-000000000000&sharing=shared-with-me";
-    for (HttpResponse<String> response : List.of(search(query), searchDeep(query))) {
-      Assertions.assertEquals(400, response.statusCode(), response.body());
-      JsonNode error = JsonMapper.STRICT_MAPPER.readTree(response.body());
-      Assertions.assertEquals("BAD_REQUEST", error.path("status").asText(), response.body());
-      Assertions.assertTrue(error.path("message").asText().contains("'sharing=shared-with-me'"), response.body());
+  public void aSearchByTemplateRefusesIncompatibleSelectors() throws Exception {
+    String base = "?is_based_on=templates%2F00000000-0000-0000-0000-000000000000";
+    for (String extra : List.of("&version=latest", "&publication_status=bibo:draft", "&resource_types=template",
+        "&mode=special-folders")) {
+      String query = base + extra;
+      for (HttpResponse<String> response : List.of(search(query), searchDeep(query))) {
+        Assertions.assertEquals(400, response.statusCode(), query + ": " + response.body());
+        JsonNode error = JsonMapper.STRICT_MAPPER.readTree(response.body());
+        Assertions.assertEquals("BAD_REQUEST", error.path("status").asText(), response.body());
+      }
     }
   }
 

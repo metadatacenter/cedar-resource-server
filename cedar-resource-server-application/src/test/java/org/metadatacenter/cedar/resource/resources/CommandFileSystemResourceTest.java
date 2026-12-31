@@ -771,11 +771,15 @@ public class CommandFileSystemResourceTest {
     Assertions.assertEquals(400, misspelled.statusCode(), misspelled.body());
     Assertions.assertTrue(misspelled.body().contains("targetFolderid"), misspelled.body());
 
-    // Moving a folder into itself or into a descendant must be refused with 400 rather than 500.
+    // Moving a folder into itself or into a descendant must be refused with 400 rather than 500,
+    // and must leave no move event in the outbox.
+    int folderEventsBefore = outbox.eventsFor(moveDestinationId.getId()).size();
     String selfMove = "{\"@id\":\"" + moveDestinationId.getId() + "\","
         + "\"targetFolderId\":\"" + moveDestinationId.getId() + "\"}";
     HttpResponse<String> selfResp = postCommand("move-resource-to-folder", selfMove, "*");
     Assertions.assertEquals(400, selfResp.statusCode(), selfResp.body());
+    Assertions.assertEquals(folderEventsBefore, outbox.eventsFor(moveDestinationId.getId()).size(),
+        "a refused folder move must not record an outbox event");
   }
 
   /**

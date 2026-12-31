@@ -3,6 +3,9 @@ package org.metadatacenter.cedar.resource.resources;
 import com.codahale.metrics.annotation.Timed;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.Explode;
+import io.swagger.v3.oas.annotations.enums.ParameterStyle;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
@@ -12,7 +15,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import org.metadatacenter.util.http.CedarError;
 import org.metadatacenter.config.CedarConfig;
 import org.metadatacenter.exception.CedarException;
-
+import org.metadatacenter.util.http.DateRangeQuery;
 import org.metadatacenter.util.http.ModifiedDateQuery;
 
 import jakarta.ws.rs.GET;
@@ -55,6 +58,8 @@ public class SearchDeepResource extends AbstractSearchResource {
   public Response searchDeep(
       @Parameter(description = QUERY_DESCRIPTION)
       @QueryParam(QP_Q) Optional<String> q,
+      @Parameter(description = Q_FIELDS_DESCRIPTION, schema = @Schema(type = "string", example = "name,description"))
+      @QueryParam(QP_Q_FIELDS) List<String> qFieldsParams,
       @Parameter(description = "Artifact id. If passed, only the artifact or folder with the given id will be returned.")
       @QueryParam(QP_ID) Optional<String> id,
       @Parameter(description = "Resource types as comma separated values. The allowed values are: 'folder', 'field', "
@@ -64,28 +69,25 @@ public class SearchDeepResource extends AbstractSearchResource {
           + "templates. The allowed values are: 'latest', 'latest-by-status', 'all'",
           schema = @Schema(type = "string", allowableValues = {"latest", "latest-by-status", "all"}))
       @QueryParam(QP_VERSION) Optional<String> versionParam,
-      @Parameter(description = "Publication status selector. It is only handled for template-fields, template-elements, value constraints "
-          + "and templates. The allowed values are: 'bibo:draft', 'bibo:published', 'all'",
+      @Parameter(description = PUBLICATION_STATUS_DESCRIPTION,
           schema = @Schema(type = "string", allowableValues = {"bibo:draft", "bibo:published", "all"}))
       @QueryParam(QP_PUBLICATION_STATUS) Optional<String> publicationStatusParam,
-      @Parameter(description = "Template identifier. Returns instances of this template revision. Optionally specify both "
-          + "boolean_path and boolean_answer to search indexed answers. This accepts "
-          + "no other selector or filter, so a request that also passes a text query in 'q', 'resource_types', an "
-          + "'id', a 'sharing' view, a 'mode' or a 'category_id' is refused with a 400. So is one that passes a "
-          + "'version' or 'publication_status' other than 'all'.")
+      @Parameter(description = MIN_VERSION_DESCRIPTION, schema = @Schema(type = "string", example = "1.0"))
+      @QueryParam(QP_MIN_VERSION) Optional<String> minVersionParam,
+      @Parameter(description = MAX_VERSION_DESCRIPTION, schema = @Schema(type = "string", example = "1"))
+      @QueryParam(QP_MAX_VERSION) Optional<String> maxVersionParam,
+      @Parameter(description = IS_BASED_ON_DESCRIPTION)
       @QueryParam(QP_IS_BASED_ON) Optional<String> isBasedOnParam,
-      @Parameter(description = "Declared Boolean field as a JSON Pointer, for example /Samples/Frozen. "
-          + "Omit array positions. Requires is_based_on and boolean_answer.")
+      @Parameter(description = BOOLEAN_PATH_DESCRIPTION,
+          style = ParameterStyle.FORM, explode = Explode.TRUE,
+          array = @ArraySchema(minItems = 1, maxItems = 10, schema = @Schema(type = "string")))
       @QueryParam(QP_BOOLEAN_PATH) List<String> booleanPaths,
-      @Parameter(description = "Match an instance once if any occurrence has this Boolean value. Answered requires "
-          + "at least one native Boolean. Unanswered requires a declared field and no native answer. "
-          + "Requires is_based_on and boolean_path. Older records need typed indexing before they can match.",
-          schema = @Schema(type = "string", allowableValues = {"true", "false", "answered", "unanswered"}))
+      @Parameter(description = BOOLEAN_ANSWER_DESCRIPTION,
+          style = ParameterStyle.FORM, explode = Explode.TRUE,
+          array = @ArraySchema(minItems = 1, maxItems = 10,
+              schema = @Schema(type = "string", allowableValues = {"true", "false", "answered", "unanswered"})))
       @QueryParam(QP_BOOLEAN_ANSWER) List<String> booleanAnswers,
-      @Parameter(description = "Sort field names as comma separated values. Prepending a field with '-' means descending "
-          + "order on that field. The allowed values are: 'name', 'lastUpdatedOnTS', 'createdOnTS', 'foldersFirst'. "
-          + "Prepend 'foldersFirst,' to group folders before artifacts, followed by the desired field and direction. "
-          + "A search for text that names no field ranks its results by best match, an exact name first.")
+      @Parameter(description = SORT_DESCRIPTION)
       @QueryParam(QP_SORT) Optional<String> sortParam,
       @Parameter(description = "How many resources to return, from 1 to 500. Defaults to 100.",
           schema = @Schema(type = "integer", minimum = "1", maximum = "500", defaultValue = "100"))
@@ -94,17 +96,22 @@ public class SearchDeepResource extends AbstractSearchResource {
           + "configured maximum bounds the walk; a larger offset is refused with a 400.",
           schema = @Schema(type = "integer", minimum = "0", defaultValue = "0"))
       @QueryParam(QP_OFFSET) Optional<Integer> offsetParam,
-      @Parameter(description = "Sharing modifier for the search. Only the artifacts and folder matching the criteria will "
-          + "be returned. With category_id, both filters are applied before sorting, pagination and totalCount, "
-          + "whether q is omitted or q=*.")
+      @Parameter(description = SHARING_DESCRIPTION,
+          schema = @Schema(type = "string", allowableValues = {"shared-with-me", "shared-with-everybody", "owned-by-me"}))
       @QueryParam(QP_SHARING) Optional<String> sharing,
+      @Parameter(description = OWNED_BY_DESCRIPTION, schema = @Schema(type = "string", example = "me"))
+      @QueryParam(QP_OWNED_BY) List<String> ownedByParams,
+      @Parameter(description = CREATED_BY_DESCRIPTION, schema = @Schema(type = "string", example = "me"))
+      @QueryParam(QP_CREATED_BY) List<String> createdByParams,
       @Parameter(description = "Search mode. The only value currently supported is 'special-folders'. If passed, the "
           + "list of special folders will be returned ('/Shared', etc.)",
           schema = @Schema(type = "string", allowableValues = {"special-folders"}))
       @QueryParam(QP_MODE) Optional<String> mode,
-      @Parameter(description = "Category identifier. Returns the artifacts in the category. A value "
-          + "that is not an http or https address is refused with a 400.", schema = @Schema(type = "string", format = "uri"))
-      @QueryParam(QP_CATEGORY_ID) Optional<String> categoryIdParam,
+      @Parameter(description = CATEGORY_ID_DESCRIPTION, schema = @Schema(type = "string", format = "uri"))
+      @QueryParam(QP_CATEGORY_ID) List<String> categoryIdParams,
+      @Parameter(description = CATEGORY_MATCH_DESCRIPTION,
+          schema = @Schema(type = "string", allowableValues = {"any", "all"}, defaultValue = "any"))
+      @QueryParam(QP_CATEGORY_MATCH) Optional<String> categoryMatchParam,
       @Parameter(description = "Where to carry on from, instead of an offset. Pass 'start' for the first "
           + "page, then the 'continuation' each answer carries until an answer has none, which is the "
           + "end of the results. A page costs the same wherever it falls, so this is the way to read a "
@@ -115,6 +122,10 @@ public class SearchDeepResource extends AbstractSearchResource {
       @QueryParam(QP_MODIFIED_AFTER) List<String> modifiedAfterParam,
       @Parameter(description = ModifiedDateQuery.BEFORE_DESCRIPTION, schema = @Schema(type = "string", format = "date-time"))
       @QueryParam(QP_MODIFIED_BEFORE) List<String> modifiedBeforeParam,
+      @Parameter(description = DateRangeQuery.CREATED_AFTER_DESCRIPTION, schema = @Schema(type = "string", format = "date-time"))
+      @QueryParam(QP_CREATED_AFTER) List<String> createdAfterParam,
+      @Parameter(description = DateRangeQuery.CREATED_BEFORE_DESCRIPTION, schema = @Schema(type = "string", format = "date-time"))
+      @QueryParam(QP_CREATED_BEFORE) List<String> createdBeforeParam,
       @Parameter(description = DATATYPE_DESCRIPTION, schema = @Schema(type = "string", example = "iri,xsd:string"))
       @QueryParam(QP_DATATYPE) List<String> datatypeParams,
       @Parameter(description = VALUE_COUNT_DESCRIPTION, schema = @Schema(type = "integer", minimum = "1"))
@@ -122,11 +133,24 @@ public class SearchDeepResource extends AbstractSearchResource {
       @Parameter(description = MIN_VALUES_DESCRIPTION, schema = @Schema(type = "integer", minimum = "1"))
       @QueryParam(QP_MIN_VALUES) Optional<Integer> minValuesParam,
       @Parameter(description = MAX_VALUES_DESCRIPTION, schema = @Schema(type = "integer", minimum = "1"))
-      @QueryParam(QP_MAX_VALUES) Optional<Integer> maxValuesParam) throws CedarException {
+      @QueryParam(QP_MAX_VALUES) Optional<Integer> maxValuesParam,
+      @Parameter(description = TERM_SOURCE_DESCRIPTION, schema = @Schema(type = "string", example = "NCIT,HP"))
+      @QueryParam(QP_TERM_SOURCE) List<String> termSourceParams,
+      @Parameter(description = SOURCE_SYSTEM_DESCRIPTION, schema = @Schema(type = "string", example = "bioportal,fhir"))
+      @QueryParam(QP_SOURCE_SYSTEM) List<String> sourceSystemParams,
+      @Parameter(description = RULE_KIND_DESCRIPTION, schema = @Schema(type = "string", example = "enumerated,branch"))
+      @QueryParam(QP_RULE_KIND) List<String> ruleKindParams,
+      @Parameter(description = FOLDER_ID_DESCRIPTION, schema = @Schema(type = "string"))
+      @QueryParam(QP_FOLDER_ID) Optional<String> folderIdParam,
+      @Parameter(description = IS_OPEN_DESCRIPTION, schema = @Schema(type = "boolean"))
+      @QueryParam(QP_IS_OPEN) Optional<Boolean> isOpenParam) throws CedarException {
 
+    SearchExtraParams extra = new SearchExtraParams(
+        qFieldsParams, minVersionParam, maxVersionParam, createdAfterParam, createdBeforeParam,
+        ownedByParams, createdByParams, categoryIdParams, categoryMatchParam,
+        termSourceParams, sourceSystemParams, ruleKindParams, folderIdParam, isOpenParam);
     return super.search(q, id, resourceTypes, versionParam, publicationStatusParam, isBasedOnParam, booleanPaths,
-        booleanAnswers, sortParam,
-        limitParam, offsetParam, sharing, mode, categoryIdParam, continuationParam, modifiedAfterParam,
-        modifiedBeforeParam, datatypeParams, valueCountParam, minValuesParam, maxValuesParam, true);
+        booleanAnswers, sortParam, limitParam, offsetParam, sharing, mode, continuationParam, modifiedAfterParam,
+        modifiedBeforeParam, datatypeParams, valueCountParam, minValuesParam, maxValuesParam, extra, true);
   }
 }

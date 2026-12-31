@@ -264,9 +264,11 @@ public class ResourceStateRoundTripIT {
     assertSearchedView(user2Auth, "shared-with-me", folder, false);
 
     // Given to the user by name as well, the folder is in both views, listed and searched.
+    // The template inside it is NOT flattened into plain sharing browse views, but IS found by search.
     share(folder, Map.of(user2.getId(), ResourceRole.VIEWER), Map.of(everybody, ResourceRole.VIEWER));
     for (String sharing : List.of("shared-with-me", "shared-with-everybody")) {
       assertSharedView(user2Auth, sharing, folder, true);
+      assertSharedView(user2Auth, sharing, template, false);
       assertSearchedView(user2Auth, sharing, folder, true);
       assertSearchedView(user2Auth, sharing, template, true);
     }
@@ -667,10 +669,11 @@ public class ResourceStateRoundTripIT {
   }
 
   /**
-   * The shared views are served from the graph rather than the index. One lists the resource exactly
-   * while it is shared, and offers the same actions as its details.
+   * The shared views are served from OpenSearch. One lists the resource exactly while it is shared,
+   * and offers the same actions as its details.
    */
   private static void assertSharedView(String auth, String sharing, String id, boolean listed) throws Exception {
+    refresh();
     HttpResponse<String> response = send("GET", "/search?limit=100&sharing=" + sharing, null, auth, null);
     Assertions.assertEquals(200, response.statusCode(), response.body());
     JsonNode entry = find(JsonMapper.STRICT_MAPPER.readTree(response.body()), id);

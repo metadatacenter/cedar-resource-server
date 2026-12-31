@@ -137,8 +137,13 @@ public class IndexedSearchOpenSearchIT {
 
     openSearch = new RestHighLevelClient(RestClient.builder(
         new HttpHost(OPENSEARCH_HOST, Integer.parseInt(OPENSEARCH_PORT), "http")));
-    openSearch.indices().create(new CreateIndexRequest(INDEX_NAME)
-        .mapping(testMapping(), XContentType.JSON), RequestOptions.DEFAULT);
+    try (var input = IndexedSearchOpenSearchIT.class.getResourceAsStream("/cedar-search.json")) {
+      org.junit.jupiter.api.Assertions.assertNotNull(input, "/cedar-search.json must be on the classpath");
+      JsonNode definition = JsonMapper.STRICT_MAPPER.readTree(input);
+      openSearch.indices().create(new CreateIndexRequest(INDEX_NAME)
+          .settings(definition.get("settings").toString(), XContentType.JSON)
+          .mapping(definition.at("/mappings/_doc").toString(), XContentType.JSON), RequestOptions.DEFAULT);
+    }
     createdIndex = true;
 
     index(PRIVATE_ID, TERM + " private", List.of(readKey(user1Id)));
@@ -194,6 +199,10 @@ public class IndexedSearchOpenSearchIT {
       assertFalse(CedarDataServices.getInstance().getResourcePermissionServiceSession(context)
           .updateResourcePermissions(id, permissions).isError());
       document.put("computedEverybodyPermission", "read");
+      @SuppressWarnings("unchecked")
+      Map<String, Object> docInfo = new LinkedHashMap<>((Map<String, Object>) document.get("info"));
+      docInfo.put("everybodyPermission", "read");
+      document.put("info", docInfo);
     }
     openSearch.index(new IndexRequest(INDEX_NAME).id(documentId).source(document), RequestOptions.DEFAULT);
   }
@@ -310,6 +319,10 @@ public class IndexedSearchOpenSearchIT {
     var document = openSearch.get(new org.opensearch.action.get.GetRequest(INDEX_NAME, documentId),
         RequestOptions.DEFAULT).getSourceAsMap();
     document.put("computedEverybodyPermission", "read");
+    @SuppressWarnings("unchecked")
+    Map<String, Object> docInfo = new LinkedHashMap<>((Map<String, Object>) document.get("info"));
+    docInfo.put("everybodyPermission", "read");
+    document.put("info", docInfo);
     openSearch.index(new IndexRequest(INDEX_NAME).id(documentId).source(document), RequestOptions.DEFAULT);
   }
 
@@ -526,10 +539,93 @@ public class IndexedSearchOpenSearchIT {
 
   @org.junit.jupiter.params.ParameterizedTest
   @org.junit.jupiter.params.provider.ValueSource(strings = {"/search?", "/search-deep?", "/search-deep?continuation=start&"})
-  void templateSelectorCannotBeSilentlyDroppedByTextQuery(String route) throws Exception {
+  void templateSelectorComposesWithTextQueryWithoutReturningNonInstances(String route) throws Exception {
+    // Unknown template returns 0 instances rather than 400 or leaking templates matching q.
     for (String query : List.of(TERM, "*")) {
-      get(route + "q=" + enc(query) + "&is_based_on="
-          + enc("https://repo.metadatacenter.org/templates/00000000-0000-0000-0000-000000000000"), user2Auth, 400);
+      JsonNode empty = get(route + "q=" + enc(query) + "&is_based_on="
+          + enc("https://repo.metadatacenter.org/templates/00000000-0000-0000-0000-000000000000"), user2Auth, 200);
+      assertEquals(0, empty.path("totalCount").asInt(), empty.toString());
+      assertEquals(Set.of(), resourceIds(empty));
+    }
+  }
+
+  @Test
+  void unifiedOpenSearchViewsSupportSharingOwnedByMeModifiedBoundsAndEnforceShallowWindowCap() throws Exception {
+    // Locked Decision #3: shallow /search enforces the standard 10k window cap across all OpenSearch-backed views.
+    int maxWindow = cedarConfig.getElasticsearchConfig().getMaxResultWindow();
+    for (String view : List.of(
+        "/search?offset=" + maxWindow + "&limit=1",
+        "/search?q=*&offset=" + maxWindow + "&limit=1",
+        "/search?sharing=shared-with-me&offset=" + maxWindow + "&limit=1",
+        "/search?sharing=shared-with-everybody&offset=" + maxWindow + "&limit=1",
+        "/search?sharing=owned-by-me&offset=" + maxWindow + "&limit=1",
+        "/search?is_based_on=" + enc(templateIri(PRIVATE_ID)) + "&offset=" + maxWindow + "&limit=1")) {
+      JsonNode refusal = get(view, user1Auth, 400);
+      org.junit.jupiter.api.Assertions.assertTrue(refusal.path("message").asText().contains("/search-deep"),
+          view + ": " + refusal);
+    }
+
+    // sharing=owned-by-me filters strictly to the caller's owned resources across all routes.
+    for (String route : List.of("/search?", "/search-deep?", "/search-deep?continuation=start&")) {
+      JsonNode ownerOwned = get(route + "q=" + enc(TERM) + "&sharing=owned-by-me&limit=20", user1Auth);
+      assertEquals(Set.of(templateIri(PRIVATE_ID), templateIri(SHARED_ID)), resourceIds(ownerOwned));
+      JsonNode readerOwned = get(route + "q=" + enc(TERM) + "&sharing=owned-by-me&limit=20", user2Auth);
+      assertEquals(Set.of(), resourceIds(readerOwned));
+    }
+
+    // VIEW_ALL, VIEW_SHARED_WITH_ME, VIEW_SHARED_WITH_EVERYBODY run on OpenSearch with modified_* bounds.
+    JsonNode sharedWithMe = get("/search?sharing=shared-with-me&resource_types=template&limit=100", user2Auth);
+    org.junit.jupiter.api.Assertions.assertTrue(resourceIds(sharedWithMe).contains(templateIri(SHARED_ID)),
+        sharedWithMe.toString());
+    JsonNode future = get("/search?sharing=shared-with-me&modified_after=2099-01-01T00:00:00Z", user2Auth);
+    assertEquals(0, future.path("totalCount").asInt(), future.toString());
+
+    // VIEW_ALL value-constraint listing on /search-deep?continuation=start now returns a real followable continuation.
+    JsonNode firstVc = get("/search-deep?resource_types=value-constraint&version=all&limit=1&continuation=start", user1Auth);
+    org.junit.jupiter.api.Assertions.assertTrue(firstVc.path("totalCount").asInt() >= 2, firstVc.toString());
+    URI nextVc = URI.create(firstVc.path("paging").path("next").asText());
+    assertEquals("/search-deep", nextVc.getPath());
+    org.junit.jupiter.api.Assertions.assertTrue(nextVc.getRawQuery().contains("continuation="), nextVc.toString());
+    JsonNode secondVc = get(nextVc.getPath() + "?" + nextVc.getRawQuery(), user1Auth);
+    assertEquals(1, secondVc.path("currentOffset").asInt());
+    assertEquals(1, secondVc.path("resources").size());
+    org.junit.jupiter.api.Assertions.assertNotEquals(firstVc.at("/resources/0/@id"), secondVc.at("/resources/0/@id"));
+  }
+
+  @Test
+  void publicationStatusExcludesInstancesAndFoldersOnRest() throws Exception {
+    String tag = "pubstatprobe" + UUID.randomUUID().toString().replace("-", "");
+    var owner = TestAuthUtil.getTestUser1(cedarConfig);
+    var folders = CedarDataServices.getInstance().getFolderServiceSession(CedarRequestContextFactory.fromUser(owner));
+    var homeId = folders.findHomeFolderOf().getResourceId();
+
+    var folderId = createSubfolder(folders, homeId, tag + " Folder");
+    indexRichFolder(folderId, tag + " Folder", List.of(), List.of(homeId.getId()), false);
+    String draftId = indexRichTemplate("ps-draft-" + tag, tag + " Draft", "d", null, "0.1.0", "bibo:draft",
+        "2025-05-01T00:00:00Z", owner.getId(), owner.getId(), List.of(), false, List.of());
+    String publishedId = indexRichTemplate("ps-pub-" + tag, tag + " Published", "d", null, "1.0.0", "bibo:published",
+        "2025-05-01T00:00:00Z", owner.getId(), owner.getId(), List.of(), false, List.of());
+    String instId = indexAnswer(publishedId, tag + " Instance", List.of(true), true);
+    refresh();
+
+    // Locked Decision #2: publication_status=bibo:draft / bibo:published excludes folders and instances
+    // across /search, /search-deep offset, and /search-deep continuation, including latest-by-status and explicit types.
+    for (String route : List.of("/search?", "/search-deep?", "/search-deep?continuation=start&")) {
+      String base = route + "q=" + enc(tag) + "&limit=20";
+      assertEquals(Set.of(draftId), resourceIds(get(base + "&publication_status=bibo:draft", user1Auth)), route);
+      assertEquals(Set.of(publishedId), resourceIds(get(base + "&publication_status=bibo:published", user1Auth)), route);
+      assertEquals(Set.of(folderId.getId(), draftId, publishedId, instId),
+          resourceIds(get(base + "&publication_status=all", user1Auth)), route);
+      assertEquals(Set.of(publishedId),
+          resourceIds(get(base + "&version=latest-by-status&publication_status=bibo:published", user1Auth)), route);
+      assertEquals(Set.of(draftId),
+          resourceIds(get(base + "&version=latest-by-status&publication_status=bibo:draft", user1Auth)), route);
+      assertEquals(Set.of(),
+          resourceIds(get(base + "&resource_types=folder&publication_status=bibo:draft", user1Auth)), route);
+      assertEquals(Set.of(),
+          resourceIds(get(base + "&resource_types=instance&publication_status=bibo:published", user1Auth)), route);
+      assertEquals(Set.of(draftId),
+          resourceIds(get(base + "&resource_types=folder,template&publication_status=bibo:draft", user1Auth)), route);
     }
   }
 
@@ -951,6 +1047,7 @@ public class IndexedSearchOpenSearchIT {
     document.put("cid", cedarId);
     document.put("summaryText", name);
     document.put("users", users);
+    document.put("directUsers", users.stream().filter(k -> !k.startsWith(owner.getId() + "|")).toList());
     document.put("info", info);
 
     openSearch.index(new IndexRequest(INDEX_NAME).id(documentId).source(document), RequestOptions.DEFAULT);
@@ -980,10 +1077,167 @@ public class IndexedSearchOpenSearchIT {
     document.put("cid", cedarId);
     document.put("summaryText", name);
     document.put("users", users);
+    document.put("directUsers", users.stream().filter(k -> !k.startsWith(owner.getId() + "|")).toList());
     document.put("info", info);
 
     openSearch.index(new IndexRequest(INDEX_NAME).id(documentId).source(document), RequestOptions.DEFAULT);
     SEEDED_DOCUMENT_IDS.add(documentId);
+  }
+
+  @Test
+  void plainSharingBrowseReturnsOnlyDirectRootsWhileSearchAndFiltersFindDescendants() throws Exception {
+    String tag = "directroot" + UUID.randomUUID().toString().replace("-", "");
+    var owner = TestAuthUtil.getTestUser1(cedarConfig);
+    var reader = TestAuthUtil.getTestUser2(cedarConfig);
+    var ownerContext = CedarRequestContextFactory.fromUser(owner);
+    var folders = CedarDataServices.getInstance().getFolderServiceSession(ownerContext);
+    var categories = CedarDataServices.getInstance().getCategoryServiceSession(ownerContext);
+    var homeId = folders.findHomeFolderOf().getResourceId();
+    String catId = categories.createCategory(categories.getRootCategory().getResourceId(), "DR " + tag, "d", null).getId();
+
+    // 1. Folder shared directly with everybody + descendant value constraint inside it (no direct grant).
+    var pubFolderId = createSubfolder(folders, homeId, tag + " Public Folder");
+    String everybodyId = CedarDataServices.getInstance().getGroupServiceSession(ownerContext)
+        .findGroupByName(cedarConfig.getFolderStructureConfig().getEverybodyGroup().getName()).getId();
+    var pubPermReq = new ResourcePermissionsRequest();
+    pubPermReq.setOwner(new ResourcePermissionUser(owner.getId()));
+    pubPermReq.getGroupPermissions().add(
+        new org.metadatacenter.server.security.model.permission.resource.ResourcePermissionGroupPermissionPair(
+            new org.metadatacenter.server.security.model.permission.resource.ResourcePermissionGroup(everybodyId),
+            ResourceRole.VIEWER));
+    assertFalse(CedarDataServices.getInstance().getResourcePermissionServiceSession(ownerContext)
+        .updateResourcePermissions(pubFolderId, pubPermReq).isError());
+
+    Map<String, Object> pubFolderInfo = new LinkedHashMap<>();
+    pubFolderInfo.put("@id", pubFolderId.getId());
+    pubFolderInfo.put("resourceType", "folder");
+    pubFolderInfo.put("schema:name", tag + " Public Folder");
+    pubFolderInfo.put("ownedBy", owner.getId());
+    pubFolderInfo.put("everybodyPermission", "read");
+    pubFolderInfo.put("isUserHome", false);
+    openSearch.index(new IndexRequest(INDEX_NAME).id(pubFolderId.getId()).source(Map.of(
+        "cid", pubFolderId.getId(), "summaryText", tag + " Public Folder",
+        "users", List.of(readKey(owner.getId())), "directUsers", List.of(),
+        "computedEverybodyPermission", "read",
+        "ancestorFolderIds", List.of(homeId.getId()), "info", pubFolderInfo)), RequestOptions.DEFAULT);
+
+    String pubChildIri = newValueConstraintIri();
+    String pubChildDocId = valueConstraintDocumentId(pubChildIri);
+    FolderServerArtifact pubChild = ValueConstraintOpenSearchFixtures.newGraphValueConstraint(
+        pubChildIri, tag + " Public Descendant", "1.0.0", BiboStatus.PUBLISHED);
+    org.junit.jupiter.api.Assertions.assertNotNull(folders.createResourceAsChildOfId(pubChild, pubFolderId));
+    org.junit.jupiter.api.Assertions.assertTrue(categories.attachCategoryToArtifact(
+        org.metadatacenter.id.CedarCategoryId.build(catId), CedarValueConstraintId.build(pubChildIri)));
+    Map<String, Object> pubChildInfo = new LinkedHashMap<>();
+    pubChildInfo.put("@id", pubChildIri);
+    pubChildInfo.put("resourceType", CedarResourceType.VALUE_CONSTRAINT.getValue());
+    pubChildInfo.put("schema:name", tag + " Public Descendant");
+    pubChildInfo.put("datatype", "xsd:string");
+    pubChildInfo.put("pav:version", "1.0.0");
+    pubChildInfo.put("bibo:status", "bibo:published");
+    pubChildInfo.put("ownedBy", owner.getId());
+    pubChildInfo.put("isUserHome", false);
+    openSearch.index(new IndexRequest(INDEX_NAME).id(pubChildDocId).source(Map.of(
+        "cid", pubChildIri, "summaryText", tag + " Public Descendant",
+        "users", List.of(readKey(owner.getId())), "directUsers", List.of(),
+        "computedEverybodyPermission", "read",
+        "categories", List.of(catId),
+        "ancestorFolderIds", List.of(homeId.getId(), pubFolderId.getId()),
+        "possibleValues", Map.of("termSources", List.of("DRPUB"), "answersExpanded", true),
+        "info", pubChildInfo)), RequestOptions.DEFAULT);
+
+    // 2. Folder shared directly with user2 + descendant value constraint inside it (inherits from folder only).
+    var meFolderId = createSubfolder(folders, homeId, tag + " SharedMe Folder");
+    setReaderGrantForFolder(meFolderId, true);
+    Map<String, Object> meFolderInfo = new LinkedHashMap<>();
+    meFolderInfo.put("@id", meFolderId.getId());
+    meFolderInfo.put("resourceType", "folder");
+    meFolderInfo.put("schema:name", tag + " SharedMe Folder");
+    meFolderInfo.put("ownedBy", owner.getId());
+    meFolderInfo.put("isUserHome", false);
+    openSearch.index(new IndexRequest(INDEX_NAME).id(meFolderId.getId()).source(Map.of(
+        "cid", meFolderId.getId(), "summaryText", tag + " SharedMe Folder",
+        "users", List.of(readKey(owner.getId()), readKey(reader.getId())),
+        "directUsers", List.of(readKey(reader.getId())),
+        "ancestorFolderIds", List.of(homeId.getId()), "info", meFolderInfo)), RequestOptions.DEFAULT);
+
+    String meChildIri = newValueConstraintIri();
+    String meChildDocId = valueConstraintDocumentId(meChildIri);
+    FolderServerArtifact meChild = ValueConstraintOpenSearchFixtures.newGraphValueConstraint(
+        meChildIri, tag + " SharedMe Descendant", "1.0.0", BiboStatus.PUBLISHED);
+    org.junit.jupiter.api.Assertions.assertNotNull(folders.createResourceAsChildOfId(meChild, meFolderId));
+    org.junit.jupiter.api.Assertions.assertTrue(categories.attachCategoryToArtifact(
+        org.metadatacenter.id.CedarCategoryId.build(catId), CedarValueConstraintId.build(meChildIri)));
+    Map<String, Object> meChildInfo = new LinkedHashMap<>();
+    meChildInfo.put("@id", meChildIri);
+    meChildInfo.put("resourceType", CedarResourceType.VALUE_CONSTRAINT.getValue());
+    meChildInfo.put("schema:name", tag + " SharedMe Descendant");
+    meChildInfo.put("datatype", "xsd:string");
+    meChildInfo.put("pav:version", "1.0.0");
+    meChildInfo.put("bibo:status", "bibo:published");
+    meChildInfo.put("ownedBy", owner.getId());
+    meChildInfo.put("isUserHome", false);
+    openSearch.index(new IndexRequest(INDEX_NAME).id(meChildDocId).source(Map.of(
+        "cid", meChildIri, "summaryText", tag + " SharedMe Descendant",
+        "users", List.of(readKey(owner.getId()), readKey(reader.getId())),
+        "directUsers", List.of(),
+        "categories", List.of(catId),
+        "ancestorFolderIds", List.of(homeId.getId(), meFolderId.getId()),
+        "possibleValues", Map.of("termSources", List.of("DRME"), "answersExpanded", true),
+        "info", meChildInfo)), RequestOptions.DEFAULT);
+    refresh();
+
+    for (String route : List.of("/search?", "/search-deep?", "/search-deep?continuation=start&")) {
+      // Plain shared-with-everybody browse returns the directly shared folder and NOT its descendant.
+      Set<String> pubBrowse = resourceIds(get(route + "sharing=shared-with-everybody&limit=200", user2Auth));
+      org.junit.jupiter.api.Assertions.assertTrue(pubBrowse.contains(pubFolderId.getId()), route + ": " + pubBrowse);
+      assertFalse(pubBrowse.contains(pubChildIri), route + " must not flatten shared-with-everybody descendant");
+
+      // Basic toolbar filters stay in direct sharing-root mode.
+      Set<String> pubBrowseTyped = resourceIds(get(
+          route + "sharing=shared-with-everybody&resource_types=value-constraint&version=all&limit=200", user2Auth));
+      assertFalse(pubBrowseTyped.contains(pubChildIri), route + " toolbar filter must stay in direct root mode");
+
+      // Text search, q=*, category_id, term_source, and datatype find descendants inside shared-with-everybody folders.
+      assertEquals(Set.of(pubFolderId.getId(), pubChildIri),
+          resourceIds(get(route + "sharing=shared-with-everybody&q=" + enc(tag) + "&limit=50", user2Auth)), route);
+      org.junit.jupiter.api.Assertions.assertTrue(
+          resourceIds(get(route + "sharing=shared-with-everybody&q=*&limit=200", user2Auth)).contains(pubChildIri), route);
+      assertEquals(Set.of(pubChildIri),
+          resourceIds(get(route + "sharing=shared-with-everybody&category_id=" + enc(catId) + "&limit=50", user2Auth)), route);
+      assertEquals(Set.of(pubChildIri),
+          resourceIds(get(route + "sharing=shared-with-everybody&term_source=DRPUB&limit=50", user2Auth)), route);
+      org.junit.jupiter.api.Assertions.assertTrue(
+          resourceIds(get(route + "sharing=shared-with-everybody&datatype=xsd:string&limit=200", user2Auth)).contains(pubChildIri), route);
+
+      // Plain shared-with-me browse returns the directly shared folder and NOT its descendant.
+      Set<String> meBrowse = resourceIds(get(route + "sharing=shared-with-me&limit=200", user2Auth));
+      org.junit.jupiter.api.Assertions.assertTrue(meBrowse.contains(meFolderId.getId()), route + ": " + meBrowse);
+      assertFalse(meBrowse.contains(meChildIri), route + " must not flatten shared-with-me descendant");
+
+      // Basic toolbar filters stay in direct sharing-root mode.
+      Set<String> meBrowseTyped = resourceIds(get(
+          route + "sharing=shared-with-me&resource_types=value-constraint&version=all&limit=200", user2Auth));
+      assertFalse(meBrowseTyped.contains(meChildIri), route + " toolbar filter must stay in direct root mode");
+
+      // Text search, q=*, category_id, term_source, and datatype find descendants inside shared-with-me folders.
+      assertEquals(Set.of(meFolderId.getId(), meChildIri),
+          resourceIds(get(route + "sharing=shared-with-me&q=" + enc(tag) + "&limit=50", user2Auth)), route);
+      org.junit.jupiter.api.Assertions.assertTrue(
+          resourceIds(get(route + "sharing=shared-with-me&q=*&limit=200", user2Auth)).contains(meChildIri), route);
+      assertEquals(Set.of(meChildIri),
+          resourceIds(get(route + "sharing=shared-with-me&category_id=" + enc(catId) + "&limit=50", user2Auth)), route);
+      assertEquals(Set.of(meChildIri),
+          resourceIds(get(route + "sharing=shared-with-me&term_source=DRME&limit=50", user2Auth)), route);
+      org.junit.jupiter.api.Assertions.assertTrue(
+          resourceIds(get(route + "sharing=shared-with-me&datatype=xsd:string&limit=200", user2Auth)).contains(meChildIri), route);
+    }
+
+    // Continuation from plain sharing-root browse cannot be replayed in descendant-search mode (q=*).
+    JsonNode browsePage = get("/search-deep?sharing=shared-with-everybody&limit=1&continuation=start", user2Auth);
+    String token = browsePage.path("continuation").asText("");
+    assertFalse(token.isBlank(), browsePage.toString());
+    get("/search-deep?sharing=shared-with-everybody&q=*&limit=1&continuation=" + enc(token), user2Auth, 400);
   }
 
   private static String newValueConstraintIri() {
@@ -1026,6 +1280,7 @@ public class IndexedSearchOpenSearchIT {
         folders.createResourceAsChildOfId(instance, folders.findHomeFolderOf().getResourceId()));
     Map<String, Object> document = new LinkedHashMap<>();
     document.put("cid", id);
+    document.put("summaryText", name);
     document.put("users", List.of(readKey(owner.getId())));
     document.put("info", Map.of("@id", id, "resourceType", "instance", "schema:name", name,
         "schema:isBasedOn", template, "ownedBy", owner.getId()));
@@ -1056,10 +1311,16 @@ public class IndexedSearchOpenSearchIT {
       assertEquals(Set.of(yes, both), resourceIds(get(url + "true", user1Auth)));
       assertEquals(Set.of(yes, no, both), resourceIds(get(url + "answered", user1Auth)));
       assertEquals(Set.of(blank), resourceIds(get(url + "unanswered", user1Auth)));
+      // is_based_on + boolean_* now composes freely with text q and multiple boolean_path/boolean_answer pairs.
+      assertEquals(Set.of(both), resourceIds(get(url + "false&q=Mixed", user1Auth)));
+      assertEquals(Set.of(no, both), resourceIds(get(url + "false&boolean_path=" + enc("/Samples/Other")
+          + "&boolean_answer=false", user1Auth)));
+      assertEquals(Set.of(), resourceIds(get(url + "false&boolean_path=" + enc("/Samples/Other")
+          + "&boolean_answer=true", user1Auth)));
       assertEquals(0, get(url + "false", user2Auth).path("totalCount").asInt(-1));
       assertEquals(2, get(url + "false&limit=1&offset=1", user1Auth).path("totalCount").asInt(-1));
       for (String invalid : List.of("boolean_answer=false", "boolean_path=/missing", query + "0",
-          query + "true&boolean_path=/other", query + "false&boolean_answer=true", query + "false&q=frozen",
+          query + "true&boolean_path=/other", query + "false&boolean_answer=true",
           query + "false&is_based_on=" + enc(template), query.replace("Frozen", "Bad~3") + "true")) {
         get(endpoint + invalid, user1Auth, 400);
       }
@@ -1076,24 +1337,832 @@ public class IndexedSearchOpenSearchIT {
     assertEquals(Set.of(no, both), ids);
   }
 
-  private static String testMapping() {
-    return """
-        {"properties":{
-          "cid":{"type":"keyword"},
-          "summaryText":{"type":"text","fields":{"raw":{"type":"text","analyzer":"standard"}}},
-          "users":{"type":"keyword"},
-          "categories":{"type":"keyword"},
-          "computedEverybodyPermission":{"type":"keyword"},
-          "booleanTemplate":{"type":"keyword"},
-          "booleanAnswers":{"type":"nested","properties":{"path":{"type":"keyword"},"values":{"type":"boolean"}}},
-          "info":{"properties":{
-            "schema:isBasedOn":{"type":"keyword"},
-            "@id":{"type":"keyword"},
-            "resourceType":{"type":"keyword"},
-            "ownedBy":{"type":"keyword"},
-            "schema:name":{"type":"keyword","fields":{"raw":{"type":"text","analyzer":"standard"}}}
-          }}
-        }}
-        """;
+  // ── V1 REST Search query parameters over HTTP (/search and /search-deep) ────
+
+  @Test
+  void qFieldsTargetsNameDescriptionAndIdentifierAndValidatesInput() throws Exception {
+    String token = "qfieldprobe" + UUID.randomUUID().toString().replace("-", "");
+    String inName = indexRichTemplate("qf-name-" + token, token + " Alpha", "plain desc", "ID-AAA",
+        "1.0.0", "bibo:draft", "2025-02-01T00:00:00Z", null, null, null, false, List.of());
+    String inDesc = indexRichTemplate("qf-desc-" + token, "Beta Title", "contains " + token + " here", "ID-BBB",
+        "1.0.0", "bibo:draft", "2025-02-01T00:00:00Z", null, null, null, false, List.of());
+    String inIdent = indexRichTemplate("qf-id-" + token, "Gamma Title", "plain desc", "urn:cadsr:" + token,
+        "1.0.0", "bibo:draft", "2025-02-01T00:00:00Z", null, null, null, false, List.of());
+    refresh();
+
+    for (String route : List.of("/search?", "/search-deep?", "/search-deep?continuation=start&")) {
+      assertEquals(Set.of(inName), resourceIds(get(route + "q=" + enc(token) + "&q_fields=name&limit=10", user1Auth)));
+      assertEquals(Set.of(inDesc), resourceIds(get(route + "q=" + enc(token) + "&q_fields=description&limit=10", user1Auth)));
+      assertEquals(Set.of(inIdent), resourceIds(get(route + "q=" + enc(token) + "&q_fields=identifier&limit=10", user1Auth)));
+      assertEquals(Set.of(inName, inIdent),
+          resourceIds(get(route + "q=" + enc(token) + "&q_fields=name,identifier&limit=10", user1Auth)));
+      assertEquals(Set.of(inName, inDesc),
+          resourceIds(get(route + "q=" + enc(token) + "&q_fields=name&q_fields=description&limit=10", user1Auth)));
+      get(route + "q=" + enc(token) + "&q_fields=unknown", user1Auth, 400);
+      get(route + "q=" + enc(token) + "&q_fields=", user1Auth, 400);
+    }
+
+    // Paging links forward q_fields and continuation rejects changing q_fields.
+    JsonNode page1 = get("/search?q=" + enc(token) + "&q_fields=name,description&sort=name&limit=1", user1Auth);
+    assertEquals(2, page1.path("totalCount").asInt());
+    URI next = URI.create(page1.path("paging").path("next").asText());
+    org.junit.jupiter.api.Assertions.assertTrue(next.getRawQuery().contains("q_fields="), next.toString());
+    JsonNode page2 = get(next.getRawPath() + "?" + next.getRawQuery(), user1Auth);
+    assertEquals(Set.of(inName, inDesc), union(resourceIds(page1), resourceIds(page2)));
+
+    JsonNode deep1 = get("/search-deep?q=" + enc(token) + "&q_fields=name,description&limit=1&continuation=start", user1Auth);
+    String cont = deep1.path("continuation").asText();
+    assertFalse(cont.isBlank());
+    get("/search-deep?q=" + enc(token) + "&q_fields=name&limit=1&continuation=" + enc(cont), user1Auth, 400);
+  }
+
+  @Test
+  void optionAVersionRangesAndVersionSortWorkOverHttpAndRefuseInvalidInputs() throws Exception {
+    String tag = "verprobe" + UUID.randomUUID().toString().replace("-", "");
+    String v001 = indexRichTemplate("ver-001-" + tag, tag + " 001", "d", null, "0.0.1", "bibo:draft",
+        "2025-03-01T00:00:00Z", null, null, null, false, List.of());
+    String v099 = indexRichTemplate("ver-099-" + tag, tag + " 099", "d", null, "0.9.9", "bibo:published",
+        "2025-03-01T00:00:00Z", null, null, null, false, List.of());
+    String v100 = indexRichTemplate("ver-100-" + tag, tag + " 100", "d", null, "1.0.0", "bibo:published",
+        "2025-03-01T00:00:00Z", null, null, null, false, List.of());
+    String v120 = indexRichTemplate("ver-120-" + tag, tag + " 120", "d", null, "1.2.0", "bibo:published",
+        "2025-03-01T00:00:00Z", null, null, null, false, List.of());
+    String v1100 = indexRichTemplate("ver-1100-" + tag, tag + " 1100", "d", null, "1.10.0", "bibo:published",
+        "2025-03-01T00:00:00Z", null, null, null, false, List.of());
+    String v200 = indexRichTemplate("ver-200-" + tag, tag + " 200", "d", null, "2.0.0", "bibo:published",
+        "2025-03-01T00:00:00Z", null, null, null, false, List.of());
+    String unversionedInstance = indexAnswer(v100, tag + " unversioned instance", List.of(true), true);
+    refresh();
+
+    for (String route : List.of("/search?", "/search-deep?", "/search-deep?continuation=start&")) {
+      // Option A: min_version=1&max_version=1 matches all 1.x.x and excludes 0.x, 2.x, and unversioned instances.
+      assertEquals(Set.of(v100, v120, v1100),
+          resourceIds(get(route + "q=" + enc(tag) + "&version=all&min_version=1&max_version=1&limit=20", user1Auth)));
+      // max_version=0 matches all pre-1.0 versions.
+      assertEquals(Set.of(v001, v099),
+          resourceIds(get(route + "q=" + enc(tag) + "&version=all&max_version=0&limit=20", user1Auth)));
+      // Minor-level and exact-patch bounds.
+      assertEquals(Set.of(v120, v1100),
+          resourceIds(get(route + "q=" + enc(tag) + "&version=all&min_version=1.2&max_version=1.10&limit=20", user1Auth)));
+      assertEquals(Set.of(v120),
+          resourceIds(get(route + "q=" + enc(tag) + "&version=all&min_version=1.2.0&max_version=1.2.0&limit=20", user1Auth)));
+
+      // Numeric semantic sort by version and -version (missing unversioned instance last).
+      List<String> asc = orderedIds(get(route + "q=" + enc(tag) + "&version=all&sort=version&limit=20", user1Auth));
+      assertEquals(List.of(v001, v099, v100, v120, v1100, v200, unversionedInstance), asc);
+      List<String> desc = orderedIds(get(route + "q=" + enc(tag) + "&version=all&sort=-version&limit=20", user1Auth));
+      assertEquals(List.of(v200, v1100, v120, v100, v099, v001, unversionedInstance), desc);
+
+      // 400 validation refusals.
+      for (String bad : List.of("min_version=01", "min_version=abc", "max_version=1.2.3.4",
+          "min_version=2&max_version=1", "min_version=1&id=" + enc(v100),
+          "min_version=1&is_based_on=" + enc(v100), "min_version=1&mode=special-folders")) {
+        get(route + bad, user1Auth, 400);
+      }
+    }
+
+    // Paging links forward min_version/max_version and continuation rejects changing them.
+    JsonNode page1 = get("/search?q=" + enc(tag) + "&version=all&min_version=1&max_version=1&sort=version&limit=1", user1Auth);
+    assertEquals(3, page1.path("totalCount").asInt());
+    URI next = URI.create(page1.path("paging").path("next").asText());
+    org.junit.jupiter.api.Assertions.assertTrue(next.getRawQuery().contains("min_version=1"), next.toString());
+    org.junit.jupiter.api.Assertions.assertTrue(next.getRawQuery().contains("max_version=1"), next.toString());
+    JsonNode page2 = get(next.getRawPath() + "?" + next.getRawQuery(), user1Auth);
+    assertEquals(List.of(v120), orderedIds(page2));
+
+    JsonNode deep1 = get("/search-deep?q=" + enc(tag) + "&version=all&min_version=1&max_version=1&limit=1&continuation=start", user1Auth);
+    String cont = deep1.path("continuation").asText();
+    get("/search-deep?q=" + enc(tag) + "&version=all&min_version=1&max_version=2&limit=1&continuation=" + enc(cont), user1Auth, 400);
+  }
+
+  @Test
+  void createdDateBoundsOwnedByCreatedByAndMultiCategoryFiltersWorkEndToEnd() throws Exception {
+    String tag = "meta1probe" + UUID.randomUUID().toString().replace("-", "");
+    String user1Id = TestAuthUtil.getTestUser1(cedarConfig).getId();
+    String user2Id = TestAuthUtil.getTestUser2(cedarConfig).getId();
+    String user2Uuid = user2Id.substring(user2Id.lastIndexOf('/') + 1);
+
+    var ctx = CedarRequestContextFactory.fromUser(TestAuthUtil.getTestUser1(cedarConfig));
+    var categories = CedarDataServices.getInstance().getCategoryServiceSession(ctx);
+    var root = categories.getRootCategory().getResourceId();
+    String catA = categories.createCategory(root, "CatA " + tag, "V1 test", null).getId();
+    String catB = categories.createCategory(root, "CatB " + tag, "V1 test", null).getId();
+
+    String tEarlyCatA = indexRichTemplate("m1-a-" + tag, tag + " EarlyA", "d", null, "1.0.0", "bibo:draft",
+        "2025-01-10T00:00:00Z", user1Id, user1Id, List.of(catA), false, List.of(readKey(user2Id)));
+    String tMidCatAB = indexRichTemplate("m1-ab-" + tag, tag + " MidAB", "d", null, "1.0.0", "bibo:draft",
+        "2025-06-15T12:00:00Z", user1Id, user2Id, List.of(catA, catB), false, List.of(readKey(user2Id)));
+    String tLateCatB = indexRichTemplate("m1-b-" + tag, tag + " LateB", "d", null, "1.0.0", "bibo:draft",
+        "2025-11-20T00:00:00Z", user2Id, user2Id, List.of(catB), false, List.of(readKey(user2Id)));
+    refresh();
+
+    for (String route : List.of("/search?", "/search-deep?", "/search-deep?continuation=start&")) {
+      // created_after (inclusive) / created_before (exclusive)
+      assertEquals(Set.of(tMidCatAB), resourceIds(get(route + "q=" + enc(tag)
+          + "&created_after=2025-06-15T12:00:00Z&created_before=2025-11-20T00:00:00Z&limit=20", user1Auth)));
+      assertEquals(Set.of(tEarlyCatA, tMidCatAB), resourceIds(get(route + "q=" + enc(tag)
+          + "&created_before=2025-11-20T00:00:00Z&limit=20", user1Auth)));
+      get(route + "created_after=2025-06-01T00:00:00Z&created_before=2025-01-01T00:00:00Z", user1Auth, 400);
+      get(route + "created_after=1700000000000", user1Auth, 400);
+      get(route + "created_after=2025-01-01T00:00:00Z&mode=special-folders", user1Auth, 400);
+
+      // owned_by & created_by (me, UUID, users/<uuid>, full IRI, comma-separated OR)
+      assertEquals(Set.of(tEarlyCatA, tMidCatAB),
+          resourceIds(get(route + "q=" + enc(tag) + "&owned_by=me&limit=20", user1Auth)));
+      assertEquals(Set.of(tLateCatB),
+          resourceIds(get(route + "q=" + enc(tag) + "&owned_by=" + enc("users/" + user2Uuid) + "&limit=20", user1Auth)));
+      assertEquals(Set.of(tEarlyCatA, tMidCatAB, tLateCatB),
+          resourceIds(get(route + "q=" + enc(tag) + "&owned_by=" + enc("me," + user2Uuid) + "&limit=20", user1Auth)));
+      assertEquals(Set.of(tMidCatAB, tLateCatB),
+          resourceIds(get(route + "q=" + enc(tag) + "&created_by=" + enc(user2Id) + "&limit=20", user1Auth)));
+      assertEquals(Set.of(tEarlyCatA),
+          resourceIds(get(route + "q=" + enc(tag) + "&created_by=me&limit=20", user1Auth)));
+      get(route + "owned_by=not-a-uuid", user1Auth, 400);
+      get(route + "created_by=me&id=" + enc(tEarlyCatA), user1Auth, 400);
+      get(route + "owned_by=me&mode=special-folders", user1Auth, 400);
+
+      // Multi-category_id + category_match (any vs all) + single-category metadata
+      assertEquals(Set.of(tEarlyCatA, tMidCatAB, tLateCatB), resourceIds(get(route + "q=" + enc(tag)
+          + "&category_id=" + enc(catA) + "&category_id=" + enc(catB) + "&limit=20", user1Auth)));
+      assertEquals(Set.of(tMidCatAB), resourceIds(get(route + "q=" + enc(tag)
+          + "&category_id=" + enc(catA) + "&category_id=" + enc(catB) + "&category_match=all&limit=20", user1Auth)));
+      assertEquals(Set.of(tMidCatAB), resourceIds(get(route + "q=" + enc(tag)
+          + "&category_id=" + enc(catA + "," + catB) + "&category_match=all&limit=20", user1Auth)));
+      JsonNode singleCat = get(route + "category_id=" + enc(catA) + "&limit=20", user1Auth);
+      assertEquals("CatA " + tag, singleCat.path("categoryName").asText());
+      get(route + "category_id=" + enc(catA) + "&category_match=xor", user1Auth, 400);
+      get(route + "category_id=not-a-uri", user1Auth, 400);
+    }
+
+    // Continuation rejects changing created_after, owned_by, created_by, or category_match.
+    JsonNode deep = get("/search-deep?q=" + enc(tag)
+        + "&created_after=2025-01-01T00:00:00Z&owned_by=" + enc("me," + user2Uuid)
+        + "&category_id=" + enc(catA) + "&category_id=" + enc(catB) + "&category_match=any&limit=1&continuation=start",
+        user1Auth);
+    String cont = deep.path("continuation").asText();
+    assertFalse(cont.isBlank());
+    get("/search-deep?q=" + enc(tag)
+        + "&created_after=2025-02-01T00:00:00Z&owned_by=" + enc("me," + user2Uuid)
+        + "&category_id=" + enc(catA) + "&category_id=" + enc(catB) + "&category_match=any&limit=1&continuation=" + enc(cont),
+        user1Auth, 400);
+    get("/search-deep?q=" + enc(tag)
+        + "&created_after=2025-01-01T00:00:00Z&owned_by=me"
+        + "&category_id=" + enc(catA) + "&category_id=" + enc(catB) + "&category_match=any&limit=1&continuation=" + enc(cont),
+        user1Auth, 400);
+    get("/search-deep?q=" + enc(tag)
+        + "&created_after=2025-01-01T00:00:00Z&owned_by=" + enc("me," + user2Uuid)
+        + "&category_id=" + enc(catA) + "&category_id=" + enc(catB) + "&category_match=all&limit=1&continuation=" + enc(cont),
+        user1Auth, 400);
+  }
+
+  @Test
+  void terminologySourceSystemRuleKindUncappedValueCountAndSummaryProjectionWorkOverHttp() throws Exception {
+    String tag = "termprobe" + UUID.randomUUID().toString().replace("-", "");
+    String vcEnum = indexRichValueConstraint(tag + " Enum", "iri",
+        List.of("HP"), List.of("bioportal"), List.of("enumerated"), 2, true);
+    String vcWholeNcit = indexRichValueConstraint(tag + " WholeNCIT", "iri",
+        List.of("NCIT"), List.of("bioportal"), List.of("ontology"), 25_000, false);
+    String vcFhirBranch = indexRichValueConstraint(tag + " FhirBranch", "iri",
+        List.of("LOINC"), List.of("fhir"), List.of("branch"), 45, true);
+    refresh();
+
+    for (String route : List.of("/search?", "/search-deep?", "/search-deep?continuation=start&")) {
+      // Case-insensitive term_source matches unexpanded whole-ontology constraints and projects termSources/answersExpanded/valueCount.
+      JsonNode ncit = get(route + "q=" + enc(tag) + "&term_source=ncit&limit=10", user1Auth);
+      assertEquals(Set.of(vcWholeNcit), resourceIds(ncit));
+      JsonNode hit = ncit.path("resources").get(0);
+      assertEquals(List.of("NCIT"),
+          java.util.stream.StreamSupport.stream(hit.path("termSources").spliterator(), false).map(JsonNode::asText).toList());
+      assertFalse(hit.path("answersExpanded").asBoolean(true));
+      assertEquals(25_000, hit.path("valueCount").asInt());
+
+      // Uncapped totals > 1,000 work with min_values.
+      assertEquals(Set.of(vcWholeNcit),
+          resourceIds(get(route + "q=" + enc(tag) + "&min_values=5000&limit=10", user1Auth)));
+
+      // source_system and rule_kind filters (single and multi).
+      assertEquals(Set.of(vcFhirBranch),
+          resourceIds(get(route + "q=" + enc(tag) + "&source_system=FHIR&limit=10", user1Auth)));
+      assertEquals(Set.of(vcEnum, vcWholeNcit, vcFhirBranch),
+          resourceIds(get(route + "q=" + enc(tag) + "&source_system=bioportal,fhir&limit=10", user1Auth)));
+      assertEquals(Set.of(vcWholeNcit),
+          resourceIds(get(route + "q=" + enc(tag) + "&rule_kind=ontology&limit=10", user1Auth)));
+      assertEquals(Set.of(vcEnum, vcFhirBranch),
+          resourceIds(get(route + "q=" + enc(tag) + "&rule_kind=enumerated,branch&limit=10", user1Auth)));
+
+      // 400 validation & conflict refusals.
+      for (String bad : List.of("term_source=NCIT*", "source_system=", "rule_kind=bogus",
+          "term_source=NCIT&id=" + enc(vcEnum), "term_source=NCIT&is_based_on=" + enc(templateIri(PRIVATE_ID)),
+          "term_source=NCIT&mode=special-folders", "source_system=fhir&is_based_on=" + enc(templateIri(PRIVATE_ID)),
+          "rule_kind=ontology&is_based_on=" + enc(templateIri(PRIVATE_ID)))) {
+        get(route + bad, user1Auth, 400);
+      }
+    }
+
+    // Continuation rejects changing term_source, source_system, or rule_kind.
+    JsonNode deep = get("/search-deep?q=" + enc(tag)
+        + "&source_system=bioportal,fhir&rule_kind=enumerated,branch,ontology&limit=1&continuation=start", user1Auth);
+    String cont = deep.path("continuation").asText();
+    assertFalse(cont.isBlank());
+    get("/search-deep?q=" + enc(tag)
+        + "&source_system=fhir&rule_kind=enumerated,branch,ontology&limit=1&continuation=" + enc(cont), user1Auth, 400);
+    get("/search-deep?q=" + enc(tag)
+        + "&source_system=bioportal,fhir&rule_kind=ontology&limit=1&continuation=" + enc(cont), user1Auth, 400);
+  }
+
+  @Test
+  void folderIdZeroLeakageIsOpenDirectAndInheritedAndComposableIsBasedOnWorkOverHttp() throws Exception {
+    String tag = "folderopen" + UUID.randomUUID().toString().replace("-", "");
+    var owner = TestAuthUtil.getTestUser1(cedarConfig);
+    var reader = TestAuthUtil.getTestUser2(cedarConfig);
+    var folders = CedarDataServices.getInstance().getFolderServiceSession(CedarRequestContextFactory.fromUser(owner));
+    var homeId = folders.findHomeFolderOf().getResourceId();
+
+    var parentFolderId = createSubfolder(folders, homeId, tag + " parent");
+    setReaderGrantForFolder(parentFolderId, true);
+    var childFolderId = createSubfolder(folders, parentFolderId, tag + " child");
+    var privateFolderId = createSubfolder(folders, homeId, tag + " private");
+    var missingFolderId = cedarConfig.getLinkedDataUtil()
+        .buildNewLinkedDataIdObject(org.metadatacenter.id.CedarFolderId.class);
+    var openFolderId = createSubfolder(folders, homeId, tag + " open");
+    org.junit.jupiter.api.Assertions.assertTrue(folders.setOpen(openFolderId));
+    var subUnderOpenId = createSubfolder(folders, openFolderId, tag + " sub-open");
+
+    String tInside = indexRichTemplate("fo-in-" + tag, tag + " Inside", "d", null, "1.0.0", "bibo:draft",
+        "2025-05-01T00:00:00Z", owner.getId(), owner.getId(), List.of(), false, List.of(readKey(reader.getId())),
+        List.of(homeId.getId(), parentFolderId.getId(), childFolderId.getId()), false);
+    String tSecret = indexRichTemplate("fo-sec-" + tag, tag + " Secret", "d", null, "1.0.0", "bibo:draft",
+        "2025-05-01T00:00:00Z", owner.getId(), owner.getId(), List.of(), false, List.of(),
+        List.of(homeId.getId(), privateFolderId.getId()), false);
+    // Directly shared artifact beneath privateFolderId (user2 has READ on the artifact, NOT on privateFolderId).
+    String tDirectlySharedUnderPrivate = indexRichTemplate("fo-dsh-" + tag, tag + " DirectUnderPrivate", "d", null,
+        "1.0.0", "bibo:draft", "2025-05-01T00:00:00Z", owner.getId(), owner.getId(), List.of(), false,
+        List.of(readKey(reader.getId())), List.of(homeId.getId(), privateFolderId.getId()), false);
+    String tInheritedOpen = indexRichTemplate("fo-inh-" + tag, tag + " InheritedOpen", "d", null, "1.0.0", "bibo:published",
+        "2025-05-01T00:00:00Z", owner.getId(), owner.getId(), List.of(), false, List.of(readKey(reader.getId())),
+        List.of(homeId.getId(), openFolderId.getId(), subUnderOpenId.getId()), true);
+    String tDirectOpen = indexRichTemplate("fo-dir-" + tag, tag + " DirectOpen", "d", null, "1.0.0", "bibo:published",
+        "2025-05-01T00:00:00Z", owner.getId(), owner.getId(), List.of(), true, List.of(readKey(reader.getId())),
+        List.of(homeId.getId()), true);
+
+    // Composable is_based_on instance inside childFolderId with open status, category, and 2 boolean answers.
+    var categories = CedarDataServices.getInstance().getCategoryServiceSession(CedarRequestContextFactory.fromUser(owner));
+    String instCat = categories.createCategory(categories.getRootCategory().getResourceId(), "InstCat " + tag, "d", null).getId();
+    String instMatch = indexRichInstance(tInside, tag + " MatchInst", owner.getId(), owner.getId(),
+        "2025-07-01T00:00:00Z", List.of(instCat), List.of(homeId.getId(), parentFolderId.getId(), childFolderId.getId()),
+        true, List.of(readKey(reader.getId())), true, false);
+    String instOther = indexRichInstance(tInside, tag + " OtherInst", owner.getId(), owner.getId(),
+        "2025-04-01T00:00:00Z", List.of(), List.of(homeId.getId()), false, List.of(readKey(reader.getId())),
+        true, true);
+    refresh();
+
+    String adminAuth = TestAuthUtil.getAdminUserAuthHeader(cedarConfig);
+    String parentUuid = parentFolderId.getId().substring(parentFolderId.getId().lastIndexOf('/') + 1);
+    for (String route : List.of("/search?", "/search-deep?", "/search-deep?continuation=start&")) {
+      // Unscoped search finds the directly shared artifact, proving user2's direct grant is active.
+      org.junit.jupiter.api.Assertions.assertTrue(
+          resourceIds(get(route + "q=" + enc(tag) + "&limit=20", user2Auth)).contains(tDirectlySharedUnderPrivate),
+          route + " unscoped search should return directly shared artifact");
+
+      // Recursive folder_id accepts UUID, folders/<uuid>, and full IRI when user2 can read parentFolderId.
+      assertEquals(Set.of(tInside, instMatch),
+          resourceIds(get(route + "q=" + enc(tag) + "&folder_id=" + enc(parentUuid) + "&limit=20", user2Auth)));
+      assertEquals(Set.of(tInside, instMatch),
+          resourceIds(get(route + "q=" + enc(tag) + "&folder_id=" + enc("folders/" + parentUuid) + "&limit=20", user2Auth)));
+      assertEquals(Set.of(tInside, instMatch),
+          resourceIds(get(route + "q=" + enc(tag) + "&folder_id=" + enc(parentFolderId.getId()) + "&limit=20", user2Auth)));
+
+      // CRITICAL #1: privateFolderId must return 0 hits (NOT tDirectlySharedUnderPrivate!) and MUST be
+      // indistinguishable from a missing folder ID for user2, while owner and admin (READ_NOT_READABLE_NODE) see both.
+      JsonNode privateResp = get(route + "folder_id=" + enc(privateFolderId.getId()) + "&limit=20", user2Auth);
+      JsonNode missingResp = get(route + "folder_id=" + enc(missingFolderId.getId()) + "&limit=20", user2Auth);
+      assertEquals(0, privateResp.path("totalCount").asInt(), privateResp.toString());
+      assertEquals(Set.of(), resourceIds(privateResp));
+      assertFalse(privateResp.has("continuation"), privateResp.toString());
+      assertEquals(normalizeFolderId(missingResp, missingFolderId.getId()),
+          normalizeFolderId(privateResp, privateFolderId.getId()),
+          route + " inaccessible and missing folder_id must return identical empty responses");
+
+      assertEquals(Set.of(tSecret, tDirectlySharedUnderPrivate),
+          resourceIds(get(route + "folder_id=" + enc(privateFolderId.getId()) + "&limit=20", user1Auth)));
+      assertEquals(Set.of(tSecret, tDirectlySharedUnderPrivate),
+          resourceIds(get(route + "folder_id=" + enc(privateFolderId.getId()) + "&limit=20", adminAuth)));
+
+      // is_open=true (direct + inherited) vs is_open=false.
+      assertEquals(Set.of(tInheritedOpen, tDirectOpen, instMatch),
+          resourceIds(get(route + "q=" + enc(tag) + "&is_open=true&limit=20", user2Auth)));
+      assertEquals(Set.of(tInside, tDirectlySharedUnderPrivate, instOther),
+          resourceIds(get(route + "q=" + enc(tag) + "&is_open=false&limit=20", user2Auth)));
+
+      // Strict boolean validation on is_open and incompatibility refusals.
+      for (String bad : List.of("is_open=yes", "is_open=", "folder_id=bad-folder-id",
+          "folder_id=" + enc(parentFolderId.getId()) + "&id=" + enc(tInside),
+          "folder_id=" + enc(parentFolderId.getId()) + "&mode=special-folders",
+          "is_open=true&id=" + enc(tInside), "is_open=true&mode=special-folders")) {
+        get(route + bad, user1Auth, 400);
+      }
+
+      // Composable is_based_on with q, category_id, sharing, owned_by, created_by, created_after, folder_id, is_open, and 2 boolean pairs.
+      String composed = route + "is_based_on=" + enc(tInside) + "&q=" + enc("MatchInst")
+          + "&category_id=" + enc(instCat) + "&sharing=shared-with-me"
+          + "&owned_by=" + enc(owner.getId()) + "&created_by=" + enc(owner.getId())
+          + "&created_after=2025-06-01T00:00:00Z&folder_id=" + enc(parentFolderId.getId())
+          + "&is_open=true&boolean_path=" + enc("/Samples/Frozen") + "&boolean_answer=true"
+          + "&boolean_path=" + enc("/Samples/Other") + "&boolean_answer=false&limit=20";
+      assertEquals(Set.of(instMatch), resourceIds(get(composed, user2Auth)));
+
+      // is_based_on refuses non-instance resource_types and schema-only parameters with 400.
+      for (String bad : List.of(
+          "is_based_on=" + enc(tInside) + "&resource_types=template",
+          "is_based_on=" + enc(tInside) + "&datatype=iri",
+          "is_based_on=" + enc(tInside) + "&value_count=2",
+          "is_based_on=" + enc(tInside) + "&min_values=1",
+          "is_based_on=" + enc(tInside) + "&max_values=10",
+          "is_based_on=" + enc(tInside) + "&term_source=NCIT",
+          "is_based_on=" + enc(tInside) + "&source_system=fhir",
+          "is_based_on=" + enc(tInside) + "&rule_kind=enumerated",
+          "is_based_on=" + enc(tInside) + "&min_version=1",
+          "is_based_on=" + enc(tInside) + "&max_version=1",
+          "is_based_on=" + enc(tInside) + "&version=latest",
+          "is_based_on=" + enc(tInside) + "&publication_status=bibo:published",
+          "is_based_on=" + enc(tInside) + "&id=" + enc(instMatch),
+          "is_based_on=" + enc(tInside) + "&mode=special-folders")) {
+        get(route + bad, user1Auth, 400);
+      }
+    }
+
+    // Continuation rejects changing folder_id or is_open, and paging links preserve both.
+    JsonNode page1 = get("/search?q=" + enc(tag) + "&is_open=true&sort=name&limit=1", user2Auth);
+    assertEquals(3, page1.path("totalCount").asInt());
+    URI next = URI.create(page1.path("paging").path("next").asText());
+    org.junit.jupiter.api.Assertions.assertTrue(next.getRawQuery().contains("is_open=true"), next.toString());
+    JsonNode page2 = get(next.getRawPath() + "?" + next.getRawQuery(), user2Auth);
+    org.junit.jupiter.api.Assertions.assertTrue(page2.path("paging").path("prev").asText().contains("is_open=true"));
+
+    JsonNode deep = get("/search-deep?q=" + enc(tag) + "&folder_id=" + enc(parentFolderId.getId())
+        + "&limit=1&continuation=start", user2Auth);
+    String cont = deep.path("continuation").asText();
+    assertFalse(cont.isBlank(), deep.toString());
+    get("/search-deep?q=" + enc(tag) + "&folder_id=" + enc(openFolderId.getId())
+        + "&limit=1&continuation=" + enc(cont), user2Auth, 400);
+    get("/search-deep?q=" + enc(tag) + "&folder_id=" + enc(parentFolderId.getId())
+        + "&is_open=false&limit=1&continuation=" + enc(cont), user2Auth, 400);
+
+    // Revoking READ on parentFolderId mid-walk must cause the resumed continuation to return 0 hits without running OpenSearch.
+    setReaderGrantForFolder(parentFolderId, false);
+    try {
+      JsonNode revokedResume = get("/search-deep?q=" + enc(tag) + "&folder_id=" + enc(parentFolderId.getId())
+          + "&limit=1&continuation=" + enc(cont), user2Auth);
+      assertEquals(0, revokedResume.path("totalCount").asInt(), revokedResume.toString());
+      assertEquals(Set.of(), resourceIds(revokedResume));
+      assertFalse(revokedResume.has("continuation"), revokedResume.toString());
+    } finally {
+      setReaderGrantForFolder(parentFolderId, true);
+    }
+  }
+
+  @Test
+  void versionSortedContinuationWalksMixedVersionedAndUnversionedResourcesWithoutNpe() throws Exception {
+    String tag = "verwalk" + UUID.randomUUID().toString().replace("-", "");
+    var owner = TestAuthUtil.getTestUser1(cedarConfig);
+    var folders = CedarDataServices.getInstance().getFolderServiceSession(CedarRequestContextFactory.fromUser(owner));
+    var homeId = folders.findHomeFolderOf().getResourceId();
+
+    var folderId = createSubfolder(folders, homeId, tag + " Folder");
+    indexRichFolder(folderId, tag + " Folder", List.of(), List.of(homeId.getId()), false);
+    String v1 = indexRichTemplate("vw-1-" + tag, tag + " V1", "d", null, "1.0.0", "bibo:published",
+        "2025-05-01T00:00:00Z", owner.getId(), owner.getId(), List.of(), false, List.of());
+    String v2 = indexRichTemplate("vw-2-" + tag, tag + " V2", "d", null, "2.0.0", "bibo:published",
+        "2025-05-01T00:00:00Z", owner.getId(), owner.getId(), List.of(), false, List.of());
+    String instId = indexAnswer(v1, tag + " Instance", List.of(true), true);
+    refresh();
+
+    Set<String> allExpected = Set.of(folderId.getId(), v1, v2, instId);
+    for (String sort : List.of("version", "-version", "foldersFirst,-version")) {
+      List<String> walked = new ArrayList<>();
+      String continuation = "start";
+      int pages = 0;
+      while (continuation != null && pages++ < 10) {
+        JsonNode page = get("/search-deep?q=" + enc(tag) + "&version=all&sort=" + enc(sort)
+            + "&limit=1&continuation=" + enc(continuation), user1Auth);
+        assertEquals(4, page.path("totalCount").asInt(), sort + " page " + pages + ": " + page);
+        walked.addAll(orderedIds(page));
+        continuation = page.path("continuation").isTextual() ? page.path("continuation").asText() : null;
+      }
+      assertEquals(4, walked.size(), sort + " walked=" + walked);
+      assertEquals(allExpected, Set.copyOf(walked), sort + " walked=" + walked);
+      if ("version".equals(sort)) {
+        assertEquals(List.of(v1, v2), walked.subList(0, 2), sort);
+      } else if ("-version".equals(sort)) {
+        assertEquals(List.of(v2, v1), walked.subList(0, 2), sort);
+      } else {
+        assertEquals(List.of(folderId.getId(), v2, v1, instId), walked, sort);
+      }
+    }
+  }
+
+  @Test
+  void shallowSearchSuppressesNextAndLastLinksBeyondMaxResultWindow() throws Exception {
+    String tag = "windowcap" + UUID.randomUUID().toString().replace("-", "");
+    var owner = TestAuthUtil.getTestUser1(cedarConfig);
+    for (int i = 1; i <= 3; i++) {
+      indexRichTemplate("wc-" + i + "-" + tag, tag + " Item " + i, "d", null, "1.0.0", "bibo:published",
+          "2025-05-01T00:00:00Z", owner.getId(), owner.getId(), List.of(), false, List.of());
+    }
+    refresh();
+
+    java.lang.reflect.Field windowField =
+        org.metadatacenter.config.OpensearchConfig.class.getDeclaredField("maxResultWindow");
+    windowField.setAccessible(true);
+    int originalWindow = windowField.getInt(cedarConfig.getElasticsearchConfig());
+    try {
+      windowField.setInt(cedarConfig.getElasticsearchConfig(), 2);
+
+      // Shallow /search with maxResultWindow=2 and totalCount=3:
+      // offset=0, limit=1 -> next (offset=1, 1+1<=2) allowed, last (offset=2, 2+1>2) suppressed!
+      JsonNode shallow0 = get("/search?q=" + enc(tag) + "&sort=name&limit=1&offset=0", user1Auth);
+      assertEquals(3, shallow0.path("totalCount").asInt());
+      org.junit.jupiter.api.Assertions.assertTrue(shallow0.path("paging").has("first"), shallow0.path("paging").toString());
+      org.junit.jupiter.api.Assertions.assertTrue(shallow0.path("paging").has("next"), shallow0.path("paging").toString());
+      assertFalse(shallow0.path("paging").has("last"), "shallow /search must not emit last past maxResultWindow: " + shallow0.path("paging"));
+
+      // offset=1, limit=1 -> next (offset=2, 2+1>2) and last (offset=2) BOTH suppressed!
+      JsonNode shallow1 = get("/search?q=" + enc(tag) + "&sort=name&limit=1&offset=1", user1Auth);
+      org.junit.jupiter.api.Assertions.assertTrue(shallow1.path("paging").has("first"), shallow1.path("paging").toString());
+      org.junit.jupiter.api.Assertions.assertTrue(shallow1.path("paging").has("prev"), shallow1.path("paging").toString());
+      assertFalse(shallow1.path("paging").has("next"), "shallow /search must not emit next past maxResultWindow: " + shallow1.path("paging"));
+      assertFalse(shallow1.path("paging").has("last"), shallow1.path("paging").toString());
+
+      // /search-deep has no shallow window cap and keeps both next and last cleanly.
+      JsonNode deep1 = get("/search-deep?q=" + enc(tag) + "&sort=name&limit=1&offset=1", user1Auth);
+      org.junit.jupiter.api.Assertions.assertTrue(deep1.path("paging").has("next"), deep1.path("paging").toString());
+      org.junit.jupiter.api.Assertions.assertTrue(deep1.path("paging").has("last"), deep1.path("paging").toString());
+      URI deepNext = URI.create(deep1.path("paging").path("next").asText());
+      assertEquals(1, get(deepNext.getRawPath() + "?" + deepNext.getRawQuery(), user1Auth).path("resources").size());
+    } finally {
+      windowField.setInt(cedarConfig.getElasticsearchConfig(), originalWindow);
+    }
+  }
+
+  @Test
+  void pagingLinksForwardEveryV1SearchParameterAcrossFirstNextPrevAndLast() throws Exception {
+    String tag = "linkprobe" + UUID.randomUUID().toString().replace("-", "");
+    var owner = TestAuthUtil.getTestUser1(cedarConfig);
+    var folders = CedarDataServices.getInstance().getFolderServiceSession(CedarRequestContextFactory.fromUser(owner));
+    var homeId = folders.findHomeFolderOf().getResourceId();
+    var folderId = createSubfolder(folders, homeId, tag + " folder");
+    var categories = CedarDataServices.getInstance().getCategoryServiceSession(CedarRequestContextFactory.fromUser(owner));
+    String cat1 = categories.createCategory(categories.getRootCategory().getResourceId(), "LP1 " + tag, "d", null).getId();
+    String cat2 = categories.createCategory(categories.getRootCategory().getResourceId(), "LP2 " + tag, "d", null).getId();
+
+    for (int i = 1; i <= 2; i++) {
+      String cedarId = newValueConstraintIri();
+      String docId = valueConstraintDocumentId(cedarId);
+      FolderServerArtifact vc = ValueConstraintOpenSearchFixtures.newGraphValueConstraint(
+          cedarId, tag + " VC " + i, "1." + i + ".0", BiboStatus.PUBLISHED);
+      org.junit.jupiter.api.Assertions.assertNotNull(folders.createResourceAsChildOfId(vc, homeId));
+      Map<String, Object> info = new LinkedHashMap<>();
+      info.put("@id", cedarId);
+      info.put("resourceType", CedarResourceType.VALUE_CONSTRAINT.getValue());
+      info.put("schema:name", tag + " VC " + i);
+      info.put("datatype", "iri");
+      info.put("pav:version", "1." + i + ".0");
+      info.put("bibo:status", "bibo:published");
+      info.put("ownedBy", owner.getId());
+      info.put("pav:createdBy", owner.getId());
+      info.put("pav:createdOn", "2025-05-10T00:00:00Z");
+      info.put("pav:lastUpdatedOn", "2025-05-10T00:00:00Z");
+      info.put("isOpen", true);
+      Map<String, Object> doc = new LinkedHashMap<>();
+      doc.put("cid", cedarId);
+      doc.put("summaryText", tag + " VC " + i);
+      doc.put("users", List.of(readKey(owner.getId())));
+      doc.put("categories", List.of(cat1, cat2));
+      doc.put("versionKey", org.metadatacenter.model.ResourceVersion.forValue("1." + i + ".0").sortableKey());
+      doc.put("ancestorFolderIds", List.of(homeId.getId(), folderId.getId()));
+      doc.put("isOpenEffective", true);
+      doc.put("info", info);
+      doc.put("possibleValues", Map.of(
+          "termSources", List.of("NCIT"),
+          "sourceSystems", List.of("bioportal"),
+          "ruleKinds", List.of("enumerated"),
+          "valueCount", 3,
+          "answersExpanded", true));
+      openSearch.index(new IndexRequest(INDEX_NAME).id(docId).source(doc), RequestOptions.DEFAULT);
+    }
+    refresh();
+
+    String query = "q=" + enc(tag)
+        + "&q_fields=name"
+        + "&min_version=1&max_version=1.9"
+        + "&created_after=2025-05-01T00:00:00Z&created_before=2025-06-01T00:00:00Z"
+        + "&owned_by=me&created_by=me"
+        + "&category_id=" + enc(cat1) + "&category_id=" + enc(cat2) + "&category_match=all"
+        + "&term_source=NCIT&source_system=bioportal&rule_kind=enumerated"
+        + "&folder_id=" + enc(folderId.getId())
+        + "&is_open=true&sort=version&limit=1";
+
+    Map<String, List<String>> expectedDecoded = new LinkedHashMap<>();
+    expectedDecoded.put("q_fields", List.of("name"));
+    expectedDecoded.put("min_version", List.of("1"));
+    expectedDecoded.put("max_version", List.of("1.9"));
+    expectedDecoded.put("created_after", List.of("2025-05-01T00:00:00Z"));
+    expectedDecoded.put("created_before", List.of("2025-06-01T00:00:00Z"));
+    expectedDecoded.put("owned_by", List.of("me"));
+    expectedDecoded.put("created_by", List.of("me"));
+    expectedDecoded.put("category_id", List.of(cat1, cat2));
+    expectedDecoded.put("category_match", List.of("all"));
+    expectedDecoded.put("term_source", List.of("NCIT"));
+    expectedDecoded.put("source_system", List.of("bioportal"));
+    expectedDecoded.put("rule_kind", List.of("enumerated"));
+    expectedDecoded.put("is_open", List.of("true"));
+
+    for (String route : List.of("/search?", "/search-deep?")) {
+      JsonNode page1 = get(route + query, user1Auth);
+      assertEquals(2, page1.path("totalCount").asInt(), page1.toString());
+      for (String rel : List.of("first", "next", "last")) {
+        String link = page1.path("paging").path(rel).asText("");
+        assertFalse(link.isBlank(), route + " missing paging." + rel + ": " + page1.path("paging"));
+        Map<String, List<String>> decoded = decodeQueryParams(URI.create(link).getRawQuery());
+        for (var entry : expectedDecoded.entrySet()) {
+          assertEquals(entry.getValue(), decoded.get(entry.getKey()),
+              route + " paging." + rel + " parameter " + entry.getKey() + ": " + link);
+        }
+        org.junit.jupiter.api.Assertions.assertNotNull(decoded.get("folder_id"), link);
+        assertEquals(1, decoded.get("folder_id").size(), link);
+      }
+      URI nextUri = URI.create(page1.path("paging").path("next").asText());
+      JsonNode page2 = get(nextUri.getRawPath() + "?" + nextUri.getRawQuery(), user1Auth);
+      assertEquals(2, page2.path("totalCount").asInt());
+      assertEquals(1, page2.path("currentOffset").asInt());
+      String prev = page2.path("paging").path("prev").asText("");
+      assertFalse(prev.isBlank(), route + " missing paging.prev");
+      Map<String, List<String>> prevDecoded = decodeQueryParams(URI.create(prev).getRawQuery());
+      for (var entry : expectedDecoded.entrySet()) {
+        assertEquals(entry.getValue(), prevDecoded.get(entry.getKey()),
+            route + " paging.prev parameter " + entry.getKey() + ": " + prev);
+      }
+    }
+
+    // Repeated ordered boolean_path/boolean_answer pairs survive paging links in exact paired order.
+    String tmpl = indexRichTemplate("bp-tmpl-" + tag, tag + " BoolTmpl", "d", null, "1.0.0", "bibo:published",
+        "2025-05-01T00:00:00Z", owner.getId(), owner.getId(), List.of(), false, List.of());
+    String b1 = indexRichInstance(tmpl, tag + " BoolInst 1", owner.getId(), owner.getId(),
+        "2025-05-10T00:00:00Z", List.of(), List.of(homeId.getId()), false, List.of(), true, false);
+    String b2 = indexRichInstance(tmpl, tag + " BoolInst 2", owner.getId(), owner.getId(),
+        "2025-05-11T00:00:00Z", List.of(), List.of(homeId.getId()), false, List.of(), true, false);
+    refresh();
+    String boolQuery = "is_based_on=" + enc(tmpl)
+        + "&boolean_path=" + enc("/Samples/Frozen") + "&boolean_answer=true"
+        + "&boolean_path=" + enc("/Samples/Other") + "&boolean_answer=false"
+        + "&sort=name&limit=1";
+    for (String route : List.of("/search?", "/search-deep?", "/search-deep?continuation=start&")) {
+      JsonNode bp1 = get(route + boolQuery, user1Auth);
+      assertEquals(2, bp1.path("totalCount").asInt(), route + ": " + bp1);
+      String nextLink = bp1.path("paging").path("next").asText("");
+      assertFalse(nextLink.isBlank(), route + " missing next: " + bp1);
+      Map<String, List<String>> nextParams = decodeQueryParams(URI.create(nextLink).getRawQuery());
+      assertEquals(List.of("/Samples/Frozen", "/Samples/Other"), nextParams.get("boolean_path"), nextLink);
+      assertEquals(List.of("true", "false"), nextParams.get("boolean_answer"), nextLink);
+      URI nextUri = URI.create(nextLink);
+      JsonNode bp2 = get(nextUri.getRawPath() + "?" + nextUri.getRawQuery(), user1Auth);
+      assertEquals(Set.of(b1, b2), union(resourceIds(bp1), resourceIds(bp2)));
+    }
+  }
+
+  private static org.metadatacenter.id.CedarFolderId createSubfolder(
+      org.metadatacenter.server.FolderServiceSession folders,
+      org.metadatacenter.id.CedarFolderId parentId, String name) throws Exception {
+    var folder = new org.metadatacenter.model.folderserver.basic.FolderServerFolder();
+    folder.setName(name);
+    var id = cedarConfig.getLinkedDataUtil().buildNewLinkedDataIdObject(org.metadatacenter.id.CedarFolderId.class);
+    org.junit.jupiter.api.Assertions.assertNotNull(folders.createFolderAsChildOfId(folder, parentId, id));
+    return id;
+  }
+
+  private static String indexRichTemplate(String suffix, String name, String description, String identifier,
+                                          String version, String status, String createdOn, String ownedBy,
+                                          String createdBy, List<String> categories, boolean isOpen,
+                                          List<String> extraReaders) throws Exception {
+    return indexRichTemplate(suffix, name, description, identifier, version, status, createdOn, ownedBy, createdBy,
+        categories, isOpen, extraReaders, List.of(), isOpen);
+  }
+
+  private static String indexRichTemplate(String suffix, String name, String description, String identifier,
+                                          String version, String status, String createdOn, String ownedBy,
+                                          String createdBy, List<String> categories, boolean isOpen,
+                                          List<String> extraReaders, List<String> ancestorFolderIds,
+                                          boolean isOpenEffective) throws Exception {
+    String documentId = templateId(suffix);
+    String cedarId = templateIri(documentId);
+    var owner = TestAuthUtil.getTestUser1(cedarConfig);
+    String effectiveOwner = ownedBy != null ? ownedBy : owner.getId();
+    String effectiveCreator = createdBy != null ? createdBy : effectiveOwner;
+    var ownerContext = CedarRequestContextFactory.fromUser(owner);
+    var folders = CedarDataServices.getInstance().getFolderServiceSession(ownerContext);
+    FolderServerTemplate template = new FolderServerTemplate();
+    template.setId(cedarId);
+    template.setName(name);
+    template.setDescription(description);
+    template.setVersion(version);
+    template.setPublicationStatus(status);
+    org.junit.jupiter.api.Assertions.assertNotNull(
+        folders.createResourceAsChildOfId(template, folders.findHomeFolderOf().getResourceId()));
+    List<String> users = new ArrayList<>();
+    users.add(readKey(owner.getId()));
+    users.addAll(extraReaders);
+    setReaderGrant(documentId, extraReaders.contains(readKey(TestAuthUtil.getTestUser2(cedarConfig).getId())));
+
+    Map<String, Object> info = new LinkedHashMap<>();
+    info.put("@id", cedarId);
+    info.put("resourceType", "template");
+    info.put("schema:name", name);
+    info.put("schema:description", description);
+    if (identifier != null) info.put("schema:identifier", identifier);
+    info.put("pav:version", version);
+    info.put("bibo:status", status);
+    info.put("pav:createdOn", createdOn);
+    info.put("pav:lastUpdatedOn", createdOn);
+    info.put("ownedBy", effectiveOwner);
+    info.put("pav:createdBy", effectiveCreator);
+    info.put("isOpen", isOpen);
+
+    Map<String, Object> document = new LinkedHashMap<>();
+    document.put("cid", cedarId);
+    document.put("summaryText", name + " " + description + (identifier != null ? " " + identifier : ""));
+    document.put("users", users);
+    if (categories != null && !categories.isEmpty()) document.put("categories", categories);
+    document.put("versionKey", org.metadatacenter.model.ResourceVersion.forValue(version).sortableKey());
+    if (!ancestorFolderIds.isEmpty()) document.put("ancestorFolderIds", ancestorFolderIds);
+    document.put("isOpenEffective", isOpenEffective);
+    document.put("info", info);
+
+    openSearch.index(new IndexRequest(INDEX_NAME).id(documentId).source(document), RequestOptions.DEFAULT);
+    SEEDED_DOCUMENT_IDS.add(documentId);
+    return cedarId;
+  }
+
+  private static String indexRichValueConstraint(String name, String datatype, List<String> termSources,
+                                                 List<String> sourceSystems, List<String> ruleKinds,
+                                                 int valueCount, boolean answersExpanded) throws Exception {
+    String cedarId = newValueConstraintIri();
+    String documentId = valueConstraintDocumentId(cedarId);
+    var owner = TestAuthUtil.getTestUser1(cedarConfig);
+    var folders = CedarDataServices.getInstance().getFolderServiceSession(CedarRequestContextFactory.fromUser(owner));
+    FolderServerArtifact vc = ValueConstraintOpenSearchFixtures.newGraphValueConstraint(
+        cedarId, name, "1.0.0", BiboStatus.PUBLISHED);
+    org.junit.jupiter.api.Assertions.assertNotNull(
+        folders.createResourceAsChildOfId(vc, folders.findHomeFolderOf().getResourceId()));
+
+    Map<String, Object> info = new LinkedHashMap<>();
+    info.put("@id", cedarId);
+    info.put("resourceType", CedarResourceType.VALUE_CONSTRAINT.getValue());
+    info.put("schema:name", name);
+    info.put("datatype", datatype);
+    info.put("pav:version", "1.0.0");
+    info.put("bibo:status", "bibo:published");
+    info.put("ownedBy", owner.getId());
+
+    Map<String, Object> pv = new LinkedHashMap<>();
+    pv.put("termSources", termSources);
+    pv.put("sourceSystems", sourceSystems);
+    pv.put("ruleKinds", ruleKinds);
+    pv.put("valueCount", valueCount);
+    pv.put("answersExpanded", answersExpanded);
+
+    Map<String, Object> document = new LinkedHashMap<>();
+    document.put("cid", cedarId);
+    document.put("summaryText", name);
+    document.put("users", List.of(readKey(owner.getId())));
+    document.put("versionKey", org.metadatacenter.model.ResourceVersion.forValue("1.0.0").sortableKey());
+    document.put("info", info);
+    document.put("possibleValues", pv);
+
+    openSearch.index(new IndexRequest(INDEX_NAME).id(documentId).source(document), RequestOptions.DEFAULT);
+    SEEDED_DOCUMENT_IDS.add(documentId);
+    return cedarId;
+  }
+
+  private static String indexRichInstance(String templateId, String name, String ownedBy, String createdBy,
+                                          String createdOn, List<String> categories, List<String> ancestorFolderIds,
+                                          boolean isOpenEffective, List<String> extraReaders,
+                                          boolean frozenVal, boolean otherVal) throws Exception {
+    var owner = TestAuthUtil.getTestUser1(cedarConfig);
+    var folders = CedarDataServices.getInstance().getFolderServiceSession(CedarRequestContextFactory.fromUser(owner));
+    String id = cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.INSTANCE);
+    var instance = new FolderServerInstance();
+    instance.setId(id);
+    instance.setName(name);
+    instance.setIsBasedOn(CedarTemplateId.build(templateId));
+    org.junit.jupiter.api.Assertions.assertNotNull(
+        folders.createResourceAsChildOfId(instance, folders.findHomeFolderOf().getResourceId()));
+    List<String> users = new ArrayList<>();
+    users.add(readKey(owner.getId()));
+    users.addAll(extraReaders);
+    if (extraReaders.contains(readKey(TestAuthUtil.getTestUser2(cedarConfig).getId()))) {
+      setReaderGrantForArtifact(org.metadatacenter.id.CedarTemplateInstanceId.build(id), true);
+    }
+
+    Map<String, Object> info = new LinkedHashMap<>();
+    info.put("@id", id);
+    info.put("resourceType", "instance");
+    info.put("schema:name", name);
+    info.put("schema:isBasedOn", templateId);
+    info.put("ownedBy", ownedBy);
+    info.put("pav:createdBy", createdBy);
+    info.put("pav:createdOn", createdOn);
+    info.put("pav:lastUpdatedOn", createdOn);
+
+    Map<String, Object> document = new LinkedHashMap<>();
+    document.put("cid", id);
+    document.put("summaryText", name);
+    document.put("users", users);
+    if (!categories.isEmpty()) document.put("categories", categories);
+    if (!ancestorFolderIds.isEmpty()) document.put("ancestorFolderIds", ancestorFolderIds);
+    document.put("isOpenEffective", isOpenEffective);
+    document.put("info", info);
+    document.put("booleanTemplate", templateId);
+    document.put("booleanAnswers", List.of(
+        Map.of("path", "/Samples/Frozen", "values", List.of(frozenVal)),
+        Map.of("path", "/Samples/Other", "values", List.of(otherVal))));
+
+    openSearch.index(new IndexRequest(INDEX_NAME).id(id).source(document), RequestOptions.DEFAULT);
+    return id;
+  }
+
+  private static List<String> orderedIds(JsonNode response) {
+    return java.util.stream.StreamSupport.stream(response.path("resources").spliterator(), false)
+        .map(r -> r.path("@id").asText()).toList();
+  }
+
+  private static Set<String> union(Set<String> a, Set<String> b) {
+    Set<String> out = new HashSet<>(a);
+    out.addAll(b);
+    return out;
+  }
+
+  private static void setReaderGrantForFolder(org.metadatacenter.id.CedarFolderId folderId, boolean grant) throws Exception {
+    var owner = TestAuthUtil.getTestUser1(cedarConfig);
+    var reader = TestAuthUtil.getTestUser2(cedarConfig);
+    var request = new ResourcePermissionsRequest();
+    request.setOwner(new ResourcePermissionUser(owner.getId()));
+    if (grant) {
+      request.getUserPermissions().add(new ResourcePermissionUserPermissionPair(
+          new ResourcePermissionUser(reader.getId()), ResourceRole.VIEWER));
+    }
+    var result = CedarDataServices.getInstance()
+        .getResourcePermissionServiceSession(CedarRequestContextFactory.fromUser(owner))
+        .updateResourcePermissions(folderId, request);
+    assertFalse(result.isError(), "folder grant update must succeed");
+  }
+
+  private static void indexRichFolder(org.metadatacenter.id.CedarFolderId folderId, String name,
+                                      List<String> extraReaders, List<String> ancestorFolderIds,
+                                      boolean isOpenEffective) throws Exception {
+    var owner = TestAuthUtil.getTestUser1(cedarConfig);
+    List<String> users = new ArrayList<>();
+    users.add(readKey(owner.getId()));
+    users.addAll(extraReaders);
+
+    Map<String, Object> info = new LinkedHashMap<>();
+    info.put("@id", folderId.getId());
+    info.put("resourceType", "folder");
+    info.put("schema:name", name);
+    info.put("ownedBy", owner.getId());
+    info.put("pav:createdBy", owner.getId());
+    info.put("pav:createdOn", "2025-05-01T00:00:00Z");
+    info.put("pav:lastUpdatedOn", "2025-05-01T00:00:00Z");
+
+    Map<String, Object> document = new LinkedHashMap<>();
+    document.put("cid", folderId.getId());
+    document.put("summaryText", name);
+    document.put("users", users);
+    if (!ancestorFolderIds.isEmpty()) document.put("ancestorFolderIds", ancestorFolderIds);
+    document.put("isOpenEffective", isOpenEffective);
+    document.put("info", info);
+
+    openSearch.index(new IndexRequest(INDEX_NAME).id(folderId.getId()).source(document), RequestOptions.DEFAULT);
+  }
+
+  private static String normalizeFolderId(JsonNode response, String folderIri) {
+    String uuid = folderIri.substring(folderIri.lastIndexOf('/') + 1);
+    return response.toString()
+        .replace(enc(folderIri), "<FOLDER>")
+        .replace(folderIri, "<FOLDER>")
+        .replace(uuid, "<FOLDER_UUID>");
+  }
+
+  private static Map<String, List<String>> decodeQueryParams(String rawQuery) {
+    Map<String, List<String>> result = new LinkedHashMap<>();
+    if (rawQuery == null || rawQuery.isBlank()) {
+      return result;
+    }
+    for (String pair : rawQuery.split("&")) {
+      int eq = pair.indexOf('=');
+      String key = java.net.URLDecoder.decode(eq >= 0 ? pair.substring(0, eq) : pair, StandardCharsets.UTF_8);
+      String val = eq >= 0 ? java.net.URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8) : "";
+      result.computeIfAbsent(key, k -> new ArrayList<>()).add(val);
+    }
+    return result;
   }
 }

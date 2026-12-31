@@ -86,9 +86,9 @@ components:
           type: integer
           format: int32
           description: |
-            Exact count of distinct admitted answers recorded in the search index for a value constraint or field.
-            Omitted for non-coded artifacts, graph-backed views and unexpanded intensional constraints exceeding
-            the indexing cap.
+            Exact count of distinct admitted answers recorded in the search index for a value constraint or field,
+            including uncapped totals above 1,000 when reported by terminology expansion. Omitted for non-coded
+            artifacts and unexpanded constraints whose total count is unknown or capped.
         matchedValues:
           type: array
           items:
@@ -96,6 +96,19 @@ components:
           description: |
             Up to three answer labels, codes, synonyms or identifiers from this artifact that matched a '[pv]'
             search query. Omitted when no answer query was issued or no snippet was highlighted.
+        termSources:
+          type: array
+          items:
+            type: string
+          description: |
+            Vocabulary or code-system acronyms (such as NCIT, HP, LOINC) cited by a value constraint or field,
+            including whole-ontology and unexpanded rules above 1,000 terms. Omitted when none are recorded.
+        answersExpanded:
+          type: boolean
+          description: |
+            Whether the search index holds the complete set of admitted answers for this value constraint or field
+            (true) or whether expansion was skipped or exceeded the 1,000-term indexing cap (false). Omitted for
+            non-coded artifacts.
       additionalProperties: true
     NodeListRequest:
       type: object

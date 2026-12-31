@@ -3728,17 +3728,26 @@ paths:
         the type of search performed.
       operationId: search
       parameters:
-      - description: "Search query. Plain words are looked up in names, descriptions\
-          \ and versions. 'field:value' searches the fields of artifacts by name and\
-          \ value. '[pv]answer' finds value constraints and fields whose listed or\
-          \ locally expanded (<= 1,000 terms) answers match the word, phrase, code/CURIE,\
-          \ IRI or synonym, and '[pv]=answer' matches an exact whole answer, code/CURIE\
-          \ or IRI. Quoted phrases, the wildcards * and ?, AND, OR, NOT and parentheses\
-          \ are supported."
+      - description: "Search query. Plain words are looked up in names, descriptions,\
+          \ versions and identifiers (or restricted via 'q_fields'). 'field:value'\
+          \ searches the fields of artifacts by name and value. '[pv]answer' finds\
+          \ value constraints and fields whose listed or locally expanded (<= 1,000\
+          \ terms) answers match the word, phrase, code/CURIE, IRI or synonym, and\
+          \ '[pv]=answer' matches an exact whole answer, code/CURIE or IRI. Quoted\
+          \ phrases, the wildcards * and ?, AND, OR, NOT and parentheses are supported."
         in: query
         name: q
         schema:
           type: string
+      - description: "Restricts plain (unprefixed) text terms in 'q' to one or more\
+          \ comma-separated or repeated fields: 'name', 'description', 'identifier'.\
+          \ Does not restrict '[pv]' or 'field:value' predicates in 'q'. Unknown or\
+          \ blank values are refused with a 400."
+        in: query
+        name: q_fields
+        schema:
+          type: string
+          example: "name,description"
       - description: "Artifact id. If passed, only the artifact or folder with the\
           \ given id will be returned."
         in: query
@@ -3762,9 +3771,11 @@ paths:
           - latest
           - latest-by-status
           - all
-      - description: "Publication status selector. It is only handled for template-fields,\
-          \ template-elements, value constraints and templates. The allowed values\
-          \ are: 'bibo:draft', 'bibo:published', 'all'"
+      - description: "Publication status selector. The allowed values are: 'bibo:draft',\
+          \ 'bibo:published', 'all'. When set to 'bibo:draft' or 'bibo:published',\
+          \ only schema artifacts (template-fields, template-elements, value constraints\
+          \ and templates) carrying that status are returned; non-versioned resources\
+          \ (folders and instances) are excluded."
         in: query
         name: publication_status
         schema:
@@ -3773,43 +3784,78 @@ paths:
           - bibo:draft
           - bibo:published
           - all
+      - description: "Inclusive minimum semantic version bound for schema artifacts,\
+          \ formatted as 'M', 'M.m', or 'M.m.p' (segments 0..2147483647, no leading\
+          \ zeros). 'M' means >= M.0.0 and 'M.m' means >= M.m.0. Excludes non-versioned\
+          \ resources (folders and instances). Can not be combined with 'id', 'is_based_on'\
+          \ or 'mode'."
+        in: query
+        name: min_version
+        schema:
+          type: string
+          example: "1.0"
+      - description: "Inclusive maximum semantic version bound for schema artifacts,\
+          \ formatted as 'M', 'M.m', or 'M.m.p' (segments 0..2147483647, no leading\
+          \ zeros). 'M' means <= M.2147483647.2147483647 (for example 'max_version=0'\
+          \ matches all 0.x.x versions) and 'M.m' means <= M.m.2147483647. Excludes\
+          \ non-versioned resources (folders and instances). Can not be combined with\
+          \ 'id', 'is_based_on' or 'mode'."
+        in: query
+        name: max_version
+        schema:
+          type: string
+          example: "1"
       - description: "Template identifier. Returns instances of this template revision.\
-          \ Optionally specify both boolean_path and boolean_answer to search indexed\
-          \ answers. This accepts no other selector or filter, so a request that also\
-          \ passes a text query in 'q', 'resource_types', an 'id', a 'sharing' view,\
-          \ a 'mode' or a 'category_id' is refused with a 400. So is one that passes\
-          \ a 'version' or 'publication_status' other than 'all'."
+          \ Composes freely with 'q', 'category_id', 'category_match', 'sharing',\
+          \ 'owned_by', 'created_by', 'created_after', 'created_before', 'modified_after',\
+          \ 'modified_before', 'folder_id', 'is_open', and 1 to 10 paired 'boolean_path'/'boolean_answer'\
+          \ predicates. Refuses non-instance 'resource_types', 'id', 'mode', 'datatype',\
+          \ 'value_count', 'min_values', 'max_values', 'term_source', 'source_system',\
+          \ 'rule_kind', 'min_version', 'max_version', or a 'version' or 'publication_status'\
+          \ other than 'all' with a 400."
         in: query
         name: is_based_on
         schema:
           type: string
       - description: "Declared Boolean field as a JSON Pointer, for example /Samples/Frozen.\
-          \ Omit array positions. Requires is_based_on and boolean_answer."
+          \ Omit array positions. Repeat up to 10 times paired in order with 'boolean_answer';\
+          \ pairs are ANDed. Requires 'is_based_on' and an equal number of 'boolean_answer'\
+          \ values."
         in: query
         name: boolean_path
         schema:
           type: array
           items:
             type: string
+          maxItems: 10
+          minItems: 1
+        style: form
       - description: Match an instance once if any occurrence has this Boolean value.
           Answered requires at least one native Boolean. Unanswered requires a declared
-          field and no native answer. Requires is_based_on and boolean_path. Older
-          records need typed indexing before they can match.
+          field and no native answer. Repeat up to 10 times paired in order with 'boolean_path';
+          pairs are ANDed. Requires 'is_based_on' and an equal number of 'boolean_path'
+          values. Older records need typed indexing before they can match.
         in: query
         name: boolean_answer
         schema:
-          type: string
-          enum:
-          - "true"
-          - "false"
-          - answered
-          - unanswered
+          type: array
+          items:
+            type: string
+            enum:
+            - "true"
+            - "false"
+            - answered
+            - unanswered
+          maxItems: 10
+          minItems: 1
+        style: form
       - description: "Sort field names as comma separated values. Prepending a field\
           \ with '-' means descending order on that field. The allowed values are:\
-          \ 'name', 'lastUpdatedOnTS', 'createdOnTS', 'foldersFirst'. Prepend 'foldersFirst,'\
-          \ to group folders before artifacts, followed by the desired field and direction.\
-          \ A search for text that names no field ranks its results by best match,\
-          \ an exact name first."
+          \ 'name', 'lastUpdatedOnTS', 'createdOnTS', 'version', 'foldersFirst'. Prepend\
+          \ 'foldersFirst,' to group folders before artifacts, followed by the desired\
+          \ field and direction. 'version' sorts numerically by semantic version with\
+          \ unversioned resources last. A search for text that names no field ranks\
+          \ its results by best match, an exact name first."
         in: query
         name: sort
         schema:
@@ -3831,14 +3877,39 @@ paths:
           format: int64
           default: 0
           minimum: 0
-      - description: "Sharing modifier for the search. Only the artifacts and folder\
-          \ matching the criteria will be returned. With category_id, both filters\
-          \ are applied before sorting, pagination and totalCount, whether q is omitted\
-          \ or q=*."
+      - description: "Sharing modifier for the search. Allowed values are 'shared-with-me',\
+          \ 'shared-with-everybody', and 'owned-by-me'. Plain 'shared-with-me' and\
+          \ 'shared-with-everybody' browse requests (with no 'q' and no content/advanced\
+          \ filters) return only directly shared folders and artifacts without flattening\
+          \ descendants. Adding 'q' (including 'q=*') or any content/advanced filter\
+          \ searches all matching descendants inside shared folders. Filters are applied\
+          \ before sorting, pagination and totalCount."
         in: query
         name: sharing
         schema:
           type: string
+          enum:
+          - shared-with-me
+          - shared-with-everybody
+          - owned-by-me
+      - description: "Filter by owner user identifier, repeatable or comma-separated\
+          \ (up to 20 values). Accepts a UUID, 'users/<uuid>', 'me', or a full user\
+          \ IRI. Matches resources owned by any listed user. Can not be combined with\
+          \ 'id' or 'mode'."
+        in: query
+        name: owned_by
+        schema:
+          type: string
+          example: me
+      - description: "Filter by creator user identifier, repeatable or comma-separated\
+          \ (up to 20 values). Accepts a UUID, 'users/<uuid>', 'me', or a full user\
+          \ IRI. Matches resources created by any listed user. Can not be combined\
+          \ with 'id' or 'mode'."
+        in: query
+        name: created_by
+        schema:
+          type: string
+          example: me
       - description: "Search mode. The only value currently supported is 'special-folders'.\
           \ If passed, the list of special folders will be returned ('/Shared', etc.)"
         in: query
@@ -3847,13 +3918,26 @@ paths:
           type: string
           enum:
           - special-folders
-      - description: Category identifier. Returns the artifacts in the category. A
-          value that is not an http or https address is refused with a 400.
+      - description: "Category identifier(s), repeatable or comma-separated (up to\
+          \ 20 values). Each value must be a full http or https category IRI; otherwise\
+          \ the request is refused with a 400. When multiple categories are supplied,\
+          \ 'category_match' selects whether any ('any', default) or all ('all') must\
+          \ match."
         in: query
         name: category_id
         schema:
           type: string
           format: uri
+      - description: "How multiple 'category_id' values are combined: 'any' (default,\
+          \ OR) or 'all' (AND). Unknown values are refused with a 400."
+        in: query
+        name: category_match
+        schema:
+          type: string
+          default: any
+          enum:
+          - any
+          - all
       - description: "Inclusive last-modified lower bound, as an ISO-8601 instant\
           \ such as 2026-11-25T00:00:00Z. An offset such as +01:00 is accepted in\
           \ place of Z, percent-encoded as %2B01:00. A number is refused."
@@ -3870,6 +3954,22 @@ paths:
         schema:
           type: string
           format: date-time
+      - description: "Inclusive creation-time lower bound, as an ISO-8601 instant\
+          \ such as 2026-11-25T00:00:00Z. An offset such as +01:00 is accepted in\
+          \ place of Z, percent-encoded as %2B01:00. A number is refused."
+        in: query
+        name: created_after
+        schema:
+          type: string
+          format: date-time
+      - description: "Exclusive creation-time upper bound, as an ISO-8601 instant\
+          \ such as 2026-11-25T00:00:00Z. An offset such as +01:00 is accepted in\
+          \ place of Z, percent-encoded as %2B01:00. A number is refused."
+        in: query
+        name: created_before
+        schema:
+          type: string
+          format: date-time
       - description: "Value-constraint datatypes as comma separated values, such as\
           \ 'xsd:string' or 'iri,xsd:decimal'. When passed, only value constraints\
           \ whose datatype is one of them are returned, counted before paging. A value\
@@ -3882,10 +3982,11 @@ paths:
           type: string
           example: "iri,xsd:string"
       - description: "Exact number of indexed answers (>= 1) a value constraint or\
-          \ field must hold, counted before paging. Useful with '[pv]=' to find exact\
-          \ value sets (for example 'value_count=2' with '[pv]=Yes AND [pv]=No').\
-          \ Can not be combined with 'min_values', 'max_values', 'id', 'is_based_on'\
-          \ or 'mode'."
+          \ field must hold, counted before paging (including uncapped totals above\
+          \ 1,000 when reported by terminology expansion). Useful with '[pv]=' to\
+          \ find exact value sets (for example 'value_count=2' with '[pv]=Yes AND\
+          \ [pv]=No'). Can not be combined with 'min_values', 'max_values', 'id',\
+          \ 'is_based_on' or 'mode'."
         in: query
         name: value_count
         schema:
@@ -3893,8 +3994,9 @@ paths:
           format: int64
           minimum: 1
       - description: "Inclusive minimum number of indexed answers (>= 1) a value constraint\
-          \ or field must hold, counted before paging. Can not be combined with 'value_count',\
-          \ 'id', 'is_based_on' or 'mode'."
+          \ or field must hold, counted before paging (including uncapped totals above\
+          \ 1,000 when reported by terminology expansion). Can not be combined with\
+          \ 'value_count', 'id', 'is_based_on' or 'mode'."
         in: query
         name: min_values
         schema:
@@ -3902,14 +4004,58 @@ paths:
           format: int64
           minimum: 1
       - description: "Inclusive maximum number of indexed answers (>= 1) a value constraint\
-          \ or field must hold, counted before paging. Can not be combined with 'value_count',\
-          \ 'id', 'is_based_on' or 'mode'."
+          \ or field must hold, counted before paging (including uncapped totals above\
+          \ 1,000 when reported by terminology expansion). Can not be combined with\
+          \ 'value_count', 'id', 'is_based_on' or 'mode'."
         in: query
         name: max_values
         schema:
           type: integer
           format: int64
           minimum: 1
+      - description: "Vocabulary or code-system acronym(s), repeatable or comma-separated\
+          \ (up to 20 values, for example 'NCIT,HP,LOINC'). Matches value constraints\
+          \ and fields citing any listed source (case-insensitive), including whole-ontology\
+          \ and unexpanded rules above 1,000 terms. Can not be combined with 'id',\
+          \ 'is_based_on' or 'mode'."
+        in: query
+        name: term_source
+        schema:
+          type: string
+          example: "NCIT,HP"
+      - description: "Terminology source system(s), repeatable or comma-separated\
+          \ (up to 20 values, for example 'bioportal,fhir,comptox'). Matches value\
+          \ constraints and fields drawing from any listed source system (case-insensitive).\
+          \ Can not be combined with 'id', 'is_based_on' or 'mode'."
+        in: query
+        name: source_system
+        schema:
+          type: string
+          example: "bioportal,fhir"
+      - description: "Value-constraint rule shape(s), repeatable or comma-separated.\
+          \ Allowed values are: 'enumerated', 'branch', 'ontology', 'value-set', 'reference',\
+          \ 'intersection'. Matches value constraints and fields containing any listed\
+          \ rule kind. Can not be combined with 'id', 'is_based_on' or 'mode'."
+        in: query
+        name: rule_kind
+        schema:
+          type: string
+          example: "enumerated,branch"
+      - description: "Folder identifier (UUID, 'folders/<uuid>', or full folder IRI).\
+          \ Matches readable resources anywhere beneath the folder. Unreadable folders\
+          \ return 0 hits without disclosing existence. Can not be combined with 'id'\
+          \ or 'mode'."
+        in: query
+        name: folder_id
+        schema:
+          type: string
+      - description: "Filters resources publicly readable on OpenView, either directly\
+          \ or through an open ancestor folder ('true' or 'false'). Non-boolean values\
+          \ are refused with a 400. Can not be combined with 'id' or 'mode'."
+        in: query
+        name: is_open
+        schema:
+          type: boolean
       responses:
         "200":
           content:
@@ -3967,17 +4113,26 @@ paths:
         \ cannot be combined. The response identifies the type of search performed."
       operationId: searchDeep
       parameters:
-      - description: "Search query. Plain words are looked up in names, descriptions\
-          \ and versions. 'field:value' searches the fields of artifacts by name and\
-          \ value. '[pv]answer' finds value constraints and fields whose listed or\
-          \ locally expanded (<= 1,000 terms) answers match the word, phrase, code/CURIE,\
-          \ IRI or synonym, and '[pv]=answer' matches an exact whole answer, code/CURIE\
-          \ or IRI. Quoted phrases, the wildcards * and ?, AND, OR, NOT and parentheses\
-          \ are supported."
+      - description: "Search query. Plain words are looked up in names, descriptions,\
+          \ versions and identifiers (or restricted via 'q_fields'). 'field:value'\
+          \ searches the fields of artifacts by name and value. '[pv]answer' finds\
+          \ value constraints and fields whose listed or locally expanded (<= 1,000\
+          \ terms) answers match the word, phrase, code/CURIE, IRI or synonym, and\
+          \ '[pv]=answer' matches an exact whole answer, code/CURIE or IRI. Quoted\
+          \ phrases, the wildcards * and ?, AND, OR, NOT and parentheses are supported."
         in: query
         name: q
         schema:
           type: string
+      - description: "Restricts plain (unprefixed) text terms in 'q' to one or more\
+          \ comma-separated or repeated fields: 'name', 'description', 'identifier'.\
+          \ Does not restrict '[pv]' or 'field:value' predicates in 'q'. Unknown or\
+          \ blank values are refused with a 400."
+        in: query
+        name: q_fields
+        schema:
+          type: string
+          example: "name,description"
       - description: "Artifact id. If passed, only the artifact or folder with the\
           \ given id will be returned."
         in: query
@@ -4001,9 +4156,11 @@ paths:
           - latest
           - latest-by-status
           - all
-      - description: "Publication status selector. It is only handled for template-fields,\
-          \ template-elements, value constraints and templates. The allowed values\
-          \ are: 'bibo:draft', 'bibo:published', 'all'"
+      - description: "Publication status selector. The allowed values are: 'bibo:draft',\
+          \ 'bibo:published', 'all'. When set to 'bibo:draft' or 'bibo:published',\
+          \ only schema artifacts (template-fields, template-elements, value constraints\
+          \ and templates) carrying that status are returned; non-versioned resources\
+          \ (folders and instances) are excluded."
         in: query
         name: publication_status
         schema:
@@ -4012,43 +4169,78 @@ paths:
           - bibo:draft
           - bibo:published
           - all
+      - description: "Inclusive minimum semantic version bound for schema artifacts,\
+          \ formatted as 'M', 'M.m', or 'M.m.p' (segments 0..2147483647, no leading\
+          \ zeros). 'M' means >= M.0.0 and 'M.m' means >= M.m.0. Excludes non-versioned\
+          \ resources (folders and instances). Can not be combined with 'id', 'is_based_on'\
+          \ or 'mode'."
+        in: query
+        name: min_version
+        schema:
+          type: string
+          example: "1.0"
+      - description: "Inclusive maximum semantic version bound for schema artifacts,\
+          \ formatted as 'M', 'M.m', or 'M.m.p' (segments 0..2147483647, no leading\
+          \ zeros). 'M' means <= M.2147483647.2147483647 (for example 'max_version=0'\
+          \ matches all 0.x.x versions) and 'M.m' means <= M.m.2147483647. Excludes\
+          \ non-versioned resources (folders and instances). Can not be combined with\
+          \ 'id', 'is_based_on' or 'mode'."
+        in: query
+        name: max_version
+        schema:
+          type: string
+          example: "1"
       - description: "Template identifier. Returns instances of this template revision.\
-          \ Optionally specify both boolean_path and boolean_answer to search indexed\
-          \ answers. This accepts no other selector or filter, so a request that also\
-          \ passes a text query in 'q', 'resource_types', an 'id', a 'sharing' view,\
-          \ a 'mode' or a 'category_id' is refused with a 400. So is one that passes\
-          \ a 'version' or 'publication_status' other than 'all'."
+          \ Composes freely with 'q', 'category_id', 'category_match', 'sharing',\
+          \ 'owned_by', 'created_by', 'created_after', 'created_before', 'modified_after',\
+          \ 'modified_before', 'folder_id', 'is_open', and 1 to 10 paired 'boolean_path'/'boolean_answer'\
+          \ predicates. Refuses non-instance 'resource_types', 'id', 'mode', 'datatype',\
+          \ 'value_count', 'min_values', 'max_values', 'term_source', 'source_system',\
+          \ 'rule_kind', 'min_version', 'max_version', or a 'version' or 'publication_status'\
+          \ other than 'all' with a 400."
         in: query
         name: is_based_on
         schema:
           type: string
       - description: "Declared Boolean field as a JSON Pointer, for example /Samples/Frozen.\
-          \ Omit array positions. Requires is_based_on and boolean_answer."
+          \ Omit array positions. Repeat up to 10 times paired in order with 'boolean_answer';\
+          \ pairs are ANDed. Requires 'is_based_on' and an equal number of 'boolean_answer'\
+          \ values."
         in: query
         name: boolean_path
         schema:
           type: array
           items:
             type: string
+          maxItems: 10
+          minItems: 1
+        style: form
       - description: Match an instance once if any occurrence has this Boolean value.
           Answered requires at least one native Boolean. Unanswered requires a declared
-          field and no native answer. Requires is_based_on and boolean_path. Older
-          records need typed indexing before they can match.
+          field and no native answer. Repeat up to 10 times paired in order with 'boolean_path';
+          pairs are ANDed. Requires 'is_based_on' and an equal number of 'boolean_path'
+          values. Older records need typed indexing before they can match.
         in: query
         name: boolean_answer
         schema:
-          type: string
-          enum:
-          - "true"
-          - "false"
-          - answered
-          - unanswered
+          type: array
+          items:
+            type: string
+            enum:
+            - "true"
+            - "false"
+            - answered
+            - unanswered
+          maxItems: 10
+          minItems: 1
+        style: form
       - description: "Sort field names as comma separated values. Prepending a field\
           \ with '-' means descending order on that field. The allowed values are:\
-          \ 'name', 'lastUpdatedOnTS', 'createdOnTS', 'foldersFirst'. Prepend 'foldersFirst,'\
-          \ to group folders before artifacts, followed by the desired field and direction.\
-          \ A search for text that names no field ranks its results by best match,\
-          \ an exact name first."
+          \ 'name', 'lastUpdatedOnTS', 'createdOnTS', 'version', 'foldersFirst'. Prepend\
+          \ 'foldersFirst,' to group folders before artifacts, followed by the desired\
+          \ field and direction. 'version' sorts numerically by semantic version with\
+          \ unversioned resources last. A search for text that names no field ranks\
+          \ its results by best match, an exact name first."
         in: query
         name: sort
         schema:
@@ -4072,14 +4264,39 @@ paths:
           format: int64
           default: 0
           minimum: 0
-      - description: "Sharing modifier for the search. Only the artifacts and folder\
-          \ matching the criteria will be returned. With category_id, both filters\
-          \ are applied before sorting, pagination and totalCount, whether q is omitted\
-          \ or q=*."
+      - description: "Sharing modifier for the search. Allowed values are 'shared-with-me',\
+          \ 'shared-with-everybody', and 'owned-by-me'. Plain 'shared-with-me' and\
+          \ 'shared-with-everybody' browse requests (with no 'q' and no content/advanced\
+          \ filters) return only directly shared folders and artifacts without flattening\
+          \ descendants. Adding 'q' (including 'q=*') or any content/advanced filter\
+          \ searches all matching descendants inside shared folders. Filters are applied\
+          \ before sorting, pagination and totalCount."
         in: query
         name: sharing
         schema:
           type: string
+          enum:
+          - shared-with-me
+          - shared-with-everybody
+          - owned-by-me
+      - description: "Filter by owner user identifier, repeatable or comma-separated\
+          \ (up to 20 values). Accepts a UUID, 'users/<uuid>', 'me', or a full user\
+          \ IRI. Matches resources owned by any listed user. Can not be combined with\
+          \ 'id' or 'mode'."
+        in: query
+        name: owned_by
+        schema:
+          type: string
+          example: me
+      - description: "Filter by creator user identifier, repeatable or comma-separated\
+          \ (up to 20 values). Accepts a UUID, 'users/<uuid>', 'me', or a full user\
+          \ IRI. Matches resources created by any listed user. Can not be combined\
+          \ with 'id' or 'mode'."
+        in: query
+        name: created_by
+        schema:
+          type: string
+          example: me
       - description: "Search mode. The only value currently supported is 'special-folders'.\
           \ If passed, the list of special folders will be returned ('/Shared', etc.)"
         in: query
@@ -4088,13 +4305,26 @@ paths:
           type: string
           enum:
           - special-folders
-      - description: Category identifier. Returns the artifacts in the category. A
-          value that is not an http or https address is refused with a 400.
+      - description: "Category identifier(s), repeatable or comma-separated (up to\
+          \ 20 values). Each value must be a full http or https category IRI; otherwise\
+          \ the request is refused with a 400. When multiple categories are supplied,\
+          \ 'category_match' selects whether any ('any', default) or all ('all') must\
+          \ match."
         in: query
         name: category_id
         schema:
           type: string
           format: uri
+      - description: "How multiple 'category_id' values are combined: 'any' (default,\
+          \ OR) or 'all' (AND). Unknown values are refused with a 400."
+        in: query
+        name: category_match
+        schema:
+          type: string
+          default: any
+          enum:
+          - any
+          - all
       - description: "Where to carry on from, instead of an offset. Pass 'start' for\
           \ the first page, then the 'continuation' each answer carries until an answer\
           \ has none, which is the end of the results. A page costs the same wherever\
@@ -4121,6 +4351,22 @@ paths:
         schema:
           type: string
           format: date-time
+      - description: "Inclusive creation-time lower bound, as an ISO-8601 instant\
+          \ such as 2026-11-25T00:00:00Z. An offset such as +01:00 is accepted in\
+          \ place of Z, percent-encoded as %2B01:00. A number is refused."
+        in: query
+        name: created_after
+        schema:
+          type: string
+          format: date-time
+      - description: "Exclusive creation-time upper bound, as an ISO-8601 instant\
+          \ such as 2026-11-25T00:00:00Z. An offset such as +01:00 is accepted in\
+          \ place of Z, percent-encoded as %2B01:00. A number is refused."
+        in: query
+        name: created_before
+        schema:
+          type: string
+          format: date-time
       - description: "Value-constraint datatypes as comma separated values, such as\
           \ 'xsd:string' or 'iri,xsd:decimal'. When passed, only value constraints\
           \ whose datatype is one of them are returned, counted before paging. A value\
@@ -4133,10 +4379,11 @@ paths:
           type: string
           example: "iri,xsd:string"
       - description: "Exact number of indexed answers (>= 1) a value constraint or\
-          \ field must hold, counted before paging. Useful with '[pv]=' to find exact\
-          \ value sets (for example 'value_count=2' with '[pv]=Yes AND [pv]=No').\
-          \ Can not be combined with 'min_values', 'max_values', 'id', 'is_based_on'\
-          \ or 'mode'."
+          \ field must hold, counted before paging (including uncapped totals above\
+          \ 1,000 when reported by terminology expansion). Useful with '[pv]=' to\
+          \ find exact value sets (for example 'value_count=2' with '[pv]=Yes AND\
+          \ [pv]=No'). Can not be combined with 'min_values', 'max_values', 'id',\
+          \ 'is_based_on' or 'mode'."
         in: query
         name: value_count
         schema:
@@ -4144,8 +4391,9 @@ paths:
           format: int64
           minimum: 1
       - description: "Inclusive minimum number of indexed answers (>= 1) a value constraint\
-          \ or field must hold, counted before paging. Can not be combined with 'value_count',\
-          \ 'id', 'is_based_on' or 'mode'."
+          \ or field must hold, counted before paging (including uncapped totals above\
+          \ 1,000 when reported by terminology expansion). Can not be combined with\
+          \ 'value_count', 'id', 'is_based_on' or 'mode'."
         in: query
         name: min_values
         schema:
@@ -4153,14 +4401,58 @@ paths:
           format: int64
           minimum: 1
       - description: "Inclusive maximum number of indexed answers (>= 1) a value constraint\
-          \ or field must hold, counted before paging. Can not be combined with 'value_count',\
-          \ 'id', 'is_based_on' or 'mode'."
+          \ or field must hold, counted before paging (including uncapped totals above\
+          \ 1,000 when reported by terminology expansion). Can not be combined with\
+          \ 'value_count', 'id', 'is_based_on' or 'mode'."
         in: query
         name: max_values
         schema:
           type: integer
           format: int64
           minimum: 1
+      - description: "Vocabulary or code-system acronym(s), repeatable or comma-separated\
+          \ (up to 20 values, for example 'NCIT,HP,LOINC'). Matches value constraints\
+          \ and fields citing any listed source (case-insensitive), including whole-ontology\
+          \ and unexpanded rules above 1,000 terms. Can not be combined with 'id',\
+          \ 'is_based_on' or 'mode'."
+        in: query
+        name: term_source
+        schema:
+          type: string
+          example: "NCIT,HP"
+      - description: "Terminology source system(s), repeatable or comma-separated\
+          \ (up to 20 values, for example 'bioportal,fhir,comptox'). Matches value\
+          \ constraints and fields drawing from any listed source system (case-insensitive).\
+          \ Can not be combined with 'id', 'is_based_on' or 'mode'."
+        in: query
+        name: source_system
+        schema:
+          type: string
+          example: "bioportal,fhir"
+      - description: "Value-constraint rule shape(s), repeatable or comma-separated.\
+          \ Allowed values are: 'enumerated', 'branch', 'ontology', 'value-set', 'reference',\
+          \ 'intersection'. Matches value constraints and fields containing any listed\
+          \ rule kind. Can not be combined with 'id', 'is_based_on' or 'mode'."
+        in: query
+        name: rule_kind
+        schema:
+          type: string
+          example: "enumerated,branch"
+      - description: "Folder identifier (UUID, 'folders/<uuid>', or full folder IRI).\
+          \ Matches readable resources anywhere beneath the folder. Unreadable folders\
+          \ return 0 hits without disclosing existence. Can not be combined with 'id'\
+          \ or 'mode'."
+        in: query
+        name: folder_id
+        schema:
+          type: string
+      - description: "Filters resources publicly readable on OpenView, either directly\
+          \ or through an open ancestor folder ('true' or 'false'). Non-boolean values\
+          \ are refused with a 400. Can not be combined with 'id' or 'mode'."
+        in: query
+        name: is_open
+        schema:
+          type: boolean
       responses:
         "200":
           content:
@@ -13591,6 +13883,12 @@ components:
           format: uri
         activeUserCanRead:
           type: boolean
+        answersExpanded:
+          type: boolean
+          description: |
+            Whether the search index holds the complete set of admitted answers for this value constraint or field
+            (true) or whether expansion was skipped or exceeded the 1,000-term indexing cap (false). Omitted for
+            non-coded artifacts.
         createdOnTS:
           type: integer
           format: int64
@@ -13624,13 +13922,20 @@ components:
         schema:name:
           type: string
           nullable: true
+        termSources:
+          type: array
+          description: |
+            Vocabulary or code-system acronyms (such as NCIT, HP, LOINC) cited by a value constraint or field,
+            including whole-ontology and unexpanded rules above 1,000 terms. Omitted when none are recorded.
+          items:
+            type: string
         valueCount:
           type: integer
           format: int32
           description: |
-            Exact count of distinct admitted answers recorded in the search index for a value constraint or field.
-            Omitted for non-coded artifacts, graph-backed views and unexpanded intensional constraints exceeding
-            the indexing cap.
+            Exact count of distinct admitted answers recorded in the search index for a value constraint or field,
+            including uncapped totals above 1,000 when reported by terminology expansion. Omitted for non-coded
+            artifacts and unexpanded constraints whose total count is unknown or capped.
       required:
       - '@id'
       - resourceType

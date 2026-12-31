@@ -460,8 +460,14 @@ class CrossStoreSequenceTest {
       var deleted = send("DELETE", "/folders/" + enc(id), null, etagOf(id));
       assertEquals(204, deleted.statusCode(), deleted.body());
       assertEquals(5, outbox.eventsFor(id).size(), "delete");
-      assertTrue(outbox.eventsFor(id).stream().allMatch(type -> type
-          == org.metadatacenter.server.search.SearchPermissionQueueEventType.RESOURCE_PERMISSION_CHANGED));
+      // A change of openness reaches everything beneath the folder, since whether OpenView serves a resource
+      // depends on the folders above it. Every other change concerns the folder's own document. Events committed
+      // in the same millisecond have no reliable order, so the types are counted.
+      var resource = org.metadatacenter.server.search.SearchPermissionQueueEventType.RESOURCE_PERMISSION_CHANGED;
+      var folder = org.metadatacenter.server.search.SearchPermissionQueueEventType.FOLDER_PERMISSION_CHANGED;
+      var events = outbox.eventsFor(id);
+      assertEquals(Map.of(resource, 3L, folder, 2L), events.stream().collect(
+          java.util.stream.Collectors.groupingBy(type -> type, java.util.stream.Collectors.counting())));
     } finally {
       makeSearchAvailable();
     }
