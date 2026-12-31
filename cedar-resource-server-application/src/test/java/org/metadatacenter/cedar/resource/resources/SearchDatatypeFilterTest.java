@@ -1,5 +1,7 @@
 package org.metadatacenter.cedar.resource.resources;
 
+import org.metadatacenter.rest.exception.CedarAssertionException;
+
 import org.junit.jupiter.api.Test;
 import org.metadatacenter.exception.CedarException;
 import org.metadatacenter.server.jsonld.UnresolvableIdentifierException;
@@ -148,9 +150,11 @@ class SearchDatatypeFilterTest {
     assertThrows(CedarException.class, () ->
         AbstractSearchResource.parseTermTokens("term_source", List.of(String.join(",", twentyOne))));
 
-    assertEquals(List.of("enumerated", "branch", "ontology", "value-set", "reference", "intersection"),
+    assertEquals(List.of("enumerated", "branch", "ontology", "reference", "intersection"),
         AbstractSearchResource.parseRuleKinds(
-            List.of("enumerated,branch,ontology", "value-set,reference,intersection")));
+            List.of("enumerated,branch,ontology", "reference,intersection")));
+    assertThrows(CedarAssertionException.class,
+        () -> AbstractSearchResource.parseRuleKinds(List.of("value-set")));
     assertThrows(CedarException.class, () -> AbstractSearchResource.parseRuleKinds(List.of("bogus")));
     assertThrows(CedarException.class, () -> AbstractSearchResource.parseRuleKinds(List.of("")));
   }

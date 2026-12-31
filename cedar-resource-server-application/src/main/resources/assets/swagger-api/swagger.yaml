@@ -3970,12 +3970,11 @@ paths:
         schema:
           type: string
           format: date-time
-      - description: "Value-constraint datatypes as comma separated values, such as\
-          \ 'xsd:string' or 'iri,xsd:decimal'. When passed, only value constraints\
-          \ whose datatype is one of them are returned, counted before paging. A value\
-          \ constraint indexed before its datatype was recorded matches none until\
-          \ it is indexed again. It can not be combined with 'id', 'is_based_on' or\
-          \ 'mode'."
+      - description: "Datatypes as comma separated values, such as 'xsd:string', 'xsd:duration',\
+          \ or 'iri,xsd:decimal'. When passed, only value constraints and fields whose\
+          \ datatype is one of them are returned, counted before paging. A resource\
+          \ indexed before its datatype was recorded matches none until it is indexed\
+          \ again. It can not be combined with 'id', 'is_based_on' or 'mode'."
         in: query
         name: datatype
         schema:
@@ -3984,8 +3983,8 @@ paths:
       - description: "Exact number of indexed answers (>= 1) a value constraint or\
           \ field must hold, counted before paging (including uncapped totals above\
           \ 1,000 when reported by terminology expansion). Useful with '[pv]=' to\
-          \ find exact value sets (for example 'value_count=2' with '[pv]=Yes AND\
-          \ [pv]=No'). Can not be combined with 'min_values', 'max_values', 'id',\
+          \ find exact value constraints (for example 'value_count=2' with '[pv]=Yes\
+          \ AND [pv]=No'). Can not be combined with 'min_values', 'max_values', 'id',\
           \ 'is_based_on' or 'mode'."
         in: query
         name: value_count
@@ -4033,9 +4032,9 @@ paths:
           type: string
           example: "bioportal,fhir"
       - description: "Value-constraint rule shape(s), repeatable or comma-separated.\
-          \ Allowed values are: 'enumerated', 'branch', 'ontology', 'value-set', 'reference',\
-          \ 'intersection'. Matches value constraints and fields containing any listed\
-          \ rule kind. Can not be combined with 'id', 'is_based_on' or 'mode'."
+          \ Allowed values are: 'enumerated', 'branch', 'ontology', 'reference', 'intersection'.\
+          \ Matches value constraints and fields containing any listed rule kind.\
+          \ Can not be combined with 'id', 'is_based_on' or 'mode'."
         in: query
         name: rule_kind
         schema:
@@ -4367,12 +4366,11 @@ paths:
         schema:
           type: string
           format: date-time
-      - description: "Value-constraint datatypes as comma separated values, such as\
-          \ 'xsd:string' or 'iri,xsd:decimal'. When passed, only value constraints\
-          \ whose datatype is one of them are returned, counted before paging. A value\
-          \ constraint indexed before its datatype was recorded matches none until\
-          \ it is indexed again. It can not be combined with 'id', 'is_based_on' or\
-          \ 'mode'."
+      - description: "Datatypes as comma separated values, such as 'xsd:string', 'xsd:duration',\
+          \ or 'iri,xsd:decimal'. When passed, only value constraints and fields whose\
+          \ datatype is one of them are returned, counted before paging. A resource\
+          \ indexed before its datatype was recorded matches none until it is indexed\
+          \ again. It can not be combined with 'id', 'is_based_on' or 'mode'."
         in: query
         name: datatype
         schema:
@@ -4381,8 +4379,8 @@ paths:
       - description: "Exact number of indexed answers (>= 1) a value constraint or\
           \ field must hold, counted before paging (including uncapped totals above\
           \ 1,000 when reported by terminology expansion). Useful with '[pv]=' to\
-          \ find exact value sets (for example 'value_count=2' with '[pv]=Yes AND\
-          \ [pv]=No'). Can not be combined with 'min_values', 'max_values', 'id',\
+          \ find exact value constraints (for example 'value_count=2' with '[pv]=Yes\
+          \ AND [pv]=No'). Can not be combined with 'min_values', 'max_values', 'id',\
           \ 'is_based_on' or 'mode'."
         in: query
         name: value_count
@@ -4430,9 +4428,9 @@ paths:
           type: string
           example: "bioportal,fhir"
       - description: "Value-constraint rule shape(s), repeatable or comma-separated.\
-          \ Allowed values are: 'enumerated', 'branch', 'ontology', 'value-set', 'reference',\
-          \ 'intersection'. Matches value constraints and fields containing any listed\
-          \ rule kind. Can not be combined with 'id', 'is_based_on' or 'mode'."
+          \ Allowed values are: 'enumerated', 'branch', 'ontology', 'reference', 'intersection'.\
+          \ Matches value constraints and fields containing any listed rule kind.\
+          \ Can not be combined with 'id', 'is_based_on' or 'mode'."
         in: query
         name: rule_kind
         schema:
@@ -13895,8 +13893,9 @@ components:
         datatype:
           type: string
           description: |
-            The datatype a value constraint states, such as xsd:string or iri. Search results carry it for a
-            value constraint whose search document records it; other summaries, and other kinds, omit it.
+            The datatype a value constraint or field carries, such as xsd:string, xsd:duration, or iri. Search
+            results carry it for a value constraint or field whose search document records it; static or
+            attribute-value fields, other summaries, and other resource kinds omit it.
         lastUpdatedOnTS:
           type: integer
           format: int64

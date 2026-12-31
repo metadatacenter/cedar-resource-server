@@ -69,7 +69,7 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
 
   protected static final String QP_BOOLEAN_PATH = "boolean_path";
   protected static final String QP_BOOLEAN_ANSWER = "boolean_answer";
-  /** Keeps only value constraints of the given datatypes, one or several separated by commas. */
+  /** Keeps only value constraints and fields of the given datatypes, one or several separated by commas. */
   protected static final String QP_DATATYPE = "datatype";
   /** Keeps only value constraints and fields with exactly this many indexed answers. */
   protected static final String QP_VALUE_COUNT = "value_count";
@@ -145,13 +145,13 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
       "How multiple 'category_id' values are combined: 'any' (default, OR) or 'all' (AND). Unknown values are "
           + "refused with a 400.";
 
-  static final String DATATYPE_DESCRIPTION = "Value-constraint datatypes as comma separated values, such as "
-      + "'xsd:string' or 'iri,xsd:decimal'. When passed, only value constraints whose datatype is one of them are "
-      + "returned, counted before paging. A value constraint indexed before its datatype was recorded matches none "
-      + "until it is indexed again. It can not be combined with 'id', 'is_based_on' or 'mode'.";
+  static final String DATATYPE_DESCRIPTION = "Datatypes as comma separated values, such as "
+      + "'xsd:string', 'xsd:duration', or 'iri,xsd:decimal'. When passed, only value constraints and fields whose "
+      + "datatype is one of them are returned, counted before paging. A resource indexed before its datatype was "
+      + "recorded matches none until it is indexed again. It can not be combined with 'id', 'is_based_on' or 'mode'.";
   static final String VALUE_COUNT_DESCRIPTION = "Exact number of indexed answers (>= 1) a value constraint or field "
       + "must hold, counted before paging (including uncapped totals above 1,000 when reported by terminology "
-      + "expansion). Useful with '[pv]=' to find exact value sets (for example 'value_count=2' with "
+      + "expansion). Useful with '[pv]=' to find exact value constraints (for example 'value_count=2' with "
       + "'[pv]=Yes AND [pv]=No'). Can not be combined with 'min_values', 'max_values', 'id', 'is_based_on' or 'mode'.";
   static final String MIN_VALUES_DESCRIPTION = "Inclusive minimum number of indexed answers (>= 1) a value constraint "
       + "or field must hold, counted before paging (including uncapped totals above 1,000 when reported by "
@@ -170,7 +170,7 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
           + "(case-insensitive). Can not be combined with 'id', 'is_based_on' or 'mode'.";
   static final String RULE_KIND_DESCRIPTION =
       "Value-constraint rule shape(s), repeatable or comma-separated. Allowed values are: 'enumerated', 'branch', "
-          + "'ontology', 'value-set', 'reference', 'intersection'. Matches value constraints and fields containing "
+          + "'ontology', 'reference', 'intersection'. Matches value constraints and fields containing "
           + "any listed rule kind. Can not be combined with 'id', 'is_based_on' or 'mode'.";
   static final String FOLDER_ID_DESCRIPTION =
       "Folder identifier (UUID, 'folders/<uuid>', or full folder IRI). Matches readable resources anywhere beneath "

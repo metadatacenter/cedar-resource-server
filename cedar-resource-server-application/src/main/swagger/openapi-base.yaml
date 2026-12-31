@@ -80,8 +80,9 @@ components:
         datatype:
           type: string
           description: |
-            The datatype a value constraint states, such as xsd:string or iri. Search results carry it for a
-            value constraint whose search document records it; other summaries, and other kinds, omit it.
+            The datatype a value constraint or field carries, such as xsd:string, xsd:duration, or iri. Search
+            results carry it for a value constraint or field whose search document records it; static or
+            attribute-value fields, other summaries, and other resource kinds omit it.
         valueCount:
           type: integer
           format: int32
