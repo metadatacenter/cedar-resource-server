@@ -170,7 +170,7 @@ class ValueConstraintEvaluationTest {
     put(WIDE, "1.0.0", "published", values.toString());
     StringBuilder references = new StringBuilder("values:\n");
     for (int i = 0; i < 100; i++) references.append("  - type: intersection\n    of:\n")
-        .append(indent(reference(WIDE, "1.0.0"))).append(indent(classOperand("9100020", "anchor")));
+        .append(indent(reference(WIDE, "1.0.0"))).append(indent(classOperand(String.format("91%05d", i), "anchor " + i)));
 
     Response refused = refusal(() -> ValueConstraintEvaluation.terminologyRules(
         definition(SUBJECT, "0.0.1", "draft", references.toString()), dependencies()));
