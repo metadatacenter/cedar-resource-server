@@ -12,9 +12,13 @@ import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.security.SecurityRequirement;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.metadatacenter.cedar.resource.resources.swaggermodel.TermSourcesResponse;
 import org.metadatacenter.util.http.CedarError;
 import org.metadatacenter.config.CedarConfig;
 import org.metadatacenter.exception.CedarException;
+import org.metadatacenter.rest.context.CedarRequestContext;
+import org.metadatacenter.rest.exception.CedarAssertionException;
+import org.metadatacenter.server.search.elasticsearch.worker.TermSourceList;
 import org.metadatacenter.util.http.DateRangeQuery;
 import org.metadatacenter.util.http.ModifiedDateQuery;
 
@@ -28,12 +32,16 @@ import java.util.List;
 import java.util.Optional;
 
 import static org.metadatacenter.constant.CedarQueryParameters.*;
+import static org.metadatacenter.rest.assertion.GenericAssertions.LoggedIn;
 
 @Path("/")
 @Produces(MediaType.APPLICATION_JSON)
 @Tag(name = "Search")
 @SecurityRequirement(name = "api_key")
 public class SearchResource extends AbstractSearchResource {
+
+  private static final int MAX_TERM_SOURCES = 100;
+  private static final int DEFAULT_TERM_SOURCES = 50;
 
   public SearchResource(CedarConfig cedarConfig) {
     super(cedarConfig);
@@ -145,5 +153,38 @@ public class SearchResource extends AbstractSearchResource {
     return super.search(q, id, resourceTypes, versionParam, publicationStatusParam, isBasedOnParam, booleanPaths,
         booleanAnswers, sortParam, limitParam, offsetParam, sharing, mode, continuationParam, modifiedAfterParam,
         modifiedBeforeParam, datatypeParams, valueCountParam, minValuesParam, maxValuesParam, extra, false);
+  }
+
+  @GET
+  @Timed
+  @Path("/search/term-sources")
+  @Operation(summary = "List vocabularies to search by",
+      description = "Lists the vocabularies cited by the value constraints and fields the caller can read. "
+          + "Each is a value the 'term_source' parameter of a search accepts.",
+      tags = {"Search", "Value Constraints", "Template Fields"})
+  @ApiResponses({
+      @ApiResponse(responseCode = "200", description = "The matching vocabularies",
+          content = @Content(schema = @Schema(implementation = TermSourcesResponse.class))),
+      @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
+      @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
+      @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error"),
+      @ApiResponse(responseCode = "503", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "The search index is unavailable")
+  })
+  public Response termSources(
+      @Parameter(description = "Text a vocabulary's acronym must contain, whatever its case. Omit it to list every vocabulary.",
+          schema = @Schema(type = "string", example = "loinc"))
+      @QueryParam(QP_Q) Optional<String> q,
+      @Parameter(description = "How many vocabularies to return, from 1 to 100. Defaults to 50.",
+          schema = @Schema(type = "integer", minimum = "1", maximum = "100", defaultValue = "50"))
+      @QueryParam(QP_LIMIT) Optional<Integer> limitParam) throws CedarException {
+    CedarRequestContext c = buildRequestContext();
+    c.must(c.user()).be(LoggedIn);
+    int limit = limitParam.orElse(DEFAULT_TERM_SOURCES);
+    if (limit < 1 || limit > MAX_TERM_SOURCES) {
+      throw new CedarAssertionException("limit must be between 1 and " + MAX_TERM_SOURCES + ".")
+          .parameter(QP_LIMIT, limit).badRequest();
+    }
+    TermSourceList found = nodeSearchingService().findTermSources(c.requireCedarUser(), q.orElse(""), TERM_TOKEN, limit);
+    return Response.ok(new TermSourcesResponse(found.totalCount(), found.termSources())).build();
   }
 }

@@ -183,7 +183,7 @@ public abstract class AbstractSearchResource extends AbstractResourceServerResou
       Pattern.compile("iri|[A-Za-z][A-Za-z0-9_-]*:[A-Za-z][A-Za-z0-9_.-]*");
   private static final Pattern UUID_PATTERN =
       Pattern.compile("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}");
-  private static final Pattern TERM_TOKEN =
+  static final Pattern TERM_TOKEN =
       Pattern.compile("[A-Za-z0-9][A-Za-z0-9_.:/-]{0,99}");
   private static final int MAX_DATATYPES = 20;
   private static final int MAX_MULTI_VALUES = 20;

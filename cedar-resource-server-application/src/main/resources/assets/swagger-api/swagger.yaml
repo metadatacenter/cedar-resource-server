@@ -4500,6 +4500,68 @@ paths:
       - Folders
       - Folder Contents
       - Versioning
+  /search/term-sources:
+    get:
+      description: Lists the vocabularies cited by the value constraints and fields
+        the caller can read. Each is a value the 'term_source' parameter of a search
+        accepts.
+      operationId: termSources
+      parameters:
+      - description: "Text a vocabulary's acronym must contain, whatever its case.\
+          \ Omit it to list every vocabulary."
+        in: query
+        name: q
+        schema:
+          type: string
+          example: loinc
+      - description: "How many vocabularies to return, from 1 to 100. Defaults to\
+          \ 50."
+        in: query
+        name: limit
+        schema:
+          type: integer
+          format: int64
+          default: 50
+          maximum: 100
+          minimum: 1
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TermSourcesResponse"
+          description: The matching vocabularies
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Bad request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Unauthorized
+        "500":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Internal server error
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: The search index is unavailable
+      security:
+      - api_key: []
+      summary: List vocabularies to search by
+      tags:
+      - Search
+      - Value Constraints
+      - Template Fields
   /template-drafts/{id}:
     post:
       description: "Publish the given template, then create a new draft version from\
@@ -14166,6 +14228,35 @@ components:
       - numberOfHiddenInstances
       - numberOfInstances
       - numberOfReadableInstances
+    TermSourcesResponse:
+      type: object
+      description: Vocabularies cited by the value constraints and fields the caller
+        can read.
+      properties:
+        termSources:
+          type: array
+          description: "Vocabulary or code-system acronyms, each a value the 'term_source'\
+            \ search parameter accepts. The acronym equal to the text comes first,\
+            \ then those that begin with it, then those that contain it. Within each\
+            \ group the most widely cited come first."
+          example:
+          - LOINC
+          - NCIT
+          items:
+            type: string
+            description: "Vocabulary or code-system acronyms, each a value the 'term_source'\
+              \ search parameter accepts. The acronym equal to the text comes first,\
+              \ then those that begin with it, then those that contain it. Within\
+              \ each group the most widely cited come first."
+            example: "[\"LOINC\",\"NCIT\"]"
+        totalCount:
+          type: integer
+          format: int64
+          description: "How many vocabularies match, whatever the limit."
+          minimum: 0
+      required:
+      - termSources
+      - totalCount
     TermVerification:
       type: object
       description: "Whether a value constraint admits a term. A semantic check, separate\

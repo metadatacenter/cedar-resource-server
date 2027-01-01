@@ -1085,6 +1085,43 @@ public class IndexedSearchOpenSearchIT {
   }
 
   @Test
+  void vocabulariesAreListedForEachReaderAndEachFindsItsConstraints() throws Exception {
+    String tag = "VS" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+    String user1Id = TestAuthUtil.getTestUser1(cedarConfig).getId();
+    String user2Id = TestAuthUtil.getTestUser2(cedarConfig).getId();
+    String privateIri = newValueConstraintIri();
+    String sharedIri = newValueConstraintIri();
+    indexValueConstraint(privateIri, tag + " private", List.of(readKey(user1Id)));
+    indexValueConstraint(sharedIri, tag + " shared", List.of(readKey(user1Id), readKey(user2Id)));
+    citeVocabulary(privateIri, tag + "-Private");
+    citeVocabulary(sharedIri, tag + "-Shared");
+    refresh();
+
+    String path = "/search/term-sources?q=" + tag.toLowerCase();
+    JsonNode owner = get(path, user1Auth);
+    assertEquals(2, owner.path("totalCount").asInt(), owner.toString());
+    assertEquals("[\"" + tag + "-Private\",\"" + tag + "-Shared\"]", owner.path("termSources").toString());
+    JsonNode first = get(path + "&limit=1", user1Auth);
+    assertEquals(2, first.path("totalCount").asInt(), first.toString());
+    assertEquals("[\"" + tag + "-Private\"]", first.path("termSources").toString());
+
+    JsonNode reader = get(path, user2Auth);
+    assertEquals(1, reader.path("totalCount").asInt(), reader.toString());
+    assertEquals("[\"" + tag + "-Shared\"]", reader.path("termSources").toString());
+
+    assertEquals(Set.of(privateIri), resourceIds(get("/search?limit=5&term_source=" + tag + "-Private", user1Auth)));
+    assertEquals(Set.of(sharedIri), resourceIds(get("/search?limit=5&term_source=" + tag + "-Shared", user2Auth)));
+  }
+
+  private static void citeVocabulary(String valueConstraintIri, String vocabulary) throws Exception {
+    String documentId = valueConstraintDocumentId(valueConstraintIri);
+    var document = openSearch.get(new org.opensearch.action.get.GetRequest(INDEX_NAME, documentId),
+        RequestOptions.DEFAULT).getSourceAsMap();
+    document.put("possibleValues", Map.of("termSources", List.of(vocabulary)));
+    openSearch.index(new IndexRequest(INDEX_NAME).id(documentId).source(document), RequestOptions.DEFAULT);
+  }
+
+  @Test
   void plainSharingBrowseReturnsOnlyDirectRootsWhileSearchAndFiltersFindDescendants() throws Exception {
     String tag = "directroot" + UUID.randomUUID().toString().replace("-", "");
     var owner = TestAuthUtil.getTestUser1(cedarConfig);

@@ -412,6 +412,25 @@ public class TemplatesResourceWriteRejectionTest {
     Assertions.assertEquals(503, inlineResp.statusCode(), inlineResp.body());
   }
 
+  /** The vocabulary list refuses a limit it does not serve before it reads the index, and reports an index it cannot reach. */
+  @Test
+  public void vocabularyListRefusesALimitOutsideItsRangeAndReportsAnUnavailableIndex() throws Exception {
+    for (String limit : List.of("0", "-1", "101")) {
+      HttpResponse<String> refusal = search("/term-sources?limit=" + limit);
+      Assertions.assertEquals(400, refusal.statusCode(), refusal.body());
+      Assertions.assertTrue(refusal.body().contains("limit must be between 1 and 100."), refusal.body());
+    }
+    HttpResponse<String> outage = search("/term-sources?q=loinc&limit=100");
+    Assertions.assertEquals(503, outage.statusCode(), outage.body());
+    Assertions.assertEquals("OpenSearch is unavailable",
+        JsonMapper.STRICT_MAPPER.readTree(outage.body()).path("message").asText(), outage.body());
+
+    HttpResponse<String> anonymous = CLIENT.send(HttpRequest.newBuilder()
+        .uri(URI.create("http://localhost:" + SERVER.getLocalPort() + "/search/term-sources")).GET().build(),
+        HttpResponse.BodyHandlers.ofString());
+    Assertions.assertEquals(401, anonymous.statusCode(), anonymous.body());
+  }
+
   @Test
   public void unavailableOpenSearchReturnsSanitizedServiceUnavailable() throws Exception {
     HttpResponse<String> response = search("?q=outage");

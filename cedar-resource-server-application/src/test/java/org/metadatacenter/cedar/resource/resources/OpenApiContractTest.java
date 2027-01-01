@@ -242,6 +242,21 @@ class OpenApiContractTest {
     assertTrue(summaryProps.at("/valueCount/description").asText().contains("1,000"));
   }
 
+  /** The vocabulary list documents what it returns, and points to the search parameter its entries are for. */
+  @Test
+  void vocabularyListPublishesItsAnswerAndRefusals() throws IOException {
+    JsonNode spec = readSpec();
+    JsonNode get = spec.at("/paths/~1search~1term-sources/get");
+    assertAnswers(get, "#/components/schemas/TermSourcesResponse", "400", "401", "500", "503");
+    assertTrue(get.path("description").asText().contains("'term_source'"), get.path("description").asText());
+    Set<String> parameters = new TreeSet<>();
+    get.path("parameters").forEach(parameter -> parameters.add(parameter.path("name").asText()));
+    assertEquals(Set.of("q", "limit"), parameters);
+    JsonNode answer = spec.at("/components/schemas/TermSourcesResponse");
+    assertEquals("[\"termSources\",\"totalCount\"]", answer.path("required").toString());
+    assertEquals("string", answer.at("/properties/termSources/items/type").asText());
+  }
+
   private static void assertAnswers(JsonNode operation, String success, String... refusals) {
     JsonNode responses = operation.path("responses");
     Set<String> documented = new TreeSet<>();
