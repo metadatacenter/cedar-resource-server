@@ -38,6 +38,7 @@ import java.util.List;
 import java.util.Optional;
 import org.metadatacenter.util.http.PagedQuery;
 import org.metadatacenter.util.http.PagedListResponse;
+import static org.metadatacenter.constant.CedarPathParameters.PP_UUID;
 import static org.metadatacenter.constant.CedarQueryParameters.QP_LIMIT;
 import static org.metadatacenter.constant.CedarQueryParameters.QP_OFFSET;
 import static org.metadatacenter.constant.CedarQueryParameters.QP_Q;
@@ -71,7 +72,7 @@ public class UsersResource extends AbstractResourceServerResource {
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)),
           description = "Unauthorized")
   })
-  public Response displayName(@PathParam("uuid") String uuid) throws CedarException {
+  public Response displayName(@PathParam(PP_UUID) String uuid) throws CedarException {
     CedarRequestContext c = buildRequestContext();
     c.must(c.user()).be(LoggedIn);
     if (!uuid.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) {
