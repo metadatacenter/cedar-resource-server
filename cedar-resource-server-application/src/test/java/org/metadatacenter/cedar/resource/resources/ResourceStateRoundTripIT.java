@@ -35,6 +35,7 @@ import org.metadatacenter.rest.context.CedarRequestContext;
 import org.metadatacenter.rest.context.CedarRequestContextFactory;
 import org.metadatacenter.server.CategoryServiceSession;
 import org.metadatacenter.server.GroupServiceSession;
+import org.metadatacenter.server.neo4j.Neo4jDrivers;
 import org.metadatacenter.server.search.elasticsearch.service.ElasticsearchManagementService;
 import org.metadatacenter.server.search.elasticsearch.service.NodeIndexingService;
 import org.metadatacenter.server.search.elasticsearch.service.NodeSearchingService;
@@ -228,6 +229,7 @@ public class ResourceStateRoundTripIT {
     assertOffers(user1Auth, draft, folder, Set.of("publish"), Set.of("createDraft"));
 
     delete(draft);
+    awaitVersionProjections(release);
     assertHidden(user1Auth, draft, folder);
     assertOffers(user1Auth, release, folder, Set.of("createDraft"), Set.of("publish"));
 
@@ -887,6 +889,7 @@ public class ResourceStateRoundTripIT {
           "/" + org.metadatacenter.id.CedarResourceAddress.selector(id) + "/publication",
           json(Map.of("newVersion", version)), user1Auth, currentEtag);
       Assertions.assertEquals(200, response.statusCode(), response.body());
+      awaitVersionProjections(id);
     });
   }
 
@@ -970,6 +973,7 @@ public class ResourceStateRoundTripIT {
     HttpResponse<String> response = send("PATCH", "/" + org.metadatacenter.id.CedarResourceAddress.selector(id) + "/publication",
         json(Map.of("newVersion", version)), user1Auth, "*");
     Assertions.assertEquals(200, response.statusCode(), response.body());
+    awaitVersionProjections(id);
   }
 
   private static String createDraft(String id, String version, String folder) throws Exception {
@@ -979,7 +983,31 @@ public class ResourceStateRoundTripIT {
     Assertions.assertEquals(201, response.statusCode(), response.body());
     String draft = JsonMapper.STRICT_MAPPER.readTree(response.body()).path("@id").asText();
     NAMES.put(draft, NAMES.get(id));
+    awaitVersionProjections(id, draft);
     return draft;
+  }
+
+  /**
+   * The background relay can claim a version's index write before the HTTP request does.
+   * OpenSearch refresh only exposes writes already made. Wait for the affected jobs to settle
+   * before refreshing, so a missing write or incorrect action still fails the first comparison.
+   */
+  private static void awaitVersionProjections(String... ids) throws InterruptedException {
+    long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(30);
+    try (var driver = Neo4jDrivers.open(cedarConfig); var session = driver.session()) {
+      while (true) {
+        List<String> pending = session.run(
+            "MATCH (j:CedarVersionProjection) WHERE j.resourceId IN $ids RETURN j.resourceId AS id",
+            Map.of("ids", List.of(ids))).list(row -> row.get("id").asString());
+        if (pending.isEmpty()) {
+          return;
+        }
+        if (System.nanoTime() >= deadline) {
+          Assertions.fail("Version projections still pending for " + pending);
+        }
+        Thread.sleep(100);
+      }
+    }
   }
 
   private static void delete(String id) throws Exception {
