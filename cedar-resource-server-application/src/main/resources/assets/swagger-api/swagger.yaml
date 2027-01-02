@@ -9973,6 +9973,42 @@ paths:
       summary: Users
       tags:
       - Users
+  /users/{uuid}/display-name:
+    get:
+      description: Returns only @id and schema:name.
+      operationId: displayName
+      parameters:
+      - in: path
+        name: uuid
+        required: true
+        schema:
+          type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/UserDisplayName"
+          description: User identifier and display name
+        "204":
+          description: No display name available
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Invalid user UUID
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CedarError"
+          description: Unauthorized
+      security:
+      - api_key: []
+      summary: Display name for one user
+      tags:
+      - Users
   /value-constraints:
     post:
       description: "Create a draft value constraint at version 0.0.1. The body can\
@@ -14359,6 +14395,13 @@ components:
           type: string
           description: Reserved for further use. Currently null.
           nullable: true
+    UserDisplayName:
+      type: object
+      properties:
+        '@id':
+          type: string
+        schema:name:
+          type: string
     UserListResponse:
       type: object
       description: "One page of users, ordered by identifier, or by name when q is\

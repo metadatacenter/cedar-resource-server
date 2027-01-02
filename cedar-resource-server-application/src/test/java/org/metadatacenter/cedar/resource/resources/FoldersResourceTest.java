@@ -9,6 +9,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.metadatacenter.bridge.CedarDataServices;
+import org.metadatacenter.model.folderserver.basic.FolderServerUser;
 import org.metadatacenter.cedar.resource.ClassScopedSearchPermissionServices;
 import org.metadatacenter.cedar.resource.ResourceServerApplication;
 import org.metadatacenter.cedar.resource.ResourceServerConfiguration;
@@ -157,6 +158,40 @@ public class FoldersResourceTest {
         .header("Authorization", authHeaderUser1).header("Content-Type", "text/plain")
         .POST(HttpRequest.BodyPublishers.ofString("{}")) .build(), HttpResponse.BodyHandlers.ofString());
     Assertions.assertEquals(415, response.statusCode(), response.body());
+  }
+
+  @Test
+  public void displayNameFallsBackOnlyToFirstAndLastName() {
+    FolderServerUser user = new FolderServerUser();
+    user.setEmail("private@example.org");
+    Assertions.assertEquals("", UsersResource.displayNameOf(user));
+    user.setFirstName("Ann");
+    user.setLastName("Author");
+    user.setName("  ");
+    Assertions.assertEquals("Ann Author", UsersResource.displayNameOf(user));
+    user.setName("Ann A.");
+    Assertions.assertEquals("Ann A.", UsersResource.displayNameOf(user));
+  }
+
+  @Test
+  public void ordinaryUserCanReadOnlyAnotherUsersDisplayName() throws Exception {
+    String path = "/users/" + user2Id.substring(user2Id.lastIndexOf('/') + 1) + "/display-name";
+    Assertions.assertEquals(401, request("GET", path, null, null).statusCode());
+    HttpResponse<String> response = request("GET", path, null, authHeaderUser1);
+    Assertions.assertEquals(200, response.statusCode(), response.body());
+    JsonNode result = JsonMapper.STRICT_MAPPER.readTree(response.body());
+    Assertions.assertEquals(2, result.size(), response.body());
+    Assertions.assertEquals(user2Id, result.path("@id").asText());
+    Assertions.assertFalse(result.path("schema:name").asText().isBlank());
+    HttpResponse<String> missing = request("GET", "/users/00000000-0000-4000-8000-000000000123/display-name",
+        null, authHeaderUser1);
+    Assertions.assertEquals(204, missing.statusCode(), missing.body());
+    Assertions.assertEquals("", missing.body());
+    for (String bad : List.of("invalid", "1-2-3-4-5", "me")) {
+      HttpResponse<String> malformed = request("GET", "/users/" + bad + "/display-name", null, authHeaderUser1);
+      JsonNode error = assertRefusal(malformed, 400, "invalidData", null, null);
+      Assertions.assertEquals("Invalid user UUID", error.path("message").asText(), malformed.body());
+    }
   }
 
   @Test

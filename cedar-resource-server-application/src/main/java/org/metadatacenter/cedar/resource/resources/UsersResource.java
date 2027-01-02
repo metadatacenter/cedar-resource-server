@@ -1,5 +1,8 @@
 package org.metadatacenter.cedar.resource.resources;
 
+import com.fasterxml.jackson.annotation.JsonProperty;
+import org.metadatacenter.error.CedarErrorKey;
+import org.metadatacenter.util.http.CedarResponse;
 import com.codahale.metrics.annotation.Timed;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
@@ -22,6 +25,9 @@ import org.metadatacenter.server.UserServiceSession;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import org.metadatacenter.id.CedarUserId;
+import jakarta.ws.rs.PathParam;
+import java.util.Objects;
 import jakarta.ws.rs.QueryParam;
 import jakarta.ws.rs.GET;
 import jakarta.ws.rs.Path;
@@ -48,6 +54,45 @@ public class UsersResource extends AbstractResourceServerResource {
 
   public UsersResource(CedarConfig cedarConfig) {
     super(cedarConfig);
+  }
+
+  public record UserDisplayName(@JsonProperty("@id") String id, @JsonProperty("schema:name") String name) {}
+
+  @GET
+  @Timed
+  @Path("/{uuid}/display-name")
+  @Operation(summary = "Display name for one user", description = "Returns only @id and schema:name.")
+  @ApiResponses({
+      @ApiResponse(responseCode = "200", content = @Content(schema = @Schema(implementation = UserDisplayName.class)),
+          description = "User identifier and display name"),
+      @ApiResponse(responseCode = "204", description = "No display name available"),
+      @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)),
+          description = "Invalid user UUID"),
+      @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)),
+          description = "Unauthorized")
+  })
+  public Response displayName(@PathParam("uuid") String uuid) throws CedarException {
+    CedarRequestContext c = buildRequestContext();
+    c.must(c.user()).be(LoggedIn);
+    if (!uuid.matches("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")) {
+      return CedarResponse.badRequest().errorKey(CedarErrorKey.INVALID_DATA).message("Invalid user UUID").build();
+    }
+    String id = cedarConfig.getLinkedDataUtil().getUserId(uuid);
+    FolderServerUser user = dataServices.getUserServiceSession(c).getUser(CedarUserId.build(id));
+    if (user == null || !id.equals(user.getId())) {
+      return Response.noContent().build();
+    }
+    String name = displayNameOf(user);
+    return name.isEmpty() ? Response.noContent().build()
+        : Response.ok(new UserDisplayName(id, name)).build();
+  }
+
+  static String displayNameOf(FolderServerUser user) {
+    String name = user.getName();
+    if (name == null || name.isBlank()) {
+      name = Objects.toString(user.getFirstName(), "").strip() + " " + Objects.toString(user.getLastName(), "").strip();
+    }
+    return name.strip();
   }
 
   @GET
