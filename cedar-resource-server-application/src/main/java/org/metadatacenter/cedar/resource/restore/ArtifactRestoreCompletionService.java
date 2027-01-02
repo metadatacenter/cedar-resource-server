@@ -72,11 +72,20 @@ public final class ArtifactRestoreCompletionService implements AutoCloseable {
                                     @Nullable String preImage,
                                     @Nullable String replacementEtag,
                                     boolean verbatim) {
+    return prepare(id, resourceType, preImage, replacementEtag, verbatim, null);
+  }
+
+  public @Nullable ArtifactRestoreJob prepare(CedarArtifactId id,
+                                    CedarResourceType resourceType,
+                                    @Nullable String preImage,
+                                    @Nullable String replacementEtag,
+                                    boolean verbatim,
+                                    @Nullable String transition) {
     if (preImage == null || replacementEtag == null || replacementEtag.isBlank()) {
       return null;
     }
     try {
-      return outbox.prepare(id.getId(), resourceType, preImage, replacementEtag, verbatim);
+      return outbox.prepare(id.getId(), resourceType, preImage, replacementEtag, verbatim, transition);
     } catch (Exception e) {
       log.error("The compensating write for {} could not be recorded durably; it is best effort for"
           + " this request only", id, e);
@@ -187,6 +196,10 @@ public final class ArtifactRestoreCompletionService implements AutoCloseable {
     if (job.resourceType() == CedarResourceType.FIELD || job.resourceType() == CedarResourceType.ELEMENT
         || job.resourceType() == CedarResourceType.TEMPLATE) {
       url += (url.contains("?") ? "&" : "?") + org.metadatacenter.util.http.ValueConstraintQuery.RESTORE + "=true";
+    } else if (job.resourceType() == CedarResourceType.VALUE_CONSTRAINT
+        && job.transition() != null && !job.transition().isBlank()) {
+      url += (url.contains("?") ? "&" : "?") + org.metadatacenter.util.http.ValueConstraintQuery.TRANSITION
+          + "=" + job.transition();
     }
     try (ClassicHttpResponse response = new ArtifactServiceClient(cedarConfig)
         .put(url, admin, job.preImage(), job.conditionEtag())) {

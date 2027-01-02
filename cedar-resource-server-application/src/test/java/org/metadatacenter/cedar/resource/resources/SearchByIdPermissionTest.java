@@ -265,38 +265,27 @@ public class SearchByIdPermissionTest {
   }
 
   /**
-   * The four graph listings whose fixtures the REST smoke cannot always create: the two sharing views,
-   * the instances of a template and the special folders. Each is read as a user for whom it holds a
-   * known resource, so an empty answer under a window shows that the window excluded the resource
-   * rather than that the listing never held it. The bounds come from the modification time the listing
-   * itself reports, and the count the listing answers with is held to the same window as its rows.
+   * The graph-backed special-folders listing honors modified_after/modified_before bounds and holds its totalCount
+   * to the same window. (Sharing views and is_based_on now route through OpenSearch and are verified in
+   * IndexedSearchOpenSearchIT.)
    */
   @Test
-  public void modifiedBoundsApplyToTheSharingViewsTheInstancesOfATemplateAndTheSpecialFolders() throws Exception {
+  public void modifiedBoundsApplyToTheSpecialFolders() throws Exception {
     long tomorrow = System.currentTimeMillis() + 86_400_000;
-    for (Listing listing : java.util.List.of(
-        new Listing("shared with me", "/search?sharing=shared-with-me&resource_types=template",
-            sharedTemplateId, authHeaderUser2),
-        new Listing("shared with everybody", "/search?sharing=shared-with-everybody&resource_types=template",
-            everybodyTemplateId, authHeaderUser2),
-        new Listing("instances of a template",
-            "/search?is_based_on=" + URLEncoder.encode(instanceTemplateId, StandardCharsets.UTF_8),
-            instanceId, authHeaderUser1),
-        new Listing("special folders", "/search?mode=special-folders&resource_types=folder",
-            specialFolderId, authHeaderUser1))) {
-      JsonNode row = rowFor(get(listing.path(), listing.authHeader()), listing.id());
-      Assertions.assertNotNull(row, listing.name() + " should hold its fixture when no window is given");
-      long modified = OffsetDateTime.parse(row.path("pav:lastUpdatedOn").asText()).toInstant().toEpochMilli();
+    Listing listing = new Listing("special folders", "/search?mode=special-folders&resource_types=folder",
+        specialFolderId, authHeaderUser1);
+    JsonNode row = rowFor(get(listing.path(), listing.authHeader()), listing.id());
+    Assertions.assertNotNull(row, listing.name() + " should hold its fixture when no window is given");
+    long modified = OffsetDateTime.parse(row.path("pav:lastUpdatedOn").asText()).toInstant().toEpochMilli();
 
-      assertWindow(listing, "&modified_after=" + iso(modified) + "&modified_before=" + iso(modified + 1), true);
-      assertWindow(listing, "&modified_after=" + iso(modified), true);
-      assertWindow(listing, "&modified_after=" + iso(modified + 1), false);
-      assertWindow(listing, "&modified_before=" + iso(modified), false);
+    assertWindow(listing, "&modified_after=" + iso(modified) + "&modified_before=" + iso(modified + 1), true);
+    assertWindow(listing, "&modified_after=" + iso(modified), true);
+    assertWindow(listing, "&modified_after=" + iso(modified + 1), false);
+    assertWindow(listing, "&modified_before=" + iso(modified), false);
 
-      JsonNode later = get(listing.path() + "&modified_after=" + iso(tomorrow), listing.authHeader());
-      Assertions.assertEquals(0, later.path("totalCount").asLong(), listing.name() + ": " + later);
-      Assertions.assertEquals(0, later.path("resources").size(), listing.name() + ": " + later);
-    }
+    JsonNode later = get(listing.path() + "&modified_after=" + iso(tomorrow), listing.authHeader());
+    Assertions.assertEquals(0, later.path("totalCount").asLong(), listing.name() + ": " + later);
+    Assertions.assertEquals(0, later.path("resources").size(), listing.name() + ": " + later);
   }
 
   private record Listing(String name, String path, String id, String authHeader) {}
@@ -384,6 +373,88 @@ public class SearchByIdPermissionTest {
       var token = CLIENT.send(HttpRequest.newBuilder(URI.create(base + "&continuation=garbage"))
           .header("Authorization", authHeaderUser2).GET().build(), HttpResponse.BodyHandlers.ofString());
       Assertions.assertEquals(400, token.statusCode(), token.body());
+    }
+  }
+
+  @Test
+  public void graphBackedIdAndSpecialFoldersRejectIncompatibleV1FiltersAndHonorSupportedFilters() throws Exception {
+    String encodedShared = URLEncoder.encode(sharedTemplateId, StandardCharsets.UTF_8);
+    String encodedUnshared = URLEncoder.encode(unsharedTemplateId, StandardCharsets.UTF_8);
+    String encodedFolder = URLEncoder.encode(unsharedFolderId, StandardCharsets.UTF_8);
+    String encodedEverybody = URLEncoder.encode(everybodyTemplateId, StandardCharsets.UTF_8);
+
+    // Incompatible V1 filters are rejected with 400 on both ?id= and ?mode=special-folders.
+    java.util.List<String> incompatible = java.util.List.of(
+        "q_fields=name",
+        "min_version=1",
+        "max_version=1",
+        "created_after=2025-01-01T00:00:00Z",
+        "created_before=2025-12-31T00:00:00Z",
+        "owned_by=me",
+        "created_by=me",
+        "term_source=NCIT",
+        "source_system=bioportal",
+        "rule_kind=enumerated",
+        "folder_id=" + encodedFolder,
+        "is_open=true");
+    for (String route : java.util.List.of("/search", "/search-deep")) {
+      for (String base : java.util.List.of(route + "?id=" + encodedShared, route + "?mode=special-folders")) {
+        for (String param : incompatible) {
+          HttpResponse<String> refused = send(base + "&" + param, authHeaderUser1);
+          Assertions.assertEquals(400, refused.statusCode(),
+              base + "&" + param + " should return 400, got: " + refused.body());
+        }
+      }
+    }
+
+    // Special folders have no publication status, so bibo:draft and bibo:published return 200 with 0 hits.
+    for (String status : java.util.List.of("bibo:draft", "bibo:published")) {
+      JsonNode emptySpecial = get("/search?mode=special-folders&publication_status=" + status, authHeaderUser1);
+      Assertions.assertEquals(0, emptySpecial.path("totalCount").asLong(), emptySpecial.toString());
+      Assertions.assertEquals(0, emptySpecial.path("resources").size(), emptySpecial.toString());
+    }
+
+    // ?id= honors publication_status, version, sharing, and modified bounds on readable hits.
+    JsonNode sharedDraft = get("/search?id=" + encodedShared + "&publication_status=bibo:draft", authHeaderUser2);
+    Assertions.assertEquals(1, sharedDraft.path("totalCount").asLong(), sharedDraft.toString());
+    JsonNode sharedPublished = get("/search?id=" + encodedShared + "&publication_status=bibo:published", authHeaderUser2);
+    Assertions.assertEquals(0, sharedPublished.path("totalCount").asLong(), sharedPublished.toString());
+
+    JsonNode folderDraft = get("/search?id=" + encodedFolder + "&publication_status=bibo:draft", authHeaderUser1);
+    Assertions.assertEquals(0, folderDraft.path("totalCount").asLong(), folderDraft.toString());
+    JsonNode folderAll = get("/search?id=" + encodedFolder + "&publication_status=all", authHeaderUser1);
+    Assertions.assertEquals(1, folderAll.path("totalCount").asLong(), folderAll.toString());
+
+    Assertions.assertEquals(1, get("/search?id=" + encodedShared + "&version=latest", authHeaderUser2).path("totalCount").asLong());
+    Assertions.assertEquals(1, get("/search?id=" + encodedShared + "&version=latest-by-status", authHeaderUser2).path("totalCount").asLong());
+
+    Assertions.assertEquals(1, get("/search?id=" + encodedShared + "&sharing=owned-by-me", authHeaderUser1).path("totalCount").asLong());
+    Assertions.assertEquals(0, get("/search?id=" + encodedShared + "&sharing=owned-by-me", authHeaderUser2).path("totalCount").asLong());
+    Assertions.assertEquals(1, get("/search?id=" + encodedShared + "&sharing=shared-with-me", authHeaderUser2).path("totalCount").asLong());
+    Assertions.assertEquals(0, get("/search?id=" + encodedShared + "&sharing=shared-with-me", authHeaderUser1).path("totalCount").asLong());
+    Assertions.assertEquals(1, get("/search?id=" + encodedEverybody + "&sharing=shared-with-everybody", authHeaderUser2).path("totalCount").asLong());
+    Assertions.assertEquals(0, get("/search?id=" + encodedShared + "&sharing=shared-with-everybody", authHeaderUser2).path("totalCount").asLong());
+
+    long tomorrow = System.currentTimeMillis() + 86_400_000;
+    Assertions.assertEquals(1, get("/search?id=" + encodedShared + "&modified_before=" + iso(tomorrow), authHeaderUser2)
+        .path("totalCount").asLong());
+    Assertions.assertEquals(0, get("/search?id=" + encodedShared + "&modified_after=" + iso(tomorrow), authHeaderUser2)
+        .path("totalCount").asLong());
+
+    // Redacted stubs NEVER consult protected metadata: any metadata/sharing filter drops the unreadable stub identically.
+    for (String filter : java.util.List.of(
+        "publication_status=bibo:draft",
+        "publication_status=bibo:published",
+        "version=latest",
+        "version=latest-by-status",
+        "sharing=owned-by-me",
+        "sharing=shared-with-me",
+        "sharing=shared-with-everybody",
+        "modified_after=2000-01-01T00:00:00Z")) {
+      JsonNode redactedFiltered = get("/search?id=" + encodedUnshared + "&" + filter, authHeaderUser2);
+      Assertions.assertEquals(0, redactedFiltered.path("totalCount").asLong(),
+          "redacted stub must not match or leak metadata under " + filter + ": " + redactedFiltered);
+      Assertions.assertEquals(0, redactedFiltered.path("resources").size(), redactedFiltered.toString());
     }
   }
 

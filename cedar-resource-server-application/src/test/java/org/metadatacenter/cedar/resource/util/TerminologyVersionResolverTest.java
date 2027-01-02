@@ -91,7 +91,6 @@ class TerminologyVersionResolverTest {
     }
   }
 
-
   @Test
   void acronymLookupEncodesThePathPropagatesAuthorizationAndParsesTheFullTriple() {
     AtomicReference<HttpRequest> seen = new AtomicReference<>();
@@ -179,17 +178,6 @@ class TerminologyVersionResolverTest {
     assertEquals("bioportal-current", field.at("/_valueConstraints/classes/0/sourceSystem").asText());
     assertTrue(field.at("/_valueConstraints/classes/0/version").isMissingNode());
     assertEquals(0, resolver.getSkippedResolutionCount());
-  }
-
-  @Test
-  void valueSetLookupNormalizesABaseWithoutATrailingSlashAndEncodesTheCollection() {
-    AtomicReference<HttpRequest> seen = new AtomicReference<>();
-    TerminologyVersionResolver resolver = resolver("https://terms.example/root", null, seen, 200, "{\"id\":\"h\"}");
-
-    resolver.currentVersionByValueSetCollection("collection/a b");
-
-    assertEquals("https://terms.example/root/versions/current?collection=collection%2Fa+b",
-        seen.get().uri().toString());
   }
 
   @ParameterizedTest

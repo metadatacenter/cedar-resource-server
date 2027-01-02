@@ -583,13 +583,14 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
     RevisionPrecondition precondition = RevisionPreconditionParser.parse(ifMatch);
 
     VersionedResource<? extends FileSystemResource> moved;
+    var movedEvent = searchPermissionEnqueueService().movedEvent(sourceId, sourceResourceType == CedarResourceType.FOLDER);
     try {
       if (sourceResourceType == CedarResourceType.FOLDER) {
         CedarFolderId sourceFolderId = sourceId.asFolderId();
-        moved = folderSession.moveFolder(sourceFolderId, targetFolderId, precondition);
+        moved = folderSession.moveFolder(sourceFolderId, targetFolderId, precondition, movedEvent);
       } else {
         CedarArtifactId sourceArtifactId = sourceId.asArtifactId();
-        moved = folderSession.moveResource(sourceArtifactId, targetFolderId, precondition);
+        moved = folderSession.moveResource(sourceArtifactId, targetFolderId, precondition, movedEvent);
       }
     } catch (SiblingNameConflictException e) {
       return siblingNameConflictResponse(sourceName);
@@ -629,11 +630,6 @@ public class CommandFileSystemResource extends AbstractResourceServerResource {
           .message("There was an error while moving the resource");
       throw new CedarBackendException(backendCallResult);
     } else {
-      if (sourceResourceType == CedarResourceType.FOLDER) {
-        searchPermissionEnqueueService().folderMoved(sourceId.getId());
-      } else {
-        searchPermissionEnqueueService().resourceMoved(sourceId.getId());
-      }
       FileSystemResource movedNode = folderSession.findResourceById(sourceId);
       return Response.ok().header(HttpHeaders.ETAG, RevisionPreconditionParser.format(moved.revision()))
           .entity(movedNode).build();

@@ -22,7 +22,9 @@ import org.metadatacenter.model.folderserver.basic.FolderServerTemplate;
 import org.metadatacenter.rest.context.CedarRequestContext;
 import org.metadatacenter.rest.context.CedarRequestContextFactory;
 import org.metadatacenter.server.FolderServiceSession;
+import org.metadatacenter.server.search.SearchPermissionQueueEventType;
 import org.metadatacenter.server.search.elasticsearch.service.NoOpNodeIndexingService;
+import org.metadatacenter.server.search.permission.SearchPermissionOutboxReader;
 import org.metadatacenter.server.search.util.IndexUtils;
 import org.metadatacenter.util.json.JsonMapper;
 import org.metadatacenter.util.test.EmbeddedCedarNeo4j;
@@ -67,11 +69,13 @@ public class OpenStatePatchTest {
   private static String homeFolderId;
   private static String listedFolderId;
   private static String listedArtifactId;
+  private static String subtreeFolderId;
+  private static CedarConfig cedarConfig;
 
   @BeforeAll
   static void setUp() throws Exception {
     SERVER.before();
-    CedarConfig cedarConfig = CedarConfig.getInstance(
+    cedarConfig = CedarConfig.getInstance(
         CedarEnvironmentVariableProvider.getFor(SystemComponent.SERVER_RESOURCE));
     TestAuthUtil.installInMemoryUserService(cedarConfig);
     authHeader = TestAuthUtil.getTestUser1AuthHeader(cedarConfig);
@@ -96,6 +100,8 @@ public class OpenStatePatchTest {
     // tests above assert do not depend on the order the methods run in.
     listedFolderId = createFolder(session, cedarConfig, CedarFolderId.build(homeFolderId), "Listed Open Folder");
     listedArtifactId = createTemplate(session, cedarConfig, listedFolderId, "Listed Open Template");
+    subtreeFolderId = createFolder(session, cedarConfig, CedarFolderId.build(homeFolderId), "Open Subtree Folder");
+    createTemplate(session, cedarConfig, subtreeFolderId, "Template Beneath An Opened Folder");
   }
 
   private static String createFolder(FolderServiceSession session, CedarConfig cedarConfig, CedarFolderId parentId,
@@ -266,6 +272,26 @@ public class OpenStatePatchTest {
       Assertions.assertNotNull(indexing.lastIndexed(listedFolderId), "the patch must reindex the folder");
       Assertions.assertEquals(open, indexing.lastIndexed(listedFolderId).isOpen(),
           "the index must receive the folder's new open state");
+    }
+  }
+
+  /**
+   * Whether OpenView serves a resource depends on every folder above it, and search records that on each resource.
+   * So a change of a folder's openness must reproject everything beneath the folder, not the folder alone: the event
+   * it commits with is the folder event, which the worker expands to the folder's whole subtree.
+   */
+  @Test
+  void aFolderOpenStateChangeReprojectsEverythingBeneathTheFolder() throws Exception {
+    try (var outbox = new SearchPermissionOutboxReader(cedarConfig)) {
+      String folderPath = "/folders/" + enc(subtreeFolderId);
+      Assertions.assertEquals(List.of(), outbox.eventsFor(subtreeFolderId));
+      for (boolean open : new boolean[]{true, false}) {
+        String etag = etag(request("GET", folderPath, null, null));
+        HttpResponse<String> changed = request("PATCH", folderPath, open ? OPEN : NOT_OPEN, etag);
+        Assertions.assertEquals(200, changed.statusCode(), changed.body());
+      }
+      Assertions.assertEquals(List.of(SearchPermissionQueueEventType.FOLDER_PERMISSION_CHANGED,
+          SearchPermissionQueueEventType.FOLDER_PERMISSION_CHANGED), outbox.eventsFor(subtreeFolderId));
     }
   }
 

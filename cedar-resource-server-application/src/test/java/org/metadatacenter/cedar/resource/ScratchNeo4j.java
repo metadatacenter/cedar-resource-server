@@ -1,9 +1,8 @@
 package org.metadatacenter.cedar.resource;
 
-import org.neo4j.configuration.GraphDatabaseInternalSettings;
+import org.metadatacenter.neo4j.harness.CedarNeo4jBuilders;
 import org.neo4j.graphdb.GraphDatabaseService;
 import org.neo4j.harness.Neo4j;
-import org.neo4j.harness.Neo4jBuilders;
 
 import java.net.URI;
 import java.util.List;
@@ -54,12 +53,8 @@ public final class ScratchNeo4j {
 
   private static Neo4j harness() {
     if (neo4j == null) {
-      // Closing the harness shuts Bolt's Netty event-loop group down gracefully: every loop closes
-      // its connections, then all of them wait out a five-second quiet period together, so a close
-      // took about six seconds. The connections are already closed when the period starts, so a
-      // zero period changes nothing a client can observe, and the close takes under one second.
-      Neo4j started = Neo4jBuilders.newInProcessBuilder().withDisabledServer()
-          .withConfig(GraphDatabaseInternalSettings.netty_server_shutdown_quiet_period, 0).build();
+      // Bolt over TCP only, as Netty 4.2 requires, with a close that takes under a second.
+      Neo4j started = CedarNeo4jBuilders.newInProcessBuilder().build();
       Runtime.getRuntime().addShutdownHook(new Thread(started::close));
       neo4j = started;
     }

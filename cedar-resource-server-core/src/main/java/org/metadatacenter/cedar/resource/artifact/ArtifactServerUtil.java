@@ -106,6 +106,8 @@ public class ArtifactServerUtil {
   public enum ValueConstraintTransition {
     /** A conditional PUT that publishes a draft, sent with If-Match. */
     PUBLISH("publish"),
+    /** A conditional PUT that changes a draft's pav:version without altering status or content. */
+    RENUMBER("renumber"),
     /**
      * A create of a successor draft whose pav:previousVersion identifies a published revision: a POST that mints
      * its identity, or a PUT without If-Match at the identity the caller chose.
@@ -153,6 +155,24 @@ public class ArtifactServerUtil {
     String url = withValueConstraintTransition(
         cedarConfig.getMicroserviceUrlUtil().getArtifact().getArtifactTypeWithId(CedarResourceType.VALUE_CONSTRAINT, id),
         ValueConstraintTransition.PUBLISH);
+    ClassicHttpResponse proxyResponse = new ArtifactServiceClient(cedarConfig).put(url, context, content, expectedEtag);
+    return buildPutResponse(proxyResponse);
+  }
+
+  /**
+   * Renumbers a value-constraint draft on the artifact server: a PUT of the draft with only its
+   * {@code pav:version} changed, conditional on the draft's ETag, with the renumber transition parameter.
+   */
+  public static Response putValueConstraintRenumberToArtifactServer(CedarSchemaArtifactId id,
+                                                                    CedarRequestContext context, String content,
+                                                                    CedarConfig cedarConfig, String expectedEtag)
+      throws CedarProcessingException {
+    if (expectedEtag == null || expectedEtag.isBlank()) {
+      throw new IllegalArgumentException("Renumbering a value constraint requires the draft's ETag");
+    }
+    String url = withValueConstraintTransition(
+        cedarConfig.getMicroserviceUrlUtil().getArtifact().getArtifactTypeWithId(CedarResourceType.VALUE_CONSTRAINT, id),
+        ValueConstraintTransition.RENUMBER);
     ClassicHttpResponse proxyResponse = new ArtifactServiceClient(cedarConfig).put(url, context, content, expectedEtag);
     return buildPutResponse(proxyResponse);
   }

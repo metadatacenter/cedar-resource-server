@@ -19,7 +19,7 @@ info:
     required precondition returns 428; a stale or malformed validator returns 412. `If-Match: *`
     accepts whichever revision currently exists and therefore deliberately gives up lost-update
     protection. Comma-separated strong validators are also accepted. Representation suffixes such
-    as `"7-json"`, `"7-yaml"`, and `"7-resource-record"` identify different bytes of the same
+    as `"7-json"`, `"7-yaml-v2"`, and `"7-resource-record"` identify different bytes of the same
     stored revision and are valid write preconditions.
 
     Listings page by `limit` and `offset`. The limit defaults to 100 and may be at most 500; a
@@ -80,15 +80,16 @@ components:
         datatype:
           type: string
           description: |
-            The datatype a value constraint states, such as xsd:string or iri. Search results carry it for a
-            value constraint whose search document records it; other summaries, and other kinds, omit it.
+            The datatype a value constraint or field carries, such as xsd:string, xsd:duration, or iri. Search
+            results carry it for a value constraint or field whose search document records it; static or
+            attribute-value fields, other summaries, and other resource kinds omit it.
         valueCount:
           type: integer
           format: int32
           description: |
-            Exact count of distinct admitted answers recorded in the search index for a value constraint or field.
-            Omitted for non-coded artifacts, graph-backed views and unexpanded intensional constraints exceeding
-            the indexing cap.
+            Exact count of distinct admitted answers recorded in the search index for a value constraint or field,
+            including uncapped totals above 1,000 when reported by terminology expansion. Omitted for non-coded
+            artifacts and unexpanded constraints whose total count is unknown or capped.
         matchedValues:
           type: array
           items:
@@ -96,6 +97,27 @@ components:
           description: |
             Up to three answer labels, codes, synonyms or identifiers from this artifact that matched a '[pv]'
             search query. Omitted when no answer query was issued or no snippet was highlighted.
+        termSources:
+          type: array
+          items:
+            type: string
+          description: |
+            Vocabulary or code-system acronyms (such as NCIT, HP, LOINC) cited by a value constraint or field,
+            including whole-ontology and unexpanded rules above 1,000 terms. Omitted when none are recorded.
+        ruleKinds:
+          type: array
+          items:
+            type: string
+            enum: [enumerated, branch, ontology, reference, intersection]
+          description: |
+            All rule kinds recorded for a value constraint in search results, regardless of the active rule
+            filter. Omitted when none are recorded.
+        answersExpanded:
+          type: boolean
+          description: |
+            Whether the search index holds the complete set of admitted answers for this value constraint or field
+            (true) or whether expansion was skipped or exceeded the 1,000-term indexing cap (false). Omitted for
+            non-coded artifacts.
       additionalProperties: true
     NodeListRequest:
       type: object
@@ -1381,23 +1403,55 @@ components:
       type: object
       description: |
         Whether a stored template can be replaced by the submitted one, and what replacing it would
-        cost. A template with no instances answers `canBeUpdated` alone. For every other template
-        the changes between the two documents are counted and the versions are reported.
+        cost. A template with no instances answers `canBeUpdated` and the instance counts. For every
+        other template the changes between the two documents are counted and the versions are reported.
       required:
         - canBeUpdated
+        - numberOfInstances
+        - numberOfReadableInstances
+        - numberOfHiddenInstances
       properties:
         canBeUpdated:
           type: boolean
+          description: |
+            Whether `PUT /templates/{id}` would save the submitted template without
+            `allow_breaking_update`, as far as its instances are concerned.
         destructiveChanges:
           type: integer
           format: int32
-          description: Changes that would invalidate existing instances.
+          description: Changes to the template that would invalidate existing instances.
         nonDestructiveChanges:
           type: integer
           format: int32
         numberOfInstances:
           type: integer
           format: int64
+          description: Every instance of the template, including those the caller cannot read.
+        numberOfReadableInstances:
+          type: integer
+          format: int64
+          description: The instances the caller can read.
+        numberOfHiddenInstances:
+          type: integer
+          format: int64
+          description: The instances the caller cannot read. Nothing but their number is reported.
+        storedSchemaChanges:
+          type: boolean
+          description: |
+            Whether saving would change the JSON Schema that instances are validated against. A save can
+            rewrite an older schema shape without any change to the template it describes.
+        invalidatedInstances:
+          type: integer
+          format: int64
+          description: |
+            Instances that are valid now and would not be once the schema was rewritten. Reported only
+            when the stored schema changes and the template it describes does not.
+        unverifiedInstances:
+          type: integer
+          format: int64
+          description: |
+            Instances that could not be validated against the rewritten schema, or that were too many to
+            validate in one request. Reported with `invalidatedInstances`.
         oldVersion:
           type: string
           description: The stored template's version.

@@ -414,7 +414,8 @@ public class StoreConsistencyMatrixTest {
   private static void handleArtifactRequest(HttpExchange exchange) throws IOException {
     byte[] requestBody = exchange.getRequestBody().readAllBytes();
     String method = exchange.getRequestMethod();
-    String path = exchange.getRequestURI().getPath();
+    // A template edit that must find no instances is written through a route of its own, which stores it alike.
+    String path = exchange.getRequestURI().getPath().replaceFirst("/inclusion$", "");
     if ("POST".equals(method) && path.endsWith("/replacement-judgement")) {
       // Publishing with a new draft asks first whether the draft would accept its definition; this stub
       // accepts every definition and, like the artifact server, stores nothing for the question.

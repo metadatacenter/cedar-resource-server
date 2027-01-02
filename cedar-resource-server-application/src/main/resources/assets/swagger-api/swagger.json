@@ -1,9 +1,9 @@
 {
   "openapi" : "3.0.1",
   "info" : {
-    "description" : "Better Metadata - Better Science\n\nFolders and artifacts use type-qualified selectors: `folders/<uuid>`, `templates/<uuid>`,\n`template-elements/<uuid>`, `template-fields/<uuid>`, or `template-instances/<uuid>`.\nTyped routes include the type once, for example `/templates/<uuid>`. Query parameters and\ncommand-body selectors retain the type, including folder parameters. Percent-encoded full\nIRIs remain accepted for compatibility. Stored document identities and references remain\nfull IRIs; legacy repository hosts must remain absolute until their data is migrated.\n\nMutable resources use strong ETags for optimistic concurrency. Read the resource (or its\npermissions) and send the returned ETag in `If-Match` when replacing or deleting it. A missing\nrequired precondition returns 428; a stale or malformed validator returns 412. `If-Match: *`\naccepts whichever revision currently exists and therefore deliberately gives up lost-update\nprotection. Comma-separated strong validators are also accepted. Representation suffixes such\nas `\"7-json\"`, `\"7-yaml\"`, and `\"7-resource-record\"` identify different bytes of the same\nstored revision and are valid write preconditions.\n\nListings page by `limit` and `offset`. The limit defaults to 100 and may be at most 500; a\nlarger one is refused with 400. Each page carries `totalCount`, `currentOffset` and `paging`,\nthe links to the first, previous, next and last pages, keyed by relation. A relation with no\npage is absent.\n\n`/search-deep` with `continuation` is the exception. It is a walk through one snapshot of the\nsearch index rather than an offset-paged listing. Pass `continuation=start` for the first page,\nthen the `continuation` each answer carries, until an answer carries none. Its `paging` holds\nonly `first` and `next`, and the `next` link carries the continuation rather than an offset.\n\nSee the [CEDAR REST APIs guide](https://metadatacenter.readthedocs.io/en/latest/developer-guide/cedar-rest-apis/)\nfor authentication, request examples, and complete ETag guidance.\n",
+    "description" : "Better Metadata - Better Science\n\nFolders and artifacts use type-qualified selectors: `folders/<uuid>`, `templates/<uuid>`,\n`template-elements/<uuid>`, `template-fields/<uuid>`, or `template-instances/<uuid>`.\nTyped routes include the type once, for example `/templates/<uuid>`. Query parameters and\ncommand-body selectors retain the type, including folder parameters. Percent-encoded full\nIRIs remain accepted for compatibility. Stored document identities and references remain\nfull IRIs; legacy repository hosts must remain absolute until their data is migrated.\n\nMutable resources use strong ETags for optimistic concurrency. Read the resource (or its\npermissions) and send the returned ETag in `If-Match` when replacing or deleting it. A missing\nrequired precondition returns 428; a stale or malformed validator returns 412. `If-Match: *`\naccepts whichever revision currently exists and therefore deliberately gives up lost-update\nprotection. Comma-separated strong validators are also accepted. Representation suffixes such\nas `\"7-json\"`, `\"7-yaml-v2\"`, and `\"7-resource-record\"` identify different bytes of the same\nstored revision and are valid write preconditions.\n\nListings page by `limit` and `offset`. The limit defaults to 100 and may be at most 500; a\nlarger one is refused with 400. Each page carries `totalCount`, `currentOffset` and `paging`,\nthe links to the first, previous, next and last pages, keyed by relation. A relation with no\npage is absent.\n\n`/search-deep` with `continuation` is the exception. It is a walk through one snapshot of the\nsearch index rather than an offset-paged listing. Pass `continuation=start` for the first page,\nthen the `continuation` each answer carries, until an answer carries none. Its `paging` holds\nonly `first` and `next`, and the `next` link carries the continuation rather than an offset.\n\nSee the [CEDAR REST APIs guide](https://metadatacenter.readthedocs.io/en/latest/developer-guide/cedar-rest-apis/)\nfor authentication, request examples, and complete ETag guidance.\n",
     "title" : "CEDAR Resource Server API",
-    "version" : "3.0.15"
+    "version" : "3.0.16"
   },
   "tags" : [ {
     "name" : "Templates"
@@ -5067,11 +5067,6 @@
         "responses" : {
           "200" : {
             "content" : {
-              "application/fhir+json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/StoredValueConstraint"
-                }
-              },
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/StoredValueConstraint"
@@ -5082,11 +5077,6 @@
           },
           "401" : {
             "content" : {
-              "application/fhir+json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/CedarError"
-                }
-              },
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/CedarError"
@@ -5097,11 +5087,6 @@
           },
           "404" : {
             "content" : {
-              "application/fhir+json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/CedarError"
-                }
-              },
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/CedarError"
@@ -5112,11 +5097,6 @@
           },
           "503" : {
             "content" : {
-              "application/fhir+json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/CedarError"
-                }
-              },
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/CedarError"
@@ -5267,11 +5247,19 @@
         "description" : "Omit all parameters to request the default page of resources the caller can access. Some criteria cannot be combined. The response identifies the type of search performed.",
         "operationId" : "search",
         "parameters" : [ {
-          "description" : "Search query. Plain words are looked up in names, descriptions and versions. 'field:value' searches the fields of artifacts by name and value. '[pv]answer' finds value constraints and fields whose listed or locally expanded (<= 1,000 terms) answers match the word, phrase, code/CURIE, IRI or synonym, and '[pv]=answer' matches an exact whole answer, code/CURIE or IRI. Quoted phrases, the wildcards * and ?, AND, OR, NOT and parentheses are supported.",
+          "description" : "Search query. Plain words are looked up in names, descriptions, versions and identifiers (or restricted via 'q_fields'). 'field:value' searches the fields of artifacts by name and value. '[pv]answer' finds value constraints and fields whose listed or locally expanded (<= 1,000 terms) answers match the word, phrase, code/CURIE, IRI or synonym, and '[pv]=answer' matches an exact whole answer, code/CURIE or IRI. Quoted phrases, the wildcards * and ?, AND, OR, NOT and parentheses are supported.",
           "in" : "query",
           "name" : "q",
           "schema" : {
             "type" : "string"
+          }
+        }, {
+          "description" : "Restricts plain (unprefixed) text terms in 'q' to one or more comma-separated or repeated fields: 'name', 'description', 'identifier'. Does not restrict '[pv]' or 'field:value' predicates in 'q'. Unknown or blank values are refused with a 400.",
+          "in" : "query",
+          "name" : "q_fields",
+          "schema" : {
+            "type" : "string",
+            "example" : "name,description"
           }
         }, {
           "description" : "Artifact id. If passed, only the artifact or folder with the given id will be returned.",
@@ -5296,7 +5284,7 @@
             "enum" : [ "latest", "latest-by-status", "all" ]
           }
         }, {
-          "description" : "Publication status selector. It is only handled for template-fields, template-elements, value constraints and templates. The allowed values are: 'bibo:draft', 'bibo:published', 'all'",
+          "description" : "Publication status selector. The allowed values are: 'bibo:draft', 'bibo:published', 'all'. When set to 'bibo:draft' or 'bibo:published', only schema artifacts (template-fields, template-elements, value constraints and templates) carrying that status are returned; non-versioned resources (folders and instances) are excluded.",
           "in" : "query",
           "name" : "publication_status",
           "schema" : {
@@ -5304,32 +5292,57 @@
             "enum" : [ "bibo:draft", "bibo:published", "all" ]
           }
         }, {
-          "description" : "Template identifier. Returns instances of this template revision. Optionally specify both boolean_path and boolean_answer to search indexed answers. This accepts no other selector or filter, so a request that also passes a text query in 'q', 'resource_types', an 'id', a 'sharing' view, a 'mode' or a 'category_id' is refused with a 400. So is one that passes a 'version' or 'publication_status' other than 'all'.",
+          "description" : "Inclusive minimum semantic version bound for schema artifacts, formatted as 'M', 'M.m', or 'M.m.p' (segments 0..2147483647, no leading zeros). 'M' means >= M.0.0 and 'M.m' means >= M.m.0. Excludes non-versioned resources (folders and instances). Can not be combined with 'id', 'is_based_on' or 'mode'.",
+          "in" : "query",
+          "name" : "min_version",
+          "schema" : {
+            "type" : "string",
+            "example" : "1.0"
+          }
+        }, {
+          "description" : "Inclusive maximum semantic version bound for schema artifacts, formatted as 'M', 'M.m', or 'M.m.p' (segments 0..2147483647, no leading zeros). 'M' means <= M.2147483647.2147483647 (for example 'max_version=0' matches all 0.x.x versions) and 'M.m' means <= M.m.2147483647. Excludes non-versioned resources (folders and instances). Can not be combined with 'id', 'is_based_on' or 'mode'.",
+          "in" : "query",
+          "name" : "max_version",
+          "schema" : {
+            "type" : "string",
+            "example" : "1"
+          }
+        }, {
+          "description" : "Template identifier. Returns instances of this template revision. Composes freely with 'q', 'category_id', 'category_match', 'sharing', 'owned_by', 'created_by', 'created_after', 'created_before', 'modified_after', 'modified_before', 'folder_id', 'is_open', and 1 to 10 paired 'boolean_path'/'boolean_answer' predicates. Refuses non-instance 'resource_types', 'id', 'mode', 'datatype', 'value_count', 'min_values', 'max_values', 'term_source', 'source_system', 'rule_kind', 'min_version', 'max_version', or a 'version' or 'publication_status' other than 'all' with a 400.",
           "in" : "query",
           "name" : "is_based_on",
           "schema" : {
             "type" : "string"
           }
         }, {
-          "description" : "Declared Boolean field as a JSON Pointer, for example /Samples/Frozen. Omit array positions. Requires is_based_on and boolean_answer.",
+          "description" : "Declared Boolean field as a JSON Pointer, for example /Samples/Frozen. Omit array positions. Repeat up to 10 times paired in order with 'boolean_answer'; pairs are ANDed. Requires 'is_based_on' and an equal number of 'boolean_answer' values.",
           "in" : "query",
           "name" : "boolean_path",
           "schema" : {
             "type" : "array",
             "items" : {
               "type" : "string"
-            }
-          }
+            },
+            "maxItems" : 10,
+            "minItems" : 1
+          },
+          "style" : "form"
         }, {
-          "description" : "Match an instance once if any occurrence has this Boolean value. Answered requires at least one native Boolean. Unanswered requires a declared field and no native answer. Requires is_based_on and boolean_path. Older records need typed indexing before they can match.",
+          "description" : "Match an instance once if any occurrence has this Boolean value. Answered requires at least one native Boolean. Unanswered requires a declared field and no native answer. Repeat up to 10 times paired in order with 'boolean_path'; pairs are ANDed. Requires 'is_based_on' and an equal number of 'boolean_path' values. Older records need typed indexing before they can match.",
           "in" : "query",
           "name" : "boolean_answer",
           "schema" : {
-            "type" : "string",
-            "enum" : [ "true", "false", "answered", "unanswered" ]
-          }
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "enum" : [ "true", "false", "answered", "unanswered" ]
+            },
+            "maxItems" : 10,
+            "minItems" : 1
+          },
+          "style" : "form"
         }, {
-          "description" : "Sort field names as comma separated values. Prepending a field with '-' means descending order on that field. The allowed values are: 'name', 'lastUpdatedOnTS', 'createdOnTS', 'foldersFirst'. Prepend 'foldersFirst,' to group folders before artifacts, followed by the desired field and direction. A search for text that names no field ranks its results by best match, an exact name first.",
+          "description" : "Sort field names as comma separated values. Prepending a field with '-' means descending order on that field. The allowed values are: 'name', 'lastUpdatedOnTS', 'createdOnTS', 'version', 'foldersFirst'. Prepend 'foldersFirst,' to group folders before artifacts, followed by the desired field and direction. 'version' sorts numerically by semantic version with unversioned resources last. A search for text that names no field ranks its results by best match, an exact name first.",
           "in" : "query",
           "name" : "sort",
           "schema" : {
@@ -5357,11 +5370,28 @@
             "minimum" : 0
           }
         }, {
-          "description" : "Sharing modifier for the search. Only the artifacts and folder matching the criteria will be returned. With category_id, both filters are applied before sorting, pagination and totalCount, whether q is omitted or q=*.",
+          "description" : "Sharing modifier for the search. Allowed values are 'shared-with-me', 'shared-with-everybody', and 'owned-by-me'. Plain 'shared-with-me' and 'shared-with-everybody' browse requests (with no 'q' and no content/advanced filters) return only directly shared folders and artifacts without flattening descendants. Adding 'q' (including 'q=*') or any content/advanced filter searches all matching descendants inside shared folders. Filters are applied before sorting, pagination and totalCount.",
           "in" : "query",
           "name" : "sharing",
           "schema" : {
-            "type" : "string"
+            "type" : "string",
+            "enum" : [ "shared-with-me", "shared-with-everybody", "owned-by-me" ]
+          }
+        }, {
+          "description" : "Filter by owner user identifier, repeatable or comma-separated (up to 20 values). Accepts a UUID, 'users/<uuid>', 'me', or a full user IRI. Matches resources owned by any listed user. Can not be combined with 'id' or 'mode'.",
+          "in" : "query",
+          "name" : "owned_by",
+          "schema" : {
+            "type" : "string",
+            "example" : "me"
+          }
+        }, {
+          "description" : "Filter by creator user identifier, repeatable or comma-separated (up to 20 values). Accepts a UUID, 'users/<uuid>', 'me', or a full user IRI. Matches resources created by any listed user. Can not be combined with 'id' or 'mode'.",
+          "in" : "query",
+          "name" : "created_by",
+          "schema" : {
+            "type" : "string",
+            "example" : "me"
           }
         }, {
           "description" : "Search mode. The only value currently supported is 'special-folders'. If passed, the list of special folders will be returned ('/Shared', etc.)",
@@ -5372,12 +5402,21 @@
             "enum" : [ "special-folders" ]
           }
         }, {
-          "description" : "Category identifier. Returns the artifacts in the category. A value that is not an http or https address is refused with a 400.",
+          "description" : "Category identifier(s), repeatable or comma-separated (up to 20 values). Each value must be a full http or https category IRI; otherwise the request is refused with a 400. When multiple categories are supplied, 'category_match' selects whether any ('any', default) or all ('all') must match.",
           "in" : "query",
           "name" : "category_id",
           "schema" : {
             "type" : "string",
             "format" : "uri"
+          }
+        }, {
+          "description" : "How multiple 'category_id' values are combined: 'any' (default, OR) or 'all' (AND). Unknown values are refused with a 400.",
+          "in" : "query",
+          "name" : "category_match",
+          "schema" : {
+            "type" : "string",
+            "default" : "any",
+            "enum" : [ "any", "all" ]
           }
         }, {
           "description" : "Inclusive last-modified lower bound, as an ISO-8601 instant such as 2026-11-25T00:00:00Z. An offset such as +01:00 is accepted in place of Z, percent-encoded as %2B01:00. A number is refused.",
@@ -5396,7 +5435,23 @@
             "format" : "date-time"
           }
         }, {
-          "description" : "Value-constraint datatypes as comma separated values, such as 'xsd:string' or 'iri,xsd:decimal'. When passed, only value constraints whose datatype is one of them are returned, counted before paging. A value constraint indexed before its datatype was recorded matches none until it is indexed again. It can not be combined with 'id', 'is_based_on' or 'mode'.",
+          "description" : "Inclusive creation-time lower bound, as an ISO-8601 instant such as 2026-11-25T00:00:00Z. An offset such as +01:00 is accepted in place of Z, percent-encoded as %2B01:00. A number is refused.",
+          "in" : "query",
+          "name" : "created_after",
+          "schema" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }, {
+          "description" : "Exclusive creation-time upper bound, as an ISO-8601 instant such as 2026-11-25T00:00:00Z. An offset such as +01:00 is accepted in place of Z, percent-encoded as %2B01:00. A number is refused.",
+          "in" : "query",
+          "name" : "created_before",
+          "schema" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }, {
+          "description" : "Datatypes as comma separated values, such as 'xsd:string', 'xsd:duration', or 'iri,xsd:decimal'. When passed, only value constraints and fields whose datatype is one of them are returned, counted before paging. A resource indexed before its datatype was recorded matches none until it is indexed again. It can not be combined with 'id', 'is_based_on' or 'mode'.",
           "in" : "query",
           "name" : "datatype",
           "schema" : {
@@ -5404,7 +5459,7 @@
             "example" : "iri,xsd:string"
           }
         }, {
-          "description" : "Exact number of indexed answers (>= 1) a value constraint or field must hold, counted before paging. Useful with '[pv]=' to find exact value sets (for example 'value_count=2' with '[pv]=Yes AND [pv]=No'). Can not be combined with 'min_values', 'max_values', 'id', 'is_based_on' or 'mode'.",
+          "description" : "Exact number of indexed answers (>= 1) a value constraint or field must hold, counted before paging (including uncapped totals above 1,000 when reported by terminology expansion). Useful with '[pv]=' to find exact value constraints (for example 'value_count=2' with '[pv]=Yes AND [pv]=No'). Can not be combined with 'min_values', 'max_values', 'id', 'is_based_on' or 'mode'.",
           "in" : "query",
           "name" : "value_count",
           "schema" : {
@@ -5413,7 +5468,7 @@
             "minimum" : 1
           }
         }, {
-          "description" : "Inclusive minimum number of indexed answers (>= 1) a value constraint or field must hold, counted before paging. Can not be combined with 'value_count', 'id', 'is_based_on' or 'mode'.",
+          "description" : "Inclusive minimum number of indexed answers (>= 1) a value constraint or field must hold, counted before paging (including uncapped totals above 1,000 when reported by terminology expansion). Can not be combined with 'value_count', 'id', 'is_based_on' or 'mode'.",
           "in" : "query",
           "name" : "min_values",
           "schema" : {
@@ -5422,13 +5477,51 @@
             "minimum" : 1
           }
         }, {
-          "description" : "Inclusive maximum number of indexed answers (>= 1) a value constraint or field must hold, counted before paging. Can not be combined with 'value_count', 'id', 'is_based_on' or 'mode'.",
+          "description" : "Inclusive maximum number of indexed answers (>= 1) a value constraint or field must hold, counted before paging (including uncapped totals above 1,000 when reported by terminology expansion). Can not be combined with 'value_count', 'id', 'is_based_on' or 'mode'.",
           "in" : "query",
           "name" : "max_values",
           "schema" : {
             "type" : "integer",
             "format" : "int64",
             "minimum" : 1
+          }
+        }, {
+          "description" : "Vocabulary or code-system acronym(s), repeatable or comma-separated (up to 20 values, for example 'NCIT,HP,LOINC'). Matches value constraints and fields citing any listed source (case-insensitive), including whole-ontology and unexpanded rules above 1,000 terms. Can not be combined with 'id', 'is_based_on' or 'mode'.",
+          "in" : "query",
+          "name" : "term_source",
+          "schema" : {
+            "type" : "string",
+            "example" : "NCIT,HP"
+          }
+        }, {
+          "description" : "Terminology source system(s), repeatable or comma-separated (up to 20 values, for example 'bioportal,fhir,comptox'). Matches value constraints and fields drawing from any listed source system (case-insensitive). Can not be combined with 'id', 'is_based_on' or 'mode'.",
+          "in" : "query",
+          "name" : "source_system",
+          "schema" : {
+            "type" : "string",
+            "example" : "bioportal,fhir"
+          }
+        }, {
+          "description" : "Value-constraint rule shape(s), repeatable or comma-separated. Allowed values are: 'enumerated', 'branch', 'ontology', 'reference', 'intersection'. Matches value constraints and fields containing any listed rule kind. Can not be combined with 'id', 'is_based_on' or 'mode'.",
+          "in" : "query",
+          "name" : "rule_kind",
+          "schema" : {
+            "type" : "string",
+            "example" : "enumerated,branch"
+          }
+        }, {
+          "description" : "Folder identifier (UUID, 'folders/<uuid>', or full folder IRI). Matches readable resources anywhere beneath the folder. Unreadable folders return 0 hits without disclosing existence. Can not be combined with 'id' or 'mode'.",
+          "in" : "query",
+          "name" : "folder_id",
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "description" : "Filters resources publicly readable on OpenView, either directly or through an open ancestor folder ('true' or 'false'). Non-boolean values are refused with a 400. Can not be combined with 'id' or 'mode'.",
+          "in" : "query",
+          "name" : "is_open",
+          "schema" : {
+            "type" : "boolean"
           }
         } ],
         "responses" : {
@@ -5505,11 +5598,19 @@
         "description" : "For large result sets, use an offset or follow the continuation in each response to read beyond 10,000 resources. Omit all parameters to request the default page of resources the caller can access. Some criteria cannot be combined. The response identifies the type of search performed.",
         "operationId" : "searchDeep",
         "parameters" : [ {
-          "description" : "Search query. Plain words are looked up in names, descriptions and versions. 'field:value' searches the fields of artifacts by name and value. '[pv]answer' finds value constraints and fields whose listed or locally expanded (<= 1,000 terms) answers match the word, phrase, code/CURIE, IRI or synonym, and '[pv]=answer' matches an exact whole answer, code/CURIE or IRI. Quoted phrases, the wildcards * and ?, AND, OR, NOT and parentheses are supported.",
+          "description" : "Search query. Plain words are looked up in names, descriptions, versions and identifiers (or restricted via 'q_fields'). 'field:value' searches the fields of artifacts by name and value. '[pv]answer' finds value constraints and fields whose listed or locally expanded (<= 1,000 terms) answers match the word, phrase, code/CURIE, IRI or synonym, and '[pv]=answer' matches an exact whole answer, code/CURIE or IRI. Quoted phrases, the wildcards * and ?, AND, OR, NOT and parentheses are supported.",
           "in" : "query",
           "name" : "q",
           "schema" : {
             "type" : "string"
+          }
+        }, {
+          "description" : "Restricts plain (unprefixed) text terms in 'q' to one or more comma-separated or repeated fields: 'name', 'description', 'identifier'. Does not restrict '[pv]' or 'field:value' predicates in 'q'. Unknown or blank values are refused with a 400.",
+          "in" : "query",
+          "name" : "q_fields",
+          "schema" : {
+            "type" : "string",
+            "example" : "name,description"
           }
         }, {
           "description" : "Artifact id. If passed, only the artifact or folder with the given id will be returned.",
@@ -5534,7 +5635,7 @@
             "enum" : [ "latest", "latest-by-status", "all" ]
           }
         }, {
-          "description" : "Publication status selector. It is only handled for template-fields, template-elements, value constraints and templates. The allowed values are: 'bibo:draft', 'bibo:published', 'all'",
+          "description" : "Publication status selector. The allowed values are: 'bibo:draft', 'bibo:published', 'all'. When set to 'bibo:draft' or 'bibo:published', only schema artifacts (template-fields, template-elements, value constraints and templates) carrying that status are returned; non-versioned resources (folders and instances) are excluded.",
           "in" : "query",
           "name" : "publication_status",
           "schema" : {
@@ -5542,32 +5643,57 @@
             "enum" : [ "bibo:draft", "bibo:published", "all" ]
           }
         }, {
-          "description" : "Template identifier. Returns instances of this template revision. Optionally specify both boolean_path and boolean_answer to search indexed answers. This accepts no other selector or filter, so a request that also passes a text query in 'q', 'resource_types', an 'id', a 'sharing' view, a 'mode' or a 'category_id' is refused with a 400. So is one that passes a 'version' or 'publication_status' other than 'all'.",
+          "description" : "Inclusive minimum semantic version bound for schema artifacts, formatted as 'M', 'M.m', or 'M.m.p' (segments 0..2147483647, no leading zeros). 'M' means >= M.0.0 and 'M.m' means >= M.m.0. Excludes non-versioned resources (folders and instances). Can not be combined with 'id', 'is_based_on' or 'mode'.",
+          "in" : "query",
+          "name" : "min_version",
+          "schema" : {
+            "type" : "string",
+            "example" : "1.0"
+          }
+        }, {
+          "description" : "Inclusive maximum semantic version bound for schema artifacts, formatted as 'M', 'M.m', or 'M.m.p' (segments 0..2147483647, no leading zeros). 'M' means <= M.2147483647.2147483647 (for example 'max_version=0' matches all 0.x.x versions) and 'M.m' means <= M.m.2147483647. Excludes non-versioned resources (folders and instances). Can not be combined with 'id', 'is_based_on' or 'mode'.",
+          "in" : "query",
+          "name" : "max_version",
+          "schema" : {
+            "type" : "string",
+            "example" : "1"
+          }
+        }, {
+          "description" : "Template identifier. Returns instances of this template revision. Composes freely with 'q', 'category_id', 'category_match', 'sharing', 'owned_by', 'created_by', 'created_after', 'created_before', 'modified_after', 'modified_before', 'folder_id', 'is_open', and 1 to 10 paired 'boolean_path'/'boolean_answer' predicates. Refuses non-instance 'resource_types', 'id', 'mode', 'datatype', 'value_count', 'min_values', 'max_values', 'term_source', 'source_system', 'rule_kind', 'min_version', 'max_version', or a 'version' or 'publication_status' other than 'all' with a 400.",
           "in" : "query",
           "name" : "is_based_on",
           "schema" : {
             "type" : "string"
           }
         }, {
-          "description" : "Declared Boolean field as a JSON Pointer, for example /Samples/Frozen. Omit array positions. Requires is_based_on and boolean_answer.",
+          "description" : "Declared Boolean field as a JSON Pointer, for example /Samples/Frozen. Omit array positions. Repeat up to 10 times paired in order with 'boolean_answer'; pairs are ANDed. Requires 'is_based_on' and an equal number of 'boolean_answer' values.",
           "in" : "query",
           "name" : "boolean_path",
           "schema" : {
             "type" : "array",
             "items" : {
               "type" : "string"
-            }
-          }
+            },
+            "maxItems" : 10,
+            "minItems" : 1
+          },
+          "style" : "form"
         }, {
-          "description" : "Match an instance once if any occurrence has this Boolean value. Answered requires at least one native Boolean. Unanswered requires a declared field and no native answer. Requires is_based_on and boolean_path. Older records need typed indexing before they can match.",
+          "description" : "Match an instance once if any occurrence has this Boolean value. Answered requires at least one native Boolean. Unanswered requires a declared field and no native answer. Repeat up to 10 times paired in order with 'boolean_path'; pairs are ANDed. Requires 'is_based_on' and an equal number of 'boolean_path' values. Older records need typed indexing before they can match.",
           "in" : "query",
           "name" : "boolean_answer",
           "schema" : {
-            "type" : "string",
-            "enum" : [ "true", "false", "answered", "unanswered" ]
-          }
+            "type" : "array",
+            "items" : {
+              "type" : "string",
+              "enum" : [ "true", "false", "answered", "unanswered" ]
+            },
+            "maxItems" : 10,
+            "minItems" : 1
+          },
+          "style" : "form"
         }, {
-          "description" : "Sort field names as comma separated values. Prepending a field with '-' means descending order on that field. The allowed values are: 'name', 'lastUpdatedOnTS', 'createdOnTS', 'foldersFirst'. Prepend 'foldersFirst,' to group folders before artifacts, followed by the desired field and direction. A search for text that names no field ranks its results by best match, an exact name first.",
+          "description" : "Sort field names as comma separated values. Prepending a field with '-' means descending order on that field. The allowed values are: 'name', 'lastUpdatedOnTS', 'createdOnTS', 'version', 'foldersFirst'. Prepend 'foldersFirst,' to group folders before artifacts, followed by the desired field and direction. 'version' sorts numerically by semantic version with unversioned resources last. A search for text that names no field ranks its results by best match, an exact name first.",
           "in" : "query",
           "name" : "sort",
           "schema" : {
@@ -5595,11 +5721,28 @@
             "minimum" : 0
           }
         }, {
-          "description" : "Sharing modifier for the search. Only the artifacts and folder matching the criteria will be returned. With category_id, both filters are applied before sorting, pagination and totalCount, whether q is omitted or q=*.",
+          "description" : "Sharing modifier for the search. Allowed values are 'shared-with-me', 'shared-with-everybody', and 'owned-by-me'. Plain 'shared-with-me' and 'shared-with-everybody' browse requests (with no 'q' and no content/advanced filters) return only directly shared folders and artifacts without flattening descendants. Adding 'q' (including 'q=*') or any content/advanced filter searches all matching descendants inside shared folders. Filters are applied before sorting, pagination and totalCount.",
           "in" : "query",
           "name" : "sharing",
           "schema" : {
-            "type" : "string"
+            "type" : "string",
+            "enum" : [ "shared-with-me", "shared-with-everybody", "owned-by-me" ]
+          }
+        }, {
+          "description" : "Filter by owner user identifier, repeatable or comma-separated (up to 20 values). Accepts a UUID, 'users/<uuid>', 'me', or a full user IRI. Matches resources owned by any listed user. Can not be combined with 'id' or 'mode'.",
+          "in" : "query",
+          "name" : "owned_by",
+          "schema" : {
+            "type" : "string",
+            "example" : "me"
+          }
+        }, {
+          "description" : "Filter by creator user identifier, repeatable or comma-separated (up to 20 values). Accepts a UUID, 'users/<uuid>', 'me', or a full user IRI. Matches resources created by any listed user. Can not be combined with 'id' or 'mode'.",
+          "in" : "query",
+          "name" : "created_by",
+          "schema" : {
+            "type" : "string",
+            "example" : "me"
           }
         }, {
           "description" : "Search mode. The only value currently supported is 'special-folders'. If passed, the list of special folders will be returned ('/Shared', etc.)",
@@ -5610,12 +5753,21 @@
             "enum" : [ "special-folders" ]
           }
         }, {
-          "description" : "Category identifier. Returns the artifacts in the category. A value that is not an http or https address is refused with a 400.",
+          "description" : "Category identifier(s), repeatable or comma-separated (up to 20 values). Each value must be a full http or https category IRI; otherwise the request is refused with a 400. When multiple categories are supplied, 'category_match' selects whether any ('any', default) or all ('all') must match.",
           "in" : "query",
           "name" : "category_id",
           "schema" : {
             "type" : "string",
             "format" : "uri"
+          }
+        }, {
+          "description" : "How multiple 'category_id' values are combined: 'any' (default, OR) or 'all' (AND). Unknown values are refused with a 400.",
+          "in" : "query",
+          "name" : "category_match",
+          "schema" : {
+            "type" : "string",
+            "default" : "any",
+            "enum" : [ "any", "all" ]
           }
         }, {
           "description" : "Where to carry on from, instead of an offset. Pass 'start' for the first page, then the 'continuation' each answer carries until an answer has none, which is the end of the results. A page costs the same wherever it falls, so this is the way to read a whole result set. The query, filters, sort and user must stay as they were, and the walk reads one snapshot of the index, so rows created or deleted while it runs do not move it.",
@@ -5641,7 +5793,23 @@
             "format" : "date-time"
           }
         }, {
-          "description" : "Value-constraint datatypes as comma separated values, such as 'xsd:string' or 'iri,xsd:decimal'. When passed, only value constraints whose datatype is one of them are returned, counted before paging. A value constraint indexed before its datatype was recorded matches none until it is indexed again. It can not be combined with 'id', 'is_based_on' or 'mode'.",
+          "description" : "Inclusive creation-time lower bound, as an ISO-8601 instant such as 2026-11-25T00:00:00Z. An offset such as +01:00 is accepted in place of Z, percent-encoded as %2B01:00. A number is refused.",
+          "in" : "query",
+          "name" : "created_after",
+          "schema" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }, {
+          "description" : "Exclusive creation-time upper bound, as an ISO-8601 instant such as 2026-11-25T00:00:00Z. An offset such as +01:00 is accepted in place of Z, percent-encoded as %2B01:00. A number is refused.",
+          "in" : "query",
+          "name" : "created_before",
+          "schema" : {
+            "type" : "string",
+            "format" : "date-time"
+          }
+        }, {
+          "description" : "Datatypes as comma separated values, such as 'xsd:string', 'xsd:duration', or 'iri,xsd:decimal'. When passed, only value constraints and fields whose datatype is one of them are returned, counted before paging. A resource indexed before its datatype was recorded matches none until it is indexed again. It can not be combined with 'id', 'is_based_on' or 'mode'.",
           "in" : "query",
           "name" : "datatype",
           "schema" : {
@@ -5649,7 +5817,7 @@
             "example" : "iri,xsd:string"
           }
         }, {
-          "description" : "Exact number of indexed answers (>= 1) a value constraint or field must hold, counted before paging. Useful with '[pv]=' to find exact value sets (for example 'value_count=2' with '[pv]=Yes AND [pv]=No'). Can not be combined with 'min_values', 'max_values', 'id', 'is_based_on' or 'mode'.",
+          "description" : "Exact number of indexed answers (>= 1) a value constraint or field must hold, counted before paging (including uncapped totals above 1,000 when reported by terminology expansion). Useful with '[pv]=' to find exact value constraints (for example 'value_count=2' with '[pv]=Yes AND [pv]=No'). Can not be combined with 'min_values', 'max_values', 'id', 'is_based_on' or 'mode'.",
           "in" : "query",
           "name" : "value_count",
           "schema" : {
@@ -5658,7 +5826,7 @@
             "minimum" : 1
           }
         }, {
-          "description" : "Inclusive minimum number of indexed answers (>= 1) a value constraint or field must hold, counted before paging. Can not be combined with 'value_count', 'id', 'is_based_on' or 'mode'.",
+          "description" : "Inclusive minimum number of indexed answers (>= 1) a value constraint or field must hold, counted before paging (including uncapped totals above 1,000 when reported by terminology expansion). Can not be combined with 'value_count', 'id', 'is_based_on' or 'mode'.",
           "in" : "query",
           "name" : "min_values",
           "schema" : {
@@ -5667,13 +5835,51 @@
             "minimum" : 1
           }
         }, {
-          "description" : "Inclusive maximum number of indexed answers (>= 1) a value constraint or field must hold, counted before paging. Can not be combined with 'value_count', 'id', 'is_based_on' or 'mode'.",
+          "description" : "Inclusive maximum number of indexed answers (>= 1) a value constraint or field must hold, counted before paging (including uncapped totals above 1,000 when reported by terminology expansion). Can not be combined with 'value_count', 'id', 'is_based_on' or 'mode'.",
           "in" : "query",
           "name" : "max_values",
           "schema" : {
             "type" : "integer",
             "format" : "int64",
             "minimum" : 1
+          }
+        }, {
+          "description" : "Vocabulary or code-system acronym(s), repeatable or comma-separated (up to 20 values, for example 'NCIT,HP,LOINC'). Matches value constraints and fields citing any listed source (case-insensitive), including whole-ontology and unexpanded rules above 1,000 terms. Can not be combined with 'id', 'is_based_on' or 'mode'.",
+          "in" : "query",
+          "name" : "term_source",
+          "schema" : {
+            "type" : "string",
+            "example" : "NCIT,HP"
+          }
+        }, {
+          "description" : "Terminology source system(s), repeatable or comma-separated (up to 20 values, for example 'bioportal,fhir,comptox'). Matches value constraints and fields drawing from any listed source system (case-insensitive). Can not be combined with 'id', 'is_based_on' or 'mode'.",
+          "in" : "query",
+          "name" : "source_system",
+          "schema" : {
+            "type" : "string",
+            "example" : "bioportal,fhir"
+          }
+        }, {
+          "description" : "Value-constraint rule shape(s), repeatable or comma-separated. Allowed values are: 'enumerated', 'branch', 'ontology', 'reference', 'intersection'. Matches value constraints and fields containing any listed rule kind. Can not be combined with 'id', 'is_based_on' or 'mode'.",
+          "in" : "query",
+          "name" : "rule_kind",
+          "schema" : {
+            "type" : "string",
+            "example" : "enumerated,branch"
+          }
+        }, {
+          "description" : "Folder identifier (UUID, 'folders/<uuid>', or full folder IRI). Matches readable resources anywhere beneath the folder. Unreadable folders return 0 hits without disclosing existence. Can not be combined with 'id' or 'mode'.",
+          "in" : "query",
+          "name" : "folder_id",
+          "schema" : {
+            "type" : "string"
+          }
+        }, {
+          "description" : "Filters resources publicly readable on OpenView, either directly or through an open ancestor folder ('true' or 'false'). Non-boolean values are refused with a 400. Can not be combined with 'id' or 'mode'.",
+          "in" : "query",
+          "name" : "is_open",
+          "schema" : {
+            "type" : "boolean"
           }
         } ],
         "responses" : {
@@ -5743,6 +5949,89 @@
         } ],
         "summary" : "Search resources",
         "tags" : [ "Search", "Template Fields", "Template Elements", "Templates", "Template Instances", "Folders", "Folder Contents", "Versioning" ]
+      }
+    },
+    "/search/term-sources" : {
+      "get" : {
+        "description" : "Lists the vocabularies cited by the value constraints and fields the caller can read. Each is a value the 'term_source' parameter of a search accepts.",
+        "operationId" : "termSources",
+        "parameters" : [ {
+          "description" : "Text a vocabulary's acronym must contain, whatever its case. Omit it to list every vocabulary.",
+          "in" : "query",
+          "name" : "q",
+          "schema" : {
+            "type" : "string",
+            "example" : "loinc"
+          }
+        }, {
+          "description" : "How many vocabularies to return, from 1 to 100. Defaults to 50.",
+          "in" : "query",
+          "name" : "limit",
+          "schema" : {
+            "type" : "integer",
+            "format" : "int64",
+            "default" : 50,
+            "maximum" : 100,
+            "minimum" : 1
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/TermSourcesResponse"
+                }
+              }
+            },
+            "description" : "The matching vocabularies"
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Bad request"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unauthorized"
+          },
+          "500" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Internal server error"
+          },
+          "503" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "The search index is unavailable"
+          }
+        },
+        "security" : [ {
+          "api_key" : [ ]
+        } ],
+        "summary" : "List vocabularies to search by",
+        "tags" : [ "Search", "Value Constraints", "Template Fields" ]
       }
     },
     "/template-drafts/{id}" : {
@@ -7639,6 +7928,132 @@
         "tags" : [ "Template Elements", "Resource Report", "Versioning" ]
       }
     },
+    "/template-elements/{id}/version" : {
+      "patch" : {
+        "description" : "Change the semantic version ('pav:version') of the head draft of a template element series without publishing it. Refuses published artifacts, drafts with a successor, and versions not strictly greater than the published predecessor's version. Send the ETag returned by GET /template-elements/{id} in If-Match.",
+        "operationId" : "renumberDraft",
+        "parameters" : [ {
+          "$ref" : "#/components/parameters/IfMatch"
+        }, {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/RenumberDraftRequest"
+              }
+            }
+          },
+          "description" : "Target version for the head draft",
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ArtifactRecord"
+                }
+              }
+            },
+            "description" : "The renumbered draft template element",
+            "headers" : {
+              "ETag" : {
+                "$ref" : "#/components/headers/ETag",
+                "style" : "simple"
+              }
+            }
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Invalid version, version not above predecessor, or artifact is published"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unauthorized"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Only the artifact's owner may renumber its draft, whatever role another user holds (versioningOnlyByOwner). A caller who cannot read or update the artifact, or lacks the permission to update artifacts of its type, is also refused."
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Not found"
+          },
+          "409" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "The draft has a successor or another lifecycle transition conflicted"
+          },
+          "412" : {
+            "$ref" : "#/components/responses/PreconditionFailed"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
+          "428" : {
+            "$ref" : "#/components/responses/PreconditionRequired"
+          },
+          "500" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Internal server error"
+          }
+        },
+        "security" : [ {
+          "api_key" : [ ]
+        } ],
+        "summary" : "Renumber a draft template element",
+        "tags" : [ "Command", "Versioning", "Template Elements" ]
+      }
+    },
     "/template-elements/{id}/versions" : {
       "get" : {
         "description" : "Get a list of versions of a template element.",
@@ -7661,7 +8076,7 @@
                 }
               }
             },
-            "description" : "The template element's versions, newest first"
+            "description" : "The template element's versions the caller can read, newest first"
           },
           "400" : {
             "content" : {
@@ -9457,6 +9872,132 @@
         "tags" : [ "Template Fields", "Resource Report", "Versioning" ]
       }
     },
+    "/template-fields/{id}/version" : {
+      "patch" : {
+        "description" : "Change the semantic version ('pav:version') of the head draft of a template field series without publishing it. Refuses published artifacts, drafts with a successor, and versions not strictly greater than the published predecessor's version. Send the ETag returned by GET /template-fields/{id} in If-Match.",
+        "operationId" : "renumberDraft_1",
+        "parameters" : [ {
+          "$ref" : "#/components/parameters/IfMatch"
+        }, {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/RenumberDraftRequest"
+              }
+            }
+          },
+          "description" : "Target version for the head draft",
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ArtifactRecord"
+                }
+              }
+            },
+            "description" : "The renumbered draft template field",
+            "headers" : {
+              "ETag" : {
+                "$ref" : "#/components/headers/ETag",
+                "style" : "simple"
+              }
+            }
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Invalid version, version not above predecessor, or artifact is published"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unauthorized"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Only the artifact's owner may renumber its draft, whatever role another user holds (versioningOnlyByOwner). A caller who cannot read or update the artifact, or lacks the permission to update artifacts of its type, is also refused."
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Not found"
+          },
+          "409" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "The draft has a successor or another lifecycle transition conflicted"
+          },
+          "412" : {
+            "$ref" : "#/components/responses/PreconditionFailed"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
+          "428" : {
+            "$ref" : "#/components/responses/PreconditionRequired"
+          },
+          "500" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Internal server error"
+          }
+        },
+        "security" : [ {
+          "api_key" : [ ]
+        } ],
+        "summary" : "Renumber a draft template field",
+        "tags" : [ "Command", "Versioning", "Template Fields" ]
+      }
+    },
     "/template-fields/{id}/versions" : {
       "get" : {
         "description" : "Get a list of versions of a template field.",
@@ -9479,7 +10020,7 @@
                 }
               }
             },
-            "description" : "The template field's versions, newest first"
+            "description" : "The template field's versions the caller can read, newest first"
           },
           "400" : {
             "content" : {
@@ -11231,7 +11772,7 @@
     },
     "/template-update-checks/{id}" : {
       "post" : {
-        "description" : "Check whether an existing template can be updated with the supplied template definition. The destructive and non-destructive changes between the stored template and the supplied template are computed, and the number of affected instances is reported.",
+        "description" : "Check whether an existing template can be updated with the supplied template definition. The destructive and non-destructive changes between the stored template and the supplied template are computed, and every instance of the template is counted, including those the caller cannot read. A save can also rewrite an older JSON Schema shape without changing the template it describes. In that case the instances are validated against both schemas, and the template can be updated only if each of them stays valid. PUT /templates/{id} applies the same rule.",
         "operationId" : "checkUpdateTemplate",
         "parameters" : [ {
           "description" : "Template identifier.",
@@ -11932,7 +12473,7 @@
         "tags" : [ "Templates", "OpenView" ]
       },
       "put" : {
-        "description" : "Update a template. The body can be JSON or YAML, selected via the Content-Type header. A YAML body must be the full or minimal form: the compact form is a lossy read-time convenience and is rejected.",
+        "description" : "Update a template. The body can be JSON or YAML, selected via the Content-Type header. A YAML body must be the full or minimal form: the compact form is a lossy read-time convenience and is rejected. An update that changes the schema of a template with instances is refused with 409, even when it only adds to the template. Publish the template and apply the change to a new draft, or set allow_breaking_update. POST /template-update-checks/{id} reports the impact without writing.",
         "operationId" : "updateTemplate",
         "parameters" : [ {
           "$ref" : "#/components/parameters/IfMatchForCreateOrReplace"
@@ -11962,6 +12503,13 @@
           "description" : "Admin only. Replace the artifact with exactly the document supplied: no provenance stamped, no child identifier minted. The artifact must exist and the body must be JSON. A published artifact may be replaced this way, since a verbatim write states the whole document rather than editing it.",
           "in" : "query",
           "name" : "verbatim",
+          "schema" : {
+            "type" : "boolean"
+          }
+        }, {
+          "description" : "Save the update even though it changes the schema of a template that has instances. Stored instances can become invalid. It permits changes to existing fields and elements. Adding, removing or replacing a child of a template with instances is refused regardless.",
+          "in" : "query",
+          "name" : "allow_breaking_update",
           "schema" : {
             "type" : "boolean"
           }
@@ -12109,6 +12657,26 @@
               }
             },
             "description" : "Not found"
+          },
+          "409" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/x-yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              },
+              "application/yaml" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "The template has instances and the update changes the schema they are validated against (templateReferencedInInstances). The parameters count the instances, readable and hidden, and the changes. Nothing was written"
           },
           "412" : {
             "$ref" : "#/components/responses/PreconditionFailed"
@@ -13160,6 +13728,132 @@
         "tags" : [ "Templates", "Resource Report", "Versioning" ]
       }
     },
+    "/templates/{id}/version" : {
+      "patch" : {
+        "description" : "Change the semantic version ('pav:version') of the head draft of a template series without publishing it. Refuses published artifacts, drafts with a successor, and versions not strictly greater than the published predecessor's version. Send the ETag returned by GET /templates/{id} in If-Match.",
+        "operationId" : "renumberDraft_2",
+        "parameters" : [ {
+          "$ref" : "#/components/parameters/IfMatch"
+        }, {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/RenumberDraftRequest"
+              }
+            }
+          },
+          "description" : "Target version for the head draft",
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ArtifactRecord"
+                }
+              }
+            },
+            "description" : "The renumbered draft template",
+            "headers" : {
+              "ETag" : {
+                "$ref" : "#/components/headers/ETag",
+                "style" : "simple"
+              }
+            }
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Invalid version, version not above predecessor, or artifact is published"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unauthorized"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Only the artifact's owner may renumber its draft, whatever role another user holds (versioningOnlyByOwner). A caller who cannot read or update the artifact, or lacks the permission to update artifacts of its type, is also refused."
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Not found"
+          },
+          "409" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "The draft has a successor or another lifecycle transition conflicted"
+          },
+          "412" : {
+            "$ref" : "#/components/responses/PreconditionFailed"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
+          "428" : {
+            "$ref" : "#/components/responses/PreconditionRequired"
+          },
+          "500" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Internal server error"
+          }
+        },
+        "security" : [ {
+          "api_key" : [ ]
+        } ],
+        "summary" : "Renumber a draft template",
+        "tags" : [ "Command", "Versioning", "Templates" ]
+      }
+    },
     "/templates/{id}/versions" : {
       "get" : {
         "description" : "Get a list of versions of a template.",
@@ -13182,7 +13876,7 @@
                 }
               }
             },
-            "description" : "The template's versions, newest first"
+            "description" : "The template's versions the caller can read, newest first"
           },
           "400" : {
             "content" : {
@@ -13341,6 +14035,60 @@
           "api_key" : [ ]
         } ],
         "summary" : "Users",
+        "tags" : [ "Users" ]
+      }
+    },
+    "/users/{uuid}/display-name" : {
+      "get" : {
+        "description" : "Returns only @id and schema:name.",
+        "operationId" : "displayName",
+        "parameters" : [ {
+          "in" : "path",
+          "name" : "uuid",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/UserDisplayName"
+                }
+              }
+            },
+            "description" : "User identifier and display name"
+          },
+          "204" : {
+            "description" : "No display name available"
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Invalid user UUID"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unauthorized"
+          }
+        },
+        "security" : [ {
+          "api_key" : [ ]
+        } ],
+        "summary" : "Display name for one user",
         "tags" : [ "Users" ]
       }
     },
@@ -14425,23 +15173,15 @@
     },
     "/value-constraints/{id}/download" : {
       "get" : {
-        "description" : "Download a value constraint as a JSON, YAML, or FHIR R4/R5 ValueSet attachment.",
+        "description" : "Download a value constraint as a JSON or YAML attachment.",
         "operationId" : "downloadValueConstraint_1",
         "parameters" : [ {
-          "description" : "Output representation; overrides Accept. JSON, JSON-LD, YAML, fhir-r4 and fhir-r5 (for coded value constraints) are supported. RDF N-Quads and FHIR export of non-coded constraints return 406. Unknown or repeated values return 400.",
+          "description" : "Output representation; overrides Accept. JSON, JSON-LD and YAML are supported. RDF N-Quads returns 406. Unknown or repeated values return 400.",
           "in" : "query",
           "name" : "format",
           "schema" : {
             "type" : "string",
-            "enum" : [ "jsonld", "json", "yaml", "rdf-nquad", "fhir-r4", "fhir-r5" ]
-          }
-        }, {
-          "description" : "For fhir-r4/fhir-r5 downloads, include CEDAR exact pin extensions (default true).",
-          "in" : "query",
-          "name" : "pin_extensions",
-          "schema" : {
-            "type" : "boolean",
-            "default" : true
+            "enum" : [ "jsonld", "json", "yaml", "rdf-nquad" ]
           }
         }, {
           "description" : "A matching representation tag returns 304.",
@@ -14469,11 +15209,6 @@
         "responses" : {
           "200" : {
             "content" : {
-              "application/fhir+json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/ValueConstraintRead"
-                }
-              },
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/ValueConstraintRead"
@@ -14506,11 +15241,6 @@
           },
           "400" : {
             "content" : {
-              "application/fhir+json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/CedarError"
-                }
-              },
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/CedarError"
@@ -14531,11 +15261,6 @@
           },
           "401" : {
             "content" : {
-              "application/fhir+json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/CedarError"
-                }
-              },
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/CedarError"
@@ -14556,11 +15281,6 @@
           },
           "403" : {
             "content" : {
-              "application/fhir+json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/CedarError"
-                }
-              },
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/CedarError"
@@ -14581,11 +15301,6 @@
           },
           "404" : {
             "content" : {
-              "application/fhir+json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/CedarError"
-                }
-              },
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/CedarError"
@@ -14606,11 +15321,6 @@
           },
           "406" : {
             "content" : {
-              "application/fhir+json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/CedarError"
-                }
-              },
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/CedarError"
@@ -14631,11 +15341,6 @@
           },
           "500" : {
             "content" : {
-              "application/fhir+json" : {
-                "schema" : {
-                  "$ref" : "#/components/schemas/CedarError"
-                }
-              },
               "application/json" : {
                 "schema" : {
                   "$ref" : "#/components/schemas/CedarError"
@@ -15530,6 +16235,131 @@
         "tags" : [ "Value Constraints" ]
       }
     },
+    "/value-constraints/{id}/version" : {
+      "patch" : {
+        "description" : "Change the semantic version ('pav:version') of the head draft of a value constraint series without publishing it. Requires the draft ETag in If-Match and owner authority. Refuses published revisions, drafts with a successor, and versions not strictly greater than the published predecessor's version.",
+        "operationId" : "renumberDraft_3",
+        "parameters" : [ {
+          "$ref" : "#/components/parameters/IfMatch"
+        }, {
+          "in" : "path",
+          "name" : "id",
+          "required" : true,
+          "schema" : {
+            "type" : "string"
+          }
+        } ],
+        "requestBody" : {
+          "content" : {
+            "application/json" : {
+              "schema" : {
+                "$ref" : "#/components/schemas/RenumberDraftRequest"
+              }
+            }
+          },
+          "required" : true
+        },
+        "responses" : {
+          "200" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/ArtifactRecord"
+                }
+              }
+            },
+            "description" : "Renumbered draft revision",
+            "headers" : {
+              "ETag" : {
+                "$ref" : "#/components/headers/ETag",
+                "style" : "simple"
+              }
+            }
+          },
+          "400" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Invalid version, version not above predecessor, or revision is published"
+          },
+          "401" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Authentication required"
+          },
+          "403" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Definition writes disabled or caller is not owner"
+          },
+          "404" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "No such revision"
+          },
+          "409" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Draft has a successor or lifecycle conflict"
+          },
+          "412" : {
+            "$ref" : "#/components/responses/PreconditionFailed"
+          },
+          "415" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Unsupported media type"
+          },
+          "428" : {
+            "$ref" : "#/components/responses/PreconditionRequired"
+          },
+          "500" : {
+            "content" : {
+              "application/json" : {
+                "schema" : {
+                  "$ref" : "#/components/schemas/CedarError"
+                }
+              }
+            },
+            "description" : "Internal server error"
+          }
+        },
+        "security" : [ {
+          "api_key" : [ ]
+        } ],
+        "summary" : "Renumber a draft value constraint",
+        "tags" : [ "Value Constraints", "Versioning" ]
+      }
+    },
     "/value-constraints/{id}/versions" : {
       "get" : {
         "description" : "Get a list of versions of a value constraint.",
@@ -15552,7 +16382,7 @@
                 }
               }
             },
-            "description" : "The value constraint's versions, newest first"
+            "description" : "The value constraint's versions the caller can read, newest first"
           },
           "400" : {
             "content" : {
@@ -16360,7 +17190,7 @@
           "errorReasonKey" : {
             "type" : "string",
             "description" : "More specific machine-readable reason for the error.",
-            "enum" : [ "alreadyPublished", "ambiguous-binding", "bindingAmbiguous", "bindingDatatypeMismatch", "bindingDependencyLimit", "bindingDepthExceeded", "bindingDetached", "bindingIdentityMismatch", "bindingSnapshotMismatch", "bindingSourceMissing", "bindingSourceNotPublished", "bindingSourceUnavailable", "bindingVerificationUnavailable", "bindingVersionMismatch", "bindingWritesDisabled", "compactBody", "compactNeedsYaml", "compositionDisabled", "definitionWritesDisabled", "dependency-limit", "dependency-unavailable", "detached-binding", "draftRequired", "emptyBody", "existingContentChanged", "forbidden-definition-key", "incompatible-datatype", "invalid-rule", "invalidCopy", "invalidCopySource", "invalidVersion", "jsonBodyRequired", "lifecycleChangeRefused", "lifecycleLinkChanged", "lifecycleLinkRefused", "lifecycleUnavailable", "malformed-reference", "malformed-snapshot", "malformedJson", "malformedYaml", "missing-datatype", "mixed-inline-and-bound", "model-version-conflict", "modelSupportUnavailable", "newDraftVersionRequired", "noRdfForm", "not-published", "notAFrozenPublication", "predecessorInvalid", "predecessorNotFound", "predecessorNotPublished", "predecessorRequired", "publicationRefused", "publishedStatusRequired", "referenceCheckUnavailable", "referenceOperandCopyUnavailable", "rejected-alias", "roundTripFailed", "snapshot-mismatch", "successorExists", "successorVersionRequired", "trustedServiceRequired", "unexpectedTransition", "unidentifiedBoundSchema", "unknown-key", "unpinnedTerminology", "unreadableYaml", "unresolved-reference", "unsupported-datatype", "unsupported-field-type", "unsupported-operator", "valueConstraintBinding", "version-mismatch", "versionBelowDraft", "versionNotAbovePredecessor", "wrong-reference-kind", "yamlConversionUnsupported", "nonEmptyFolder", "nonEmptyCategory", "userHomeFolder", "systemFolder", "templateReferencedInInstances", "validationError", "continuationExpired", null ],
+            "enum" : [ "alreadyPublished", "ambiguous-binding", "bindingAmbiguous", "bindingDatatypeMismatch", "bindingDependencyLimit", "bindingDepthExceeded", "bindingDetached", "bindingIdentityMismatch", "bindingSnapshotMismatch", "bindingSourceMissing", "bindingSourceNotPublished", "bindingSourceUnavailable", "bindingVerificationUnavailable", "bindingVersionMismatch", "bindingWritesDisabled", "compactBody", "compactNeedsYaml", "compositionDisabled", "definitionWritesDisabled", "dependency-limit", "dependency-unavailable", "detached-binding", "draftRequired", "emptyBody", "existingContentChanged", "forbidden-definition-key", "incompatible-datatype", "invalid-rule", "invalidCopy", "invalidCopySource", "invalidVersion", "jsonBodyRequired", "lifecycleChangeRefused", "lifecycleLinkChanged", "lifecycleLinkRefused", "lifecycleUnavailable", "malformed-reference", "malformed-snapshot", "malformedJson", "malformedYaml", "missing-datatype", "mixed-inline-and-bound", "model-version-conflict", "modelSupportUnavailable", "newDraftVersionRequired", "noRdfForm", "not-published", "notAFrozenPublication", "predecessorInvalid", "predecessorNotFound", "predecessorNotPublished", "predecessorRequired", "publicationRefused", "publishedStatusRequired", "referenceCheckUnavailable", "referenceOperandCopyUnavailable", "roundTripFailed", "snapshot-mismatch", "successorExists", "successorVersionRequired", "trustedServiceRequired", "unexpectedTransition", "unidentifiedBoundSchema", "unknown-key", "unpinnedTerminology", "unreadableYaml", "unresolved-reference", "unsupported-datatype", "unsupported-field-type", "unsupported-operator", "valueConstraintBinding", "version-mismatch", "versionBelowDraft", "versionNotAbovePredecessor", "wrong-reference-kind", "yamlConversionUnsupported", "nonEmptyFolder", "nonEmptyCategory", "userHomeFolder", "systemFolder", "templateReferencedInInstances", "validationError", "continuationExpired", null ],
             "nullable" : true
           },
           "errorType" : {
@@ -17826,6 +18656,18 @@
           }
         }
       },
+      "RenumberDraftRequest" : {
+        "type" : "object",
+        "additionalProperties" : false,
+        "description" : "Target semantic version for the head draft.",
+        "properties" : {
+          "newVersion" : {
+            "type" : "string",
+            "description" : "Semantic version string (three non-negative decimal numbers separated by periods, above 0.0.0, and strictly greater than the published predecessor's version when one exists)."
+          }
+        },
+        "required" : [ "newVersion" ]
+      },
       "ResourceAclUpdateRequest" : {
         "type" : "object",
         "additionalProperties" : false,
@@ -18004,13 +18846,17 @@
           "activeUserCanRead" : {
             "type" : "boolean"
           },
+          "answersExpanded" : {
+            "type" : "boolean",
+            "description" : "Whether the search index holds the complete set of admitted answers for this value constraint or field\n(true) or whether expansion was skipped or exceeded the 1,000-term indexing cap (false). Omitted for\nnon-coded artifacts.\n"
+          },
           "createdOnTS" : {
             "type" : "integer",
             "format" : "int64"
           },
           "datatype" : {
             "type" : "string",
-            "description" : "The datatype a value constraint states, such as xsd:string or iri. Search results carry it for a\nvalue constraint whose search document records it; other summaries, and other kinds, omit it.\n"
+            "description" : "The datatype a value constraint or field carries, such as xsd:string, xsd:duration, or iri. Search\nresults carry it for a value constraint or field whose search document records it; static or\nattribute-value fields, other summaries, and other resource kinds omit it.\n"
           },
           "lastUpdatedOnTS" : {
             "type" : "integer",
@@ -18027,6 +18873,14 @@
             "type" : "string",
             "enum" : [ "folder", "field", "element", "template", "instance", "value-constraint" ]
           },
+          "ruleKinds" : {
+            "type" : "array",
+            "description" : "All rule kinds recorded for a value constraint in search results, regardless of the active rule\nfilter. Omitted when none are recorded.\n",
+            "items" : {
+              "type" : "string",
+              "enum" : [ "enumerated", "branch", "ontology", "reference", "intersection" ]
+            }
+          },
           "schema:description" : {
             "type" : "string",
             "nullable" : true
@@ -18035,10 +18889,17 @@
             "type" : "string",
             "nullable" : true
           },
+          "termSources" : {
+            "type" : "array",
+            "description" : "Vocabulary or code-system acronyms (such as NCIT, HP, LOINC) cited by a value constraint or field,\nincluding whole-ontology and unexpanded rules above 1,000 terms. Omitted when none are recorded.\n",
+            "items" : {
+              "type" : "string"
+            }
+          },
           "valueCount" : {
             "type" : "integer",
             "format" : "int32",
-            "description" : "Exact count of distinct admitted answers recorded in the search index for a value constraint or field.\nOmitted for non-coded artifacts, graph-backed views and unexpanded intensional constraints exceeding\nthe indexing cap.\n"
+            "description" : "Exact count of distinct admitted answers recorded in the search index for a value constraint or field,\nincluding uncapped totals above 1,000 when reported by terminology expansion. Omitted for non-coded\nartifacts and unexpanded constraints whose total count is unknown or capped.\n"
           }
         },
         "required" : [ "@id", "resourceType" ]
@@ -18231,23 +19092,40 @@
       "TemplateUpdateCheck" : {
         "type" : "object",
         "additionalProperties" : false,
-        "description" : "Whether a stored template can be replaced by the submitted one, and what replacing it would\ncost. A template with no instances answers `canBeUpdated` alone. For every other template\nthe changes between the two documents are counted and the versions are reported.\n",
+        "description" : "Whether a stored template can be replaced by the submitted one, and what replacing it would\ncost. A template with no instances answers `canBeUpdated` and the instance counts. For every\nother template the changes between the two documents are counted and the versions are reported.\n",
         "properties" : {
           "canBeUpdated" : {
-            "type" : "boolean"
+            "type" : "boolean",
+            "description" : "Whether `PUT /templates/{id}` would save the submitted template without\n`allow_breaking_update`, as far as its instances are concerned.\n"
           },
           "destructiveChanges" : {
             "type" : "integer",
             "format" : "int32",
-            "description" : "Changes that would invalidate existing instances."
+            "description" : "Changes to the template that would invalidate existing instances."
+          },
+          "invalidatedInstances" : {
+            "type" : "integer",
+            "format" : "int64",
+            "description" : "Instances that are valid now and would not be once the schema was rewritten. Reported only\nwhen the stored schema changes and the template it describes does not.\n"
           },
           "nonDestructiveChanges" : {
             "type" : "integer",
             "format" : "int32"
           },
+          "numberOfHiddenInstances" : {
+            "type" : "integer",
+            "format" : "int64",
+            "description" : "The instances the caller cannot read. Nothing but their number is reported."
+          },
           "numberOfInstances" : {
             "type" : "integer",
-            "format" : "int64"
+            "format" : "int64",
+            "description" : "Every instance of the template, including those the caller cannot read."
+          },
+          "numberOfReadableInstances" : {
+            "type" : "integer",
+            "format" : "int64",
+            "description" : "The instances the caller can read."
           },
           "oldVersion" : {
             "type" : "string",
@@ -18260,9 +19138,41 @@
           "schema:name" : {
             "type" : "string",
             "description" : "The stored template's name."
+          },
+          "storedSchemaChanges" : {
+            "type" : "boolean",
+            "description" : "Whether saving would change the JSON Schema that instances are validated against. A save can\nrewrite an older schema shape without any change to the template it describes.\n"
+          },
+          "unverifiedInstances" : {
+            "type" : "integer",
+            "format" : "int64",
+            "description" : "Instances that could not be validated against the rewritten schema, or that were too many to\nvalidate in one request. Reported with `invalidatedInstances`.\n"
           }
         },
-        "required" : [ "canBeUpdated" ]
+        "required" : [ "canBeUpdated", "numberOfHiddenInstances", "numberOfInstances", "numberOfReadableInstances" ]
+      },
+      "TermSourcesResponse" : {
+        "type" : "object",
+        "description" : "Vocabularies cited by the value constraints and fields the caller can read.",
+        "properties" : {
+          "termSources" : {
+            "type" : "array",
+            "description" : "Vocabulary or code-system acronyms, each a value the 'term_source' search parameter accepts. The acronym equal to the text comes first, then those that begin with it, then those that contain it. Within each group the most widely cited come first.",
+            "example" : [ "LOINC", "NCIT" ],
+            "items" : {
+              "type" : "string",
+              "description" : "Vocabulary or code-system acronyms, each a value the 'term_source' search parameter accepts. The acronym equal to the text comes first, then those that begin with it, then those that contain it. Within each group the most widely cited come first.",
+              "example" : "[\"LOINC\",\"NCIT\"]"
+            }
+          },
+          "totalCount" : {
+            "type" : "integer",
+            "format" : "int64",
+            "description" : "How many vocabularies match, whatever the limit.",
+            "minimum" : 0
+          }
+        },
+        "required" : [ "termSources", "totalCount" ]
       },
       "TermVerification" : {
         "type" : "object",
@@ -18374,6 +19284,17 @@
             "type" : "string",
             "description" : "Reserved for further use. Currently null.",
             "nullable" : true
+          }
+        }
+      },
+      "UserDisplayName" : {
+        "type" : "object",
+        "properties" : {
+          "@id" : {
+            "type" : "string"
+          },
+          "schema:name" : {
+            "type" : "string"
           }
         }
       },
@@ -18707,7 +19628,7 @@
           "_valueConstraints" : {
             "type" : "object",
             "additionalProperties" : true,
-            "description" : "The rules: the datatype under `datatype` and the rule keys that datatype admits, such as a string's length and pattern, a number's range, or a coded constraint's ontologies, classes, branches, value sets, intersections, references and exclusions."
+            "description" : "The rules: the datatype under `datatype` and the rule keys that datatype admits, such as a string's length and pattern, a number's range, or a coded constraint's ontologies, classes, branches, intersections, references and exclusions."
           },
           "bibo:status" : {
             "type" : "string",

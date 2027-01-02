@@ -93,10 +93,11 @@ class SchemaBindingCompositionTest {
 
   private static String classOperand(String code, String label) {
     return """
-          - type: class
-            sourceAcronym: CL
+          - type: term
+            vocabulary:
+              acronym: CL
+              system: bioportal
             termIri: http://purl.obolibrary.org/obo/CL_%s
-            termType: class
             termLabel: %s
         """.formatted(code, label);
   }
@@ -255,10 +256,11 @@ class SchemaBindingCompositionTest {
     String intersection = """
           - type: intersection
             of:
-              - type: class
-                sourceAcronym: CL
+              - type: term
+                vocabulary:
+                  acronym: CL
+                  system: bioportal
                 termIri: http://purl.obolibrary.org/obo/CL_0000066
-                termType: class
                 termLabel: epithelial cell
               - type: reference
                 id: %s
@@ -361,10 +363,6 @@ class SchemaBindingCompositionTest {
         return Optional.empty();
       }
 
-      @Override
-      public Optional<VersionSpec> currentVersionByValueSetCollection(String collection) {
-        return Optional.empty();
-      }
     };
   }
 

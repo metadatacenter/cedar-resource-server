@@ -279,18 +279,20 @@ public class TemplatesResourceWriteRejectionTest {
   }
 
   /**
-   * A search by template applies no sharing view, so a request combining the two is refused rather than
-   * answered as though it named no view. The route parses the view for its own use, and the library's query
-   * does the refusing, so the route has to hand the query the view as well.
+   * A search by template returns instances of that template, so selectors and filters incompatible with instances
+   * are refused before reaching OpenSearch.
    */
   @Test
-  public void aSearchByTemplateRefusesASharingView() throws Exception {
-    String query = "?is_based_on=templates%2F00000000-0000-0000-0000-000000000000&sharing=shared-with-me";
-    for (HttpResponse<String> response : List.of(search(query), searchDeep(query))) {
-      Assertions.assertEquals(400, response.statusCode(), response.body());
-      JsonNode error = JsonMapper.STRICT_MAPPER.readTree(response.body());
-      Assertions.assertEquals("BAD_REQUEST", error.path("status").asText(), response.body());
-      Assertions.assertTrue(error.path("message").asText().contains("'sharing=shared-with-me'"), response.body());
+  public void aSearchByTemplateRefusesIncompatibleSelectors() throws Exception {
+    String base = "?is_based_on=templates%2F00000000-0000-0000-0000-000000000000";
+    for (String extra : List.of("&version=latest", "&publication_status=bibo:draft", "&resource_types=template",
+        "&mode=special-folders")) {
+      String query = base + extra;
+      for (HttpResponse<String> response : List.of(search(query), searchDeep(query))) {
+        Assertions.assertEquals(400, response.statusCode(), query + ": " + response.body());
+        JsonNode error = JsonMapper.STRICT_MAPPER.readTree(response.body());
+        Assertions.assertEquals("BAD_REQUEST", error.path("status").asText(), response.body());
+      }
     }
   }
 
@@ -408,6 +410,25 @@ public class TemplatesResourceWriteRejectionTest {
         .build();
     HttpResponse<String> inlineResp = CLIENT.send(inlineSchemaReq, HttpResponse.BodyHandlers.ofString());
     Assertions.assertEquals(503, inlineResp.statusCode(), inlineResp.body());
+  }
+
+  /** The vocabulary list refuses a limit it does not serve before it reads the index, and reports an index it cannot reach. */
+  @Test
+  public void vocabularyListRefusesALimitOutsideItsRangeAndReportsAnUnavailableIndex() throws Exception {
+    for (String limit : List.of("0", "-1", "101")) {
+      HttpResponse<String> refusal = search("/term-sources?limit=" + limit);
+      Assertions.assertEquals(400, refusal.statusCode(), refusal.body());
+      Assertions.assertTrue(refusal.body().contains("limit must be between 1 and 100."), refusal.body());
+    }
+    HttpResponse<String> outage = search("/term-sources?q=loinc&limit=100");
+    Assertions.assertEquals(503, outage.statusCode(), outage.body());
+    Assertions.assertEquals("OpenSearch is unavailable",
+        JsonMapper.STRICT_MAPPER.readTree(outage.body()).path("message").asText(), outage.body());
+
+    HttpResponse<String> anonymous = CLIENT.send(HttpRequest.newBuilder()
+        .uri(URI.create("http://localhost:" + SERVER.getLocalPort() + "/search/term-sources")).GET().build(),
+        HttpResponse.BodyHandlers.ofString());
+    Assertions.assertEquals(401, anonymous.statusCode(), anonymous.body());
   }
 
   @Test

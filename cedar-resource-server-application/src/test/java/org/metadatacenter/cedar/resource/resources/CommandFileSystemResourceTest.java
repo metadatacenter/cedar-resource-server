@@ -196,8 +196,8 @@ public class CommandFileSystemResourceTest {
 
     Assertions.assertEquals(200, json.statusCode(), json.body());
     Assertions.assertEquals("\"1\"", json.headers().firstValue("ETag").orElse(null));
-    Assertions.assertEquals("\"1-yaml\"", yaml.headers().firstValue("ETag").orElse(null));
-    Assertions.assertEquals("\"1-yaml-compact-v2\"", compact.headers().firstValue("ETag").orElse(null));
+    Assertions.assertEquals("\"1-yaml-v2\"", yaml.headers().firstValue("ETag").orElse(null));
+    Assertions.assertEquals("\"1-yaml-compact-v3\"", compact.headers().firstValue("ETag").orElse(null));
     Assertions.assertTrue(yaml.headers().firstValue("Vary").orElse("").contains("Accept"));
     // Each validator labels a body, and each body is the form its label names.
     Assertions.assertEquals(sourceDocument(), JsonMapper.STRICT_MAPPER.readTree(json.body()));
@@ -771,11 +771,15 @@ public class CommandFileSystemResourceTest {
     Assertions.assertEquals(400, misspelled.statusCode(), misspelled.body());
     Assertions.assertTrue(misspelled.body().contains("targetFolderid"), misspelled.body());
 
-    // Moving a folder into itself or into a descendant must be refused with 400 rather than 500.
+    // Moving a folder into itself or into a descendant must be refused with 400 rather than 500,
+    // and must leave no move event in the outbox.
+    int folderEventsBefore = outbox.eventsFor(moveDestinationId.getId()).size();
     String selfMove = "{\"@id\":\"" + moveDestinationId.getId() + "\","
         + "\"targetFolderId\":\"" + moveDestinationId.getId() + "\"}";
     HttpResponse<String> selfResp = postCommand("move-resource-to-folder", selfMove, "*");
     Assertions.assertEquals(400, selfResp.statusCode(), selfResp.body());
+    Assertions.assertEquals(folderEventsBefore, outbox.eventsFor(moveDestinationId.getId()).size(),
+        "a refused folder move must not record an outbox event");
   }
 
   /**
@@ -939,7 +943,7 @@ public class CommandFileSystemResourceTest {
 
   /** The stub's answer for an identity a case chose, or false when the request names no such identity. */
   private static boolean answeredAtAChosenIdentity(HttpExchange exchange) throws IOException {
-    String path = exchange.getRequestURI().getPath();
+    String path = artifactPath(exchange);
     if (!path.startsWith("/templates/")) {
       return false;
     }
@@ -1099,9 +1103,17 @@ public class CommandFileSystemResourceTest {
     exchange.close();
   }
 
+  /**
+   * The path of the artifact a request is about. A template edit that must find no instances is written through
+   * a route of its own, which stores it alike.
+   */
+  private static String artifactPath(HttpExchange exchange) {
+    return exchange.getRequestURI().getPath().replaceFirst("/inclusion$", "");
+  }
+
   /** The artifact a request to the stub names, or null when its path names none. */
   private static String artifactIdIn(HttpExchange exchange) {
-    String path = exchange.getRequestURI().getPath();
+    String path = artifactPath(exchange);
     for (CedarResourceType type : List.of(CedarResourceType.TEMPLATE, CedarResourceType.ELEMENT,
         CedarResourceType.FIELD, CedarResourceType.INSTANCE)) {
       String collection = "/" + type.getPrefix() + "/";

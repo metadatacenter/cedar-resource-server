@@ -214,6 +214,19 @@ final class ValueConstraintLifecycle {
    * constraint is published only through its own route, and that route publishes nothing else.
    */
   static @Nullable Response routeRefusal(boolean valueConstraintRoute, @Nullable CedarResourceType graphType, String id) {
+    return routeRefusal(valueConstraintRoute, graphType, id, "published", "publication");
+  }
+
+  /**
+   * The refusal of a draft renumbering whose route does not match the artifact's type, or null. A value
+   * constraint is renumbered only through its own version route, and that route renumbers nothing else.
+   */
+  static @Nullable Response versionRouteRefusal(boolean valueConstraintRoute, @Nullable CedarResourceType graphType, String id) {
+    return routeRefusal(valueConstraintRoute, graphType, id, "renumbered", "version");
+  }
+
+  private static @Nullable Response routeRefusal(boolean valueConstraintRoute, @Nullable CedarResourceType graphType,
+                                                 String id, String verb, String routeLabel) {
     boolean valueConstraint = graphType == CedarResourceType.VALUE_CONSTRAINT;
     if (valueConstraint == valueConstraintRoute) {
       return null;
@@ -222,8 +235,8 @@ final class ValueConstraintLifecycle {
         .id(id)
         .errorKey(CedarErrorKey.INVALID_ARTIFACT_TYPE)
         .message(valueConstraint
-            ? "A value constraint is published only through its own publication route; nothing was changed"
-            : "Only a value constraint is published through this route; nothing was changed")
+            ? "A value constraint is " + verb + " only through its own " + routeLabel + " route; nothing was changed"
+            : "Only a value constraint is " + verb + " through this route; nothing was changed")
         .parameter("id", id)
         .parameter("resourceType", graphType == null ? null : graphType.getValue())
         .build();

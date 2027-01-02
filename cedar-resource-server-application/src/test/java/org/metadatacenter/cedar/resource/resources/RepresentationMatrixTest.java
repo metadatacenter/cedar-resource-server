@@ -311,7 +311,7 @@ public class RepresentationMatrixTest {
     long revision = REVISIONS.get(id);
     if (endpoint == Endpoint.GET) {
       String suffix = switch (expected) {
-        case YAML, X_YAML -> "-yaml";
+        case YAML, X_YAML -> "-yaml-v2";
         case NQUADS -> "-rdf-nquad";
         default -> "";
       };
@@ -367,7 +367,7 @@ public class RepresentationMatrixTest {
       Assertions.assertEquals(tag, unchanged.headers().firstValue("ETag").orElse(null));
       Assertions.assertTrue(unchanged.headers().allValues("Vary").stream().anyMatch(vary -> vary.contains("Accept")));
     }
-    String other = "application/json".equals(accept) ? "\"" + REVISIONS.get(id) + "-yaml\""
+    String other = "application/json".equals(accept) ? "\"" + REVISIONS.get(id) + "-yaml-v2\""
         : "\"" + REVISIONS.get(id) + "\"";
     for (String stale : List.of("\"0\"", other)) {
       HttpResponse<String> changed = TestHttpClient.send(request(path).header("Accept", accept)
@@ -648,6 +648,7 @@ public class RepresentationMatrixTest {
       CREATED.set(created.deepCopy());
       String mintedId = cedarConfig.getLinkedDataUtil().buildNewLinkedDataId(kind);
       created.put(ModelNodeNames.JSON_LD_ID, mintedId);
+      cedarConfig.getLinkedDataUtil().addChildPropertyIris(created, kind);
       DOCUMENTS.put(mintedId, created);
       REVISIONS.put(mintedId, NEXT_REVISION.getAndIncrement());
       WRITES.add(method + " " + path);
@@ -658,6 +659,7 @@ public class RepresentationMatrixTest {
       // A PUT to an identifier nothing is stored at creates there, as the artifact server's does.
       boolean creates = !DOCUMENTS.containsKey(artifactId);
       ObjectNode replacement = (ObjectNode) JsonMapper.STRICT_MAPPER.readTree(requestBody);
+      cedarConfig.getLinkedDataUtil().addChildPropertyIris(replacement, kind);
       DOCUMENTS.put(artifactId, replacement);
       REVISIONS.put(artifactId, NEXT_REVISION.getAndIncrement());
       WRITES.add(method + " " + path);

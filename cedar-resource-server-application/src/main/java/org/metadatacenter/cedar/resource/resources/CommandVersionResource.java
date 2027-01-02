@@ -29,9 +29,7 @@ import org.metadatacenter.cedar.resource.util.TerminologyVersionResolver;
 import org.metadatacenter.bridge.CedarDataServices;
 import org.metadatacenter.bridge.PathInfoBuilder;
 import org.metadatacenter.cedar.resource.artifact.ArtifactServerUtil;
-import org.metadatacenter.cedar.deltafinder.Delta;
-import org.metadatacenter.cedar.deltafinder.DeltaFinder;
-import org.metadatacenter.cedar.deltafinder.change.Change;
+import org.metadatacenter.cedar.deltafinder.TemplateUpdateComparison;
 import org.metadatacenter.config.CedarConfig;
 import org.metadatacenter.error.CedarErrorKey;
 import org.metadatacenter.error.CedarErrorPack;
@@ -165,6 +163,273 @@ public class CommandVersionResource extends AbstractResourceServerResource {
     }
 
     return publishArtifact(c, aid, newVersion, null, null, true, type == CedarResourceType.VALUE_CONSTRAINT);
+  }
+
+  /**
+   * Renumbers the head draft of a version series. Under the series lifecycle lock, refuses anything
+   * other than a draft with no successor and requires {@code newVersion} to strictly exceed the
+   * published predecessor's version (or be any valid semantic version above 0.0.0 for an initial
+   * draft). Writes {@code pav:version} conditionally on the stored document's ETag, updates Neo4j's
+   * {@code pav_version} and modification provenance, restores the document pre-image if the graph
+   * update fails, and projects the updated version to search.
+   */
+  @Consumes(MediaType.APPLICATION_JSON)
+  public Response renumberDraft(@PathParam(PP_KIND) String kind, @PathParam(PP_ID) String id) throws CedarException {
+    CedarRequestContext c = buildRequestContext();
+    c.must(c.user()).be(LoggedIn);
+
+    c.request().getRequestBody().mustHaveOnly("newVersion");
+    CedarParameter newVersionParam = c.request().getRequestBody().get("newVersion");
+
+    CedarResourceType type = switch (kind) {
+      case "templates" -> CedarResourceType.TEMPLATE;
+      case "template-elements" -> CedarResourceType.ELEMENT;
+      case ValueConstraintLifecycle.ROUTE_KIND -> CedarResourceType.VALUE_CONSTRAINT;
+      default -> CedarResourceType.FIELD;
+    };
+    id = linkedDataUtil.resolveResourceId(type, id);
+    CedarUntypedSchemaArtifactId aid = CedarUntypedSchemaArtifactId.build(id);
+
+    ResourceVersion newVersion = null;
+    if (!newVersionParam.isEmpty()) {
+      newVersion = ResourceVersion.forValueWithValidation(presentValue(newVersionParam));
+    }
+    if (newVersion == null || !newVersion.isValid()) {
+      return CedarResponse.badRequest()
+          .errorKey(CedarErrorKey.INVALID_DATA)
+          .errorReasonKey(org.metadatacenter.error.CedarErrorReasonKey.INVALID_VERSION)
+          .message("The new version must be three dot-separated non-negative integers above 0.0.0")
+          .parameter("newVersion", newVersionParam.stringValue())
+          .build();
+    }
+
+    return renumberDraft(c, aid, newVersion, type == CedarResourceType.VALUE_CONSTRAINT);
+  }
+
+  private Response renumberDraft(CedarRequestContext c, CedarUntypedSchemaArtifactId aid,
+                                 ResourceVersion newVersion, boolean valueConstraintRoute) throws CedarException {
+    userMustHaveCapabilityOnArtifact(c, aid,
+        org.metadatacenter.server.security.model.permission.resource.ResourceCapability.READ_RESOURCE);
+
+    FolderServerArtifactCurrentUserReport folderServerResourceOld = getArtifactReport(c, aid);
+    Response routeRefusal = ValueConstraintLifecycle.versionRouteRefusal(valueConstraintRoute,
+        folderServerResourceOld.getType(), aid.getId());
+    if (routeRefusal != null) {
+      return routeRefusal;
+    }
+    boolean valueConstraint = folderServerResourceOld.getType() == CedarResourceType.VALUE_CONSTRAINT;
+    if (valueConstraint) {
+      Response callerTransition = ValueConstraintLifecycle.callerTransitionRefusal(
+          uriInfo == null ? null : uriInfo.getQueryParameters(), aid.getId());
+      if (callerTransition != null) {
+        return callerTransition;
+      }
+    }
+
+    CurrentUserResourcePermissions currentUserResourcePermissions = folderServerResourceOld.getCurrentUserPermissions();
+    if (!currentUserResourcePermissions.isCanPublish()) {
+      CedarErrorKey reason = currentUserResourcePermissions.getPublishErrorKey();
+      if (reason == CedarErrorKey.VERSIONING_ONLY_BY_OWNER) {
+        return CedarResponse.forbidden()
+            .errorKey(reason)
+            .parameter("id", aid.getId())
+            .build();
+      }
+      if (reason == CedarErrorKey.PUBLISH_ONLY_DRAFT) {
+        return CedarResponse.badRequest()
+            .errorKey(CedarErrorKey.PUBLISHED_ARTIFACT_CAN_NOT_BE_CHANGED)
+            .message("Only a draft artifact can be renumbered; this artifact is already published.")
+            .parameter("id", aid.getId())
+            .build();
+      }
+      if (reason == CedarErrorKey.VERSIONING_ONLY_ON_LATEST) {
+        return CedarResponse.conflict()
+            .errorKey(reason)
+            .message("Only the head draft of a version series can be renumbered.")
+            .parameter("id", aid.getId())
+            .build();
+      }
+      return CedarResponse.badRequest()
+          .errorKey(reason)
+          .parameter("id", aid.getId())
+          .build();
+    }
+
+    CedarResourceType resourceType = folderServerResourceOld.getType();
+    userMustHaveCapabilityOnArtifact(c, aid,
+        org.metadatacenter.server.security.model.permission.resource.ResourceCapability.UPDATE_RESOURCE);
+
+    CedarPermission updatePermission = CedarPermission.getUpdateForVersionedArtifactType(resourceType);
+    if (updatePermission == null) {
+      return CedarResponse.badRequest()
+          .errorKey(CedarErrorKey.INVALID_RESOURCE_TYPE)
+          .message("You passed an illegal artifact type for versioning:'" + resourceType.getValue() + "'. The "
+              + "allowed values are:" + CedarResourceTypeUtil.getValidResourceTypeValuesForVersioning())
+          .parameter("invalidResourceType", resourceType.getValue())
+          .parameter("allowedResourceTypes", CedarResourceTypeUtil.getValidResourceTypeValuesForVersioning())
+          .build();
+    }
+    c.must(c.user()).have(updatePermission);
+
+    if (valueConstraint) {
+      Response writesDisabled = ValueConstraintLifecycle.writesDisabledRefusal(
+          cedarConfig.getValueConstraintFeatures().isDefinitionWrites(), CedarErrorKey.VALUE_CONSTRAINT_NOT_UPDATED);
+      if (writesDisabled != null) {
+        return writesDisabled;
+      }
+    }
+
+    String ifMatch = c.getIfMatchHeader();
+    if (ifMatch == null || RevisionPreconditionParser.isAbsent(ifMatch)) {
+      return CedarResponse.preconditionRequired()
+          .id(aid.getId())
+          .errorKey(CedarErrorKey.ARTIFACT_PRECONDITION_REQUIRED)
+          .message("Renumbering a draft artifact requires its current ETag in If-Match")
+          .build();
+    }
+
+    var artifactContent = ArtifactServerUtil.getSchemaArtifactWithEtagFromArtifactServer(
+        resourceType, aid, c, cedarConfig, response);
+    String storedEtag = artifactContent.etag();
+    if (storedEtag == null || storedEtag.isBlank()) {
+      return CedarResponse.internalServerError()
+          .id(aid.getId())
+          .errorKey(CedarErrorKey.INTERNAL_ERROR)
+          .message("The stored draft has no revision validator, so it can not be renumbered conditionally; nothing was changed")
+          .build();
+    }
+    if (!etagMatches(ifMatch, storedEtag)) {
+      return CedarResponse.status(CedarResponseStatus.PRECONDITION_FAILED)
+          .id(aid.getId())
+          .errorKey(CedarErrorKey.ARTIFACT_HAS_MOVED_ON)
+          .parameter("currentETag", storedEtag)
+          .message("The artifact has changed since it was read")
+          .build();
+    }
+
+    String getResponse = artifactContent.content();
+    AtomicReference<Undo> undo = new AtomicReference<>();
+    if (getResponse != null) {
+      try {
+        JsonNode getJsonNode = JsonMapper.STRICT_MAPPER.readTree(getResponse);
+        if (getJsonNode instanceof ObjectNode documentNode) {
+          JsonNode oldStatusNode = documentNode.get(BIBO_STATUS);
+          if (oldStatusNode != null && BiboStatus.PUBLISHED.getValue().equals(oldStatusNode.textValue())) {
+            return CedarResponse.badRequest()
+                .errorKey(CedarErrorKey.PUBLISHED_ARTIFACT_CAN_NOT_BE_CHANGED)
+                .message("Only a draft artifact can be renumbered; this artifact is already published.")
+                .parameter("id", aid.getId())
+                .build();
+          }
+          if (oldStatusNode == null || !BiboStatus.DRAFT.getValue().equals(oldStatusNode.textValue())) {
+            return CedarResponse.badRequest()
+                .errorKey(CedarErrorKey.INVALID_DATA)
+                .errorReasonKey(org.metadatacenter.error.CedarErrorReasonKey.DRAFT_REQUIRED)
+                .message("Only a draft artifact can be renumbered.")
+                .parameter("id", aid.getId())
+                .build();
+          }
+
+          FolderServiceSession folderSession = dataServices.getFolderServiceSession(c);
+          if (folderServerResourceOld instanceof FolderServerSchemaArtifactCurrentUserReport schemaReport
+              && schemaReport.hasPreviousVersion()) {
+            FolderServerSchemaArtifact predecessor = folderSession.findSchemaArtifactById(schemaReport.getPreviousVersion());
+            if (predecessor == null) {
+              return CedarResponse.conflict()
+                  .errorKey(CedarErrorKey.VERSIONING_ONLY_ON_LATEST)
+                  .message("The draft's predecessor version could not be found in the graph.")
+                  .parameter("id", aid.getId())
+                  .build();
+            }
+            ResourceVersion predecessorVersion = predecessor.getVersion();
+            if (predecessorVersion == null || !predecessorVersion.isValid() || !predecessorVersion.isBefore(newVersion)) {
+              return CedarResponse.badRequest()
+                  .errorKey(CedarErrorKey.INVALID_DATA)
+                  .errorReasonKey(org.metadatacenter.error.CedarErrorReasonKey.VERSION_NOT_ABOVE_PREDECESSOR)
+                  .message("The new version must be greater than the predecessor version")
+                  .parameter("previousVersion", predecessorVersion == null ? null : predecessorVersion.getValue())
+                  .parameter("newVersion", newVersion.getValue())
+                  .build();
+            }
+          }
+
+          documentNode.put(PAV_VERSION, newVersion.getValue());
+          String content = JsonMapper.STRICT_MAPPER.writeValueAsString(documentNode);
+
+          Response putResponse = valueConstraint
+              ? ArtifactServerUtil.putValueConstraintRenumberToArtifactServer(aid, c, content, cedarConfig, storedEtag)
+              : ArtifactServerUtil.putSchemaArtifactToArtifactServer(resourceType, aid, c, content, cedarConfig, storedEtag);
+          int putStatus = putResponse.getStatus();
+          if (putStatus != HttpStatus.SC_OK) {
+            return putResponse;
+          }
+
+          boolean graphUpdated = false;
+          boolean supersededWrite = false;
+          ArtifactRestoreJob restoreJob = null;
+          String replacementEtag = putResponse.getHeaderString(HttpHeaders.ETAG);
+          try {
+            if (artifactRestoreCompletionService != null) {
+              String restoreTransition = valueConstraint
+                  ? ArtifactServerUtil.ValueConstraintTransition.RENUMBER.value() : null;
+              restoreJob = artifactRestoreCompletionService().prepare(aid, resourceType, getResponse,
+                  replacementEtag, false, restoreTransition);
+            }
+            Map<NodeProperty, String> updates = new HashMap<>();
+            updates.put(NodeProperty.VERSION, newVersion.getValue());
+            FolderServerArtifact renumberedResource;
+            var stamped = stampedModificationProvenance(putResponse.getEntity());
+            if (restoreJob == null) {
+              renumberedResource = folderSession.updateArtifactById(aid, resourceType, updates, null, null, stamped)
+                  .resource();
+            } else {
+              var result = folderSession.updateArtifactById(aid, resourceType, updates, restoreJob.jobId(), null,
+                  stamped);
+              if (result.outcome() == ArtifactGraphUpdateResult.Outcome.SUPERSEDED) {
+                supersededWrite = true;
+                var acknowledged = (FolderServerSchemaArtifact)
+                    FolderServerArtifact.fromFolderServerResourceCurrentUserReport(folderServerResourceOld);
+                acknowledged.setVersion(newVersion.getValue());
+                return Response.ok().entity(acknowledged).build();
+              }
+              renumberedResource = result.resource();
+            }
+            if (renumberedResource == null) {
+              throw new CedarProcessingException("The renumbered draft could not be updated in the graph");
+            }
+            graphUpdated = true;
+
+            completeVersionProjections(c, relatedVersionIds(aid.getId()));
+            FolderServerArtifact updatedResource = folderSession.findArtifactById(aid);
+
+            Response.ResponseBuilder okResp = Response.ok().entity(updatedResource);
+            if (replacementEtag != null && !replacementEtag.isBlank()) {
+              okResp.header(HttpHeaders.ETAG, replacementEtag);
+            }
+            return okResp.build();
+          } finally {
+            if (!graphUpdated && !supersededWrite) {
+              undo.set(undoOf(restoreJob != null ? artifactRestoreCompletionService().restoreNow(restoreJob, c)
+                  : restoreRenumberedArtifact(c, resourceType, aid, getResponse, replacementEtag), replacementEtag));
+            }
+            if (restoreJob != null && !graphUpdated) {
+              artifactRestoreCompletionService().forgetOutcome(restoreJob);
+            }
+          }
+        }
+      } catch (org.metadatacenter.server.VersionTransitionConflictException e) {
+        return describeUndo(CedarResponse.conflict().errorKey(CedarErrorKey.VERSIONING_ONLY_ON_LATEST)
+            .message(e.getMessage()).build(), undo.get());
+      } catch (CedarException e) {
+        throw describeUndo(e, undo.get());
+      } catch (Exception e) {
+        log.error("Error while renumbering draft artifact {}", aid.getId(), e);
+      }
+    }
+    return describeUndo(CedarResponse.internalServerError()
+        .message("There was an error while renumbering the draft artifact")
+        .parameter("id", aid)
+        .build(), undo.get());
   }
 
   private Response publishArtifact(CedarRequestContext c, CedarUntypedSchemaArtifactId aid,
@@ -569,6 +834,37 @@ public class CommandVersionResource extends AbstractResourceServerResource {
     }
   }
 
+  /**
+   * Restore a draft renumber write only while its exact replacement ETag is still current.
+   */
+  private RestoreOutcome restoreRenumberedArtifact(CedarRequestContext context, CedarResourceType resourceType,
+                                                   CedarSchemaArtifactId artifactId, String preImage,
+                                                   @Nullable String replacementEtag) {
+    if (replacementEtag == null || replacementEtag.isBlank()) {
+      log.error("Failed draft renumber left {} changed on the artifact server: conditional rollback is unavailable",
+          artifactId);
+      return new RestoreOutcome(RestoreOutcome.State.NOT_PUT_BACK, null);
+    }
+    try {
+      Response rollback = resourceType == CedarResourceType.VALUE_CONSTRAINT
+          ? ArtifactServerUtil.putValueConstraintRenumberToArtifactServer(artifactId, context, preImage, cedarConfig,
+              replacementEtag)
+          : ArtifactServerUtil.putSchemaArtifactToArtifactServer(resourceType, artifactId, context, preImage,
+              cedarConfig, replacementEtag, false,
+              org.metadatacenter.util.http.ValueConstraintQuery.RESTORE + "=true");
+      if (rollback.getStatus() != HttpStatus.SC_OK) {
+        log.error("Failed draft renumber left {} changed on the artifact server: conditional rollback answered {}",
+            artifactId, rollback.getStatus());
+      }
+      return RestoreOutcome.answered(rollback.getStatus(), rollback.getHeaderString(HttpHeaders.ETAG),
+          rollback.getEntity() == null ? null : rollback.getEntity().toString(), false);
+    } catch (Exception e) {
+      log.error("Failed draft renumber left {} changed on the artifact server: conditional rollback failed",
+          artifactId, e);
+      return new RestoreOutcome(RestoreOutcome.State.NOT_PUT_BACK, null);
+    }
+  }
+
   private void createCopyOfInstancesWithNewTemplate(CedarRequestContext context, CedarTemplateId oldId,
                                                     CedarTemplateId newId, String newFolderName) {
     FolderServiceSession folderSession = dataServices.getFolderServiceSession(context);
@@ -856,7 +1152,10 @@ public class CommandVersionResource extends AbstractResourceServerResource {
   @Path("/template-update-checks/{id}")
   @Operation(summary = "Check whether a template can be updated", description = "Check whether an existing template can be updated with the supplied template definition. The "
           + "destructive and non-destructive changes between the stored template and the supplied template are "
-          + "computed, and the number of affected instances is reported.", tags = {"Command", "Versioning"})
+          + "computed, and every instance of the template is counted, including those the caller cannot read. "
+          + "A save can also rewrite an older JSON Schema shape without changing the template it describes. In "
+          + "that case the instances are validated against both schemas, and the template can be updated only "
+          + "if each of them stays valid. PUT /templates/{id} applies the same rule.", tags = {"Command", "Versioning"})
   @RequestBody(description = "The template definition the stored template would be replaced by", required = true,
       content = @Content(schema = @Schema(implementation = SchemaArtifactDocument.class)))
   @ApiResponses({
@@ -884,11 +1183,10 @@ public class CommandVersionResource extends AbstractResourceServerResource {
     ObjectNode newTemplateObjectNode = submittedTemplate(c.request().getRequestBody().asJson(), "The request body");
     Map<String, Object> resp = new HashMap<>();
 
-    FolderServiceSession folderSession = dataServices.getFolderServiceSession(c);
-    long instanceCount = folderSession.getNumberOfInstances(CedarTemplateId.build(id));
-    resp.put("numberOfInstances", instanceCount);
-
-    if (instanceCount == 0) {
+    TemplateUpdateImpact.Dependents dependents =
+        TemplateUpdateImpact.Dependents.of(dataServices.getFolderServiceSession(c), tid);
+    if (dependents.total() == 0) {
+      dependents.describe(resp);
       resp.put("canBeUpdated", true);
       return Response.ok().entity(resp).build();
     }
@@ -905,19 +1203,13 @@ public class CommandVersionResource extends AbstractResourceServerResource {
         throw new IllegalArgumentException("The stored template is not a JSON object");
       }
 
-      JsonArtifactReader reader = new JsonArtifactReader();
-      TemplateSchemaArtifact oldModelArtifact = reader.readTemplateSchemaArtifact(oldTemplateObjectNode);
-      TemplateSchemaArtifact newModelArtifact = reader.readTemplateSchemaArtifact(newTemplateObjectNode);
-
-      DeltaFinder finder = new DeltaFinder();
-      Delta delta = finder.findDelta(oldModelArtifact, newModelArtifact);
-
-      List<Change> destructive = delta.getDestructiveChanges();
-      List<Change> nonDestructive = delta.getNonDestructiveChanges();
-      resp.put("destructiveChanges", destructive.size());
-      resp.put("nonDestructiveChanges", nonDestructive.size());
-      resp.put("canBeUpdated", destructive.isEmpty() && nonDestructive.isEmpty());
-      resp.put("numberOfInstances", instanceCount);
+      TemplateSchemaArtifact oldModelArtifact =
+          new JsonArtifactReader().readTemplateSchemaArtifact(oldTemplateObjectNode.deepCopy());
+      TemplateUpdateImpact impact = TemplateUpdateImpact.assess(dependents,
+          TemplateUpdateComparison.of(oldModelArtifact, oldTemplateObjectNode, newTemplateObjectNode),
+          oldTemplateObjectNode, newTemplateObjectNode, tid, instanceSource());
+      resp.putAll(impact.describe());
+      resp.put("canBeUpdated", impact.canBeUpdated());
 
       // The version this call reports as "old", and the next version it predicts, both come from the
       // stored template. Reading them off the submitted body instead made the prediction a function
@@ -1443,7 +1735,7 @@ public class CommandVersionResource extends AbstractResourceServerResource {
           .message(source + " must be the template definition, as a JSON object"));
     }
     try {
-      new JsonArtifactReader().readTemplateSchemaArtifact(submitted.deepCopy());
+      JsonArtifactReader.forAuthoring().readTemplateSchemaArtifact(submitted.deepCopy());
     } catch (RuntimeException e) {
       throw new CedarBadRequestException(new CedarErrorPack()
           .message(source + " is not a template the artifact library can read: " + e.getMessage()));

@@ -260,11 +260,6 @@ class ValueConstraintLifecycleTest {
         return Optional.empty();
       }
 
-      @Override
-      public Optional<VersionSpec> currentVersionByValueSetCollection(String vsCollection) {
-        lookups.incrementAndGet();
-        return Optional.empty();
-      }
     };
   }
 }

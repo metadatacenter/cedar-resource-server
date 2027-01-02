@@ -36,7 +36,7 @@ public final class Neo4jArtifactRestoreOutbox implements AutoCloseable {
   private static final String LABEL = "CedarArtifactRestoreOutbox";
   private static final String JOB_PROJECTION = "e.jobId AS jobId, e.resourceId AS resourceId, "
       + "e.resourceType AS resourceType, e.preImage AS preImage, "
-      + "e.conditionEtag AS conditionEtag, e.verbatim AS verbatim";
+      + "e.conditionEtag AS conditionEtag, e.verbatim AS verbatim, e.transition AS transition";
 
   private final Driver driver;
   private final long initialDelayMillis;
@@ -84,12 +84,21 @@ public final class Neo4jArtifactRestoreOutbox implements AutoCloseable {
                                     String preImage,
                                     String conditionEtag,
                                     boolean verbatim) {
+    return prepare(resourceId, resourceType, preImage, conditionEtag, verbatim, null);
+  }
+
+  public ArtifactRestoreJob prepare(String resourceId,
+                                    CedarResourceType resourceType,
+                                    String preImage,
+                                    String conditionEtag,
+                                    boolean verbatim,
+                                    @Nullable String transition) {
     long revision = contentRevision(conditionEtag);
     String query = "MERGE (e:" + LABEL + " {resourceId: $resourceId}) "
         + "ON CREATE SET e.jobId = $jobId, e.resourceType = $resourceType, e.preImage = $preImage, "
-        + "e.conditionEtag = $conditionEtag, e.verbatim = $verbatim, e.createdAt = timestamp(), "
+        + "e.conditionEtag = $conditionEtag, e.verbatim = $verbatim, e.transition = $transition, e.createdAt = timestamp(), "
         + "e.protocolVersion = 2, e.nextAttemptAt = timestamp() + $initialDelayMillis "
-        + "ON MATCH SET e.jobId = $jobId, e.restoreStarted = false, e.requestFinished = false, e.parked = false, e.attempts = 0, e.conditionEtag = $conditionEtag, e.verbatim = $verbatim, "
+        + "ON MATCH SET e.jobId = $jobId, e.restoreStarted = false, e.requestFinished = false, e.parked = false, e.attempts = 0, e.conditionEtag = $conditionEtag, e.verbatim = $verbatim, e.transition = $transition, "
         + "e.protocolVersion = 2, e.nextAttemptAt = timestamp() + $initialDelayMillis "
         + "RETURN " + JOB_PROJECTION;
     Map<String, Object> parameters = new HashMap<>();
@@ -99,6 +108,7 @@ public final class Neo4jArtifactRestoreOutbox implements AutoCloseable {
     parameters.put("preImage", preImage);
     parameters.put("conditionEtag", conditionEtag);
     parameters.put("verbatim", verbatim);
+    parameters.put("transition", transition);
     parameters.put("initialDelayMillis", initialDelayMillis);
     try (Session session = driver.session()) {
       return session.writeTransaction(tx -> {
@@ -124,7 +134,7 @@ public final class Neo4jArtifactRestoreOutbox implements AutoCloseable {
               + "SET o.resourceId = $resourceId, o.createdAt = timestamp(), o.state = 'SUPERSEDED'",
               parameters).consume();
           return new ArtifactRestoreJob((String) parameters.get("jobId"), resourceId, resourceType,
-              preImage, conditionEtag, verbatim);
+              preImage, conditionEtag, verbatim, transition);
         }
         tx.run("MATCH (m:CedarArtifactRestoreLock {resourceId: $resourceId}) "
             + "SET m.highestPreparedRevision = $revision",
@@ -411,13 +421,15 @@ public final class Neo4jArtifactRestoreOutbox implements AutoCloseable {
   }
 
   private static ArtifactRestoreJob fromProperties(Map<String, Object> properties) {
+    Object rawTransition = properties.get("transition");
     return new ArtifactRestoreJob(
         required(properties, "jobId"),
         required(properties, "resourceId"),
         resourceType(required(properties, "resourceType")),
         required(properties, "preImage"),
         required(properties, "conditionEtag"),
-        Boolean.TRUE.equals(properties.get("verbatim")));
+        Boolean.TRUE.equals(properties.get("verbatim")),
+        rawTransition instanceof String value && !value.isBlank() ? value : null);
   }
 
   private static long contentRevision(@Nullable String etag) {
@@ -429,13 +441,16 @@ public final class Neo4jArtifactRestoreOutbox implements AutoCloseable {
   }
 
   private static ArtifactRestoreJob fromRecord(Record record) {
+    String transition = record.containsKey("transition") && !record.get("transition").isNull()
+        ? record.get("transition").asString() : null;
     return new ArtifactRestoreJob(
         record.get("jobId").asString(),
         record.get("resourceId").asString(),
         resourceType(record.get("resourceType").asString()),
         record.get("preImage").asString(),
         record.get("conditionEtag").asString(),
-        record.get("verbatim").asBoolean(false));
+        record.get("verbatim").asBoolean(false),
+        transition == null || transition.isBlank() ? null : transition);
   }
 
   @Override

@@ -301,17 +301,13 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
   @Timed
   @Path("/{id}/download")
   @Parameter(name = "format", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
-      description = "Output representation; overrides Accept. JSON, JSON-LD, YAML, fhir-r4 and fhir-r5 (for coded value constraints) "
-          + "are supported. RDF N-Quads and FHIR export of non-coded constraints return 406. Unknown or repeated values return 400.",
-      schema = @Schema(type = "string", allowableValues = {"jsonld", "json", "yaml", "rdf-nquad", "fhir-r4", "fhir-r5"}))
-  @Parameter(name = "pin_extensions", in = io.swagger.v3.oas.annotations.enums.ParameterIn.QUERY,
-      description = "For fhir-r4/fhir-r5 downloads, include CEDAR exact pin extensions (default true).",
-      schema = @Schema(type = "boolean", defaultValue = "true"))
-  @Produces({MediaType.APPLICATION_JSON, HttpConstants.CONTENT_TYPE_APPLICATION_YAML, "application/yaml",
-      ValueConstraintFhirExport.MEDIA_TYPE_FHIR_JSON})
+      description = "Output representation; overrides Accept. JSON, JSON-LD and YAML are supported. RDF N-Quads returns 406. "
+          + "Unknown or repeated values return 400.",
+      schema = @Schema(type = "string", allowableValues = {"jsonld", "json", "yaml", "rdf-nquad"}))
+  @Produces({MediaType.APPLICATION_JSON, HttpConstants.CONTENT_TYPE_APPLICATION_YAML, "application/yaml"})
   @Parameter(name = "If-None-Match", in = io.swagger.v3.oas.annotations.enums.ParameterIn.HEADER,
       description = "A matching representation tag returns 304.")
-  @Operation(summary = "Download a value constraint", description = "Download a value constraint as a JSON, YAML, or FHIR R4/R5 ValueSet attachment.")
+  @Operation(summary = "Download a value constraint", description = "Download a value constraint as a JSON or YAML attachment.")
   @ApiResponses({
       @ApiResponse(responseCode = "304", description = "The selected representation is unchanged"),
       @ApiResponse(responseCode = "200", description = "The value constraint as an attachment",
@@ -335,41 +331,6 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
     CedarValueConstraintId vid = valueConstraintId(id);
     c.must(c.user()).have(CedarPermission.VALUE_CONSTRAINT_READ);
     userMustHaveCapabilityOnArtifact(c, vid, ResourceCapability.READ_RESOURCE);
-    var fhirFormat = ValueConstraintFhirExport.requestedFhirFormat(uriInfo.getQueryParameters());
-    if (fhirFormat.isPresent()) {
-      Boolean includePinExt = ValueConstraintFhirExport.parsePinExtensions(uriInfo.getQueryParameters());
-      if (includePinExt == null) {
-        return ValueConstraintEvaluation.invalidParameter(
-            ValueConstraintFhirExport.QP_PIN_EXTENSIONS, "pin_extensions must be true or false");
-      }
-      String url = microserviceUrlUtil.getArtifact().getArtifactTypeWithId(VALUE_CONSTRAINT, vid);
-      ValueConstraintCommandSource.Answer ans;
-      try {
-        ans = ValueConstraintEvaluation.read(cedarConfig, c, url);
-      } catch (java.io.IOException e) {
-        throw new org.metadatacenter.exception.CedarProcessingException(e);
-      }
-      if (ans.status() == 404) {
-        return CedarResponse.notFound().id(vid).errorKey(CedarErrorKey.VALUE_CONSTRAINT_NOT_FOUND)
-            .message("Value constraint not found").build();
-      }
-      if (ans.status() != 200 || ans.body() == null) {
-        return CedarResponse.status(org.metadatacenter.http.CedarResponseStatus.fromStatusCode(ans.status())).build();
-      }
-      com.fasterxml.jackson.databind.JsonNode parsed;
-      try {
-        parsed = JsonMapper.STRICT_MAPPER.readTree(ans.body());
-      } catch (java.io.IOException e) {
-        throw new org.metadatacenter.exception.CedarProcessingException(e);
-      }
-      if (!(parsed instanceof com.fasterxml.jackson.databind.node.ObjectNode storedJson)) {
-        return CedarResponse.internalServerError().errorKey(CedarErrorKey.INVALID_DATA)
-            .message("Stored value constraint is not a JSON object").build();
-      }
-      String stem = java.util.Objects.requireNonNull(linkedDataUtil.getUUID(vid.getId(), VALUE_CONSTRAINT));
-      return ValueConstraintFhirExport.exportStored(
-          cedarConfig, c, microserviceUrlUtil, storedJson, stem, fhirFormat.get(), includePinExt);
-    }
     return downloadArtifact(c, VALUE_CONSTRAINT, vid, compactParam);
   }
 
@@ -658,7 +619,7 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
   @Operation(summary = "Get a list of versions of a value constraint", description = "Get a list of versions of a value "
       + "constraint.", tags = {"Value Constraints", "Resource Report", "Versioning"})
   @ApiResponses({
-      @ApiResponse(responseCode = "200", description = "The value constraint's versions, newest first",
+      @ApiResponse(responseCode = "200", description = "The value constraint's versions the caller can read, newest first",
           content = @Content(schema = @Schema(ref = "#/components/schemas/VersionListResponse"))),
       @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Bad request"),
       @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unauthorized"),
@@ -1028,6 +989,36 @@ public class ValueConstraintsResource extends AbstractResourceServerResource {
     c.must(c.user()).be(LoggedIn);
     return operationResource(new CommandVersionResource(cedarConfig))
         .publishArtifact(ValueConstraintLifecycle.ROUTE_KIND, valueConstraintId(id).getId());
+  }
+
+  @PATCH
+  @Timed
+  @Path("/{id}/version")
+  @Consumes(MediaType.APPLICATION_JSON)
+  @Operation(summary = "Renumber a draft value constraint", description = "Change the semantic version ('pav:version') of the head draft of a value constraint series without publishing it. "
+      + "Requires the draft ETag in If-Match and owner authority. Refuses published revisions, drafts with a successor, and versions not strictly greater than the published predecessor's version.",
+      tags = {"Value Constraints", "Versioning"}, parameters = @Parameter(ref = "#/components/parameters/IfMatch"))
+  @RequestBody(required = true, content = @Content(schema = @Schema(implementation =
+      org.metadatacenter.cedar.resource.resources.swaggermodel.RenumberDraftRequest.class)))
+  @ApiResponses({
+      @ApiResponse(responseCode = "200", description = "Renumbered draft revision",
+          content = @Content(schema = @Schema(ref = "#/components/schemas/ArtifactRecord")),
+          headers = @Header(name = "ETag", ref = "#/components/headers/ETag")),
+      @ApiResponse(responseCode = "400", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Invalid version, version not above predecessor, or revision is published"),
+      @ApiResponse(responseCode = "401", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Authentication required"),
+      @ApiResponse(responseCode = "403", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Definition writes disabled or caller is not owner"),
+      @ApiResponse(responseCode = "404", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "No such revision"),
+      @ApiResponse(responseCode = "409", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Draft has a successor or lifecycle conflict"),
+      @ApiResponse(responseCode = "412", ref = "#/components/responses/PreconditionFailed"),
+      @ApiResponse(responseCode = "415", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Unsupported media type"),
+      @ApiResponse(responseCode = "428", ref = "#/components/responses/PreconditionRequired"),
+      @ApiResponse(responseCode = "500", content = @Content(schema = @Schema(implementation = CedarError.class)), description = "Internal server error")
+  })
+  public Response renumberDraft(@PathParam(PP_ID) String id) throws CedarException {
+    CedarRequestContext c = buildRequestContext();
+    c.must(c.user()).be(LoggedIn);
+    return operationResource(new CommandVersionResource(cedarConfig))
+        .renumberDraft(ValueConstraintLifecycle.ROUTE_KIND, valueConstraintId(id).getId());
   }
 
   private static Response writesDisabled(CedarErrorKey errorKey) {

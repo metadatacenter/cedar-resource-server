@@ -12,8 +12,8 @@ import static org.mockito.Mockito.*;
 
 class ValueConstraintDownloadTest {
   @ParameterizedTest
-  @CsvSource({"application/json,7,json", "application/json,7-json,json", "application/yaml,7-yaml,yaml",
-      "application/x-yaml,7-yaml-compact-v2,yaml", "application/n-quads,7-rdf-nquad,nq"})
+  @CsvSource({"application/json,7,json", "application/json,7-json,json", "application/yaml,7-yaml-v2,yaml",
+      "application/x-yaml,7-yaml-compact-v3,yaml", "application/n-quads,7-rdf-nquad,nq"})
   void onlyTheSelectedValidatorCanSuppressTheAttachment(String media, String validator, String suffix)
       throws Exception {
     var resource = mock(AbstractResourceServerResource.class, CALLS_REAL_METHODS);

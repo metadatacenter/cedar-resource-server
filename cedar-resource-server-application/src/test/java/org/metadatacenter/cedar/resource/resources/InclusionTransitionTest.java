@@ -93,10 +93,13 @@ class InclusionTransitionTest {
     sourceId = config.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.ELEMENT);
     targetId = config.getLinkedDataUtil().buildNewLinkedDataId(CedarResourceType.TEMPLATE);
     var oldElement = org.metadatacenter.artifacts.model.core.ElementSchemaArtifact.builder()
-        .withName("Included element").withJsonLdId(URI.create(sourceId)).build();
+        .withName("Included element").withJsonLdId(URI.create(sourceId))
+        .withPropertyUri(URI.create("https://schema.metadatacenter.org/properties/included-element")).build();
     var newElement = org.metadatacenter.artifacts.model.core.ElementSchemaArtifact.builder()
         .withName("Included element").withJsonLdId(URI.create(sourceId))
-        .withFieldSchema(org.metadatacenter.artifacts.model.core.TextField.builder().withName("New field").build()).build();
+        .withPropertyUri(URI.create("https://schema.metadatacenter.org/properties/included-element"))
+        .withFieldSchema(org.metadatacenter.artifacts.model.core.TextField.builder().withName("New field")
+            .withPropertyUri(URI.create("https://schema.metadatacenter.org/properties/new-field")).build()).build();
     var renderer = new org.metadatacenter.artifacts.model.renderer.JsonArtifactRenderer();
     var target = renderer.renderTemplateSchemaArtifact(org.metadatacenter.artifacts.model.core.TemplateSchemaArtifact.builder()
         .withName("Target").withJsonLdId(URI.create(targetId)).withElementSchema(oldElement).build());

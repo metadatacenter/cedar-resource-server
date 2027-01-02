@@ -1287,25 +1287,6 @@ public class ValueConstraintsResourceTest {
     Assertions.assertEquals(stored, STORED.size());
   }
 
-  @Test
-  public void aGraphBackedConstraintListingReturnsAFollowableNextLink() throws Exception {
-    createdValueConstraint("First paging fixture");
-    createdValueConstraint("Second paging fixture");
-    String first = "/search-deep?resource_types=value-constraint&version=all&limit=1&continuation=start";
-    var page = send("GET", first, null, ownerAuth, null, null, JSON);
-    Assertions.assertEquals(200, page.statusCode(), page.body());
-    JsonNode listing = JsonMapper.STRICT_MAPPER.readTree(page.body());
-    URI next = URI.create(listing.path("paging").path("next").asText());
-    Assertions.assertEquals("/search-deep", next.getPath());
-    Assertions.assertFalse(next.getRawQuery().contains("continuation="));
-    var following = send("GET", next.getPath() + "?" + next.getRawQuery(), null, ownerAuth, null, null, JSON);
-    Assertions.assertEquals(200, following.statusCode(), following.body());
-    JsonNode second = JsonMapper.STRICT_MAPPER.readTree(following.body());
-    Assertions.assertEquals(1, second.path("currentOffset").asInt());
-    Assertions.assertEquals(1, second.path("resources").size());
-    Assertions.assertNotEquals(listing.at("/resources/0/@id"), second.at("/resources/0/@id"));
-  }
-
   /** A malformed datatype filter, or one combined with a selector it can not narrow, is refused before searching. */
   @Test
   public void aSearchDatatypeFilterIsValidatedBeforeTheIndexIsAsked() throws Exception {

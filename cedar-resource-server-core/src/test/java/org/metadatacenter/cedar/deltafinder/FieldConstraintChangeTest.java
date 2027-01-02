@@ -19,7 +19,7 @@ import org.metadatacenter.artifacts.model.core.TextField;
 import org.metadatacenter.artifacts.model.core.fields.TemporalGranularity;
 import org.metadatacenter.artifacts.model.core.fields.XsdNumericDatatype;
 import org.metadatacenter.artifacts.model.core.fields.XsdTemporalDatatype;
-import org.metadatacenter.artifacts.model.core.fields.constraints.ValueConstraintsActionType;
+import org.metadatacenter.artifacts.model.core.fields.constraints.OntologyValueConstraint;
 import org.metadatacenter.artifacts.model.core.fields.constraints.ValueType;
 import org.metadatacenter.artifacts.model.reader.JsonArtifactReader;
 import org.metadatacenter.artifacts.model.renderer.JsonArtifactRenderer;
@@ -55,7 +55,6 @@ public class FieldConstraintChangeTest {
   private static final URI NCIT = URI.create("https://data.bioontology.org/ontologies/NCIT");
   private static final URI DISEASE = URI.create("http://purl.obolibrary.org/obo/DOID_4");
   private static final URI CANCER = URI.create("http://purl.obolibrary.org/obo/DOID_162");
-  private static final URI VALUE_SET = URI.create("https://cadsr.nci.nih.gov/metadata/CADSR-VS/ae9ba5ab");
 
   private static DurationField.DurationFieldBuilder elapsed() {
     return DurationField.builder().withName("Elapsed");
@@ -176,22 +175,15 @@ public class FieldConstraintChangeTest {
                 .withBranchValueConstraint(DISEASE, "Human Disease Ontology (DOID)", "DOID", "disease", 3).build(),
             ControlledTermField.builder().withName("Disease")
                 .withBranchValueConstraint(DISEASE, "Human Disease Ontology (DOID)", "DOID", "disease", 1).build()),
-        Arguments.of("a controlled term field that loses a value set",
-            ControlledTermField.builder().withName("Disease")
-                .withOntologyValueConstraint(DOID, "DOID", "Human Disease Ontology")
-                .withValueSetValueConstraint(VALUE_SET, "CADSR-VS", "Disease Type").build(),
-            ControlledTermField.builder().withName("Disease")
-                .withOntologyValueConstraint(DOID, "DOID", "Human Disease Ontology").build()),
         Arguments.of("an unconstrained controlled term field given an ontology",
             ControlledTermField.builder().withName("Disease").build(),
             ControlledTermField.builder().withName("Disease").withOntologyValueConstraint(DOID, "DOID", "Human Disease Ontology").build()),
-        Arguments.of("a controlled term field that removes a term from its value set",
+        Arguments.of("a controlled term field that removes a term from its ontology",
             ControlledTermField.builder().withName("Disease")
-                .withValueSetValueConstraint(VALUE_SET, "CADSR-VS", "Disease Type").build(),
+                .withOntologyValueConstraint(DOID, "DOID", "Human Disease Ontology").build(),
             ControlledTermField.builder().withName("Disease")
-                .withValueSetValueConstraint(VALUE_SET, "CADSR-VS", "Disease Type")
-                .withValueConstraintsAction(CANCER, "CADSR-VS", ValueType.VALUE, ValueConstraintsActionType.DELETE,
-                    VALUE_SET, 0).build()),
+                .withOntologyValueConstraint(new OntologyValueConstraint(DOID, "DOID", "Human Disease Ontology",
+                    Optional.empty()).withExclusions(List.of(CANCER))).build()),
         Arguments.of("a multi-instance field whose minimum count rises",
             repeatedNotes().withMinItems(1).build(),
             repeatedNotes().withMinItems(2).build()),
@@ -601,7 +593,7 @@ public class FieldConstraintChangeTest {
       if (child instanceof FieldSchemaArtifact field) builder.withFieldSchema(field);
     }
     TemplateSchemaArtifact template = builder.build();
-    return new JsonArtifactReader().readTemplateSchemaArtifact(
+    return JsonArtifactReader.forAuthoring().readTemplateSchemaArtifact(
         new JsonArtifactRenderer().renderTemplateSchemaArtifact(template));
   }
 }

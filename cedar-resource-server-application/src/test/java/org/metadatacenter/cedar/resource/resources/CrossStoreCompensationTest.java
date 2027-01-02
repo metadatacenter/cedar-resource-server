@@ -890,11 +890,13 @@ public class CrossStoreCompensationTest {
 
   /**
    * The artifact server refuses to replace or to delete a template that instances still use, with 412 and
-   * a reason saying so. The caller receives that refusal as the artifact server stated it.
+   * a reason saying so. A deletion's caller receives that refusal as the artifact server stated it. An
+   * update's caller receives the 409 this server gives for the same reason, since a 412 there means a stale
+   * revision.
    */
   @ParameterizedTest(name = "{0}")
   @ValueSource(strings = {"PUT", "DELETE"})
-  public void aTemplateWriteThatInstancesBlockIsRefusedWithTheArtifactServersReason(String method) throws Exception {
+  public void aTemplateWriteThatInstancesBlockIsRefusedForThatReason(String method) throws Exception {
     String id = createTemplate("Template whose " + method + " instances block");
     Stored before = DOCUMENTS.get(id);
     FAULTS.add((exchange, request) -> {
@@ -910,10 +912,12 @@ public class CrossStoreCompensationTest {
         ? send("PUT", "/templates/" + encode(id), editOf(before, false).toString(), before.etag(), userAuthHeader)
         : send("DELETE", "/templates/" + encode(id), null, before.etag(), userAuthHeader);
 
-    Assertions.assertEquals(412, response.statusCode(), response.body());
+    Assertions.assertEquals(method.equals("PUT") ? 409 : 412, response.statusCode(), response.body());
     JsonNode refusal = JsonMapper.STRICT_MAPPER.readTree(response.body());
     Assertions.assertEquals("templateReferencedInInstances", refusal.path("errorReasonKey").asText(), response.body());
-    Assertions.assertEquals("Instances use this template", refusal.path("message").asText(), response.body());
+    Assertions.assertEquals(method.equals("PUT") ? "Instances reference the template and this update changes the schema "
+        + "they are validated against. Publish the template and apply the change to a new draft"
+        : "Instances use this template", refusal.path("message").asText(), response.body());
     Assertions.assertEquals(before, DOCUMENTS.get(id));
     Assertions.assertNotNull(nodeOf(id));
   }
@@ -1299,7 +1303,8 @@ public class CrossStoreCompensationTest {
   private static void handleArtifactRequest(HttpExchange exchange) throws IOException {
     String method = exchange.getRequestMethod();
     String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-    String path = exchange.getRequestURI().getPath();
+    // A template edit that must find no instances is written through a route of its own, which stores it alike.
+    String path = exchange.getRequestURI().getPath().replaceFirst("/inclusion$", "");
     String query = exchange.getRequestURI().getQuery();
     String id = null;
     CedarResourceType collectionType = CedarResourceType.TEMPLATE;

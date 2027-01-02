@@ -13,7 +13,10 @@ class InclusionInstanceProtectionTest {
     return new JsonArtifactRenderer().renderTemplateSchemaArtifact(
         TemplateSchemaArtifact.builder().withName("Study")
             .withElementSchema(ElementSchemaArtifact.builder().withName("Principal Investigator")
-                .withFieldSchema(TextField.builder().withName(fieldName).build()).build()).build());
+                .withPropertyUri(java.net.URI.create("https://schema.metadatacenter.org/properties/pi"))
+                .withFieldSchema(TextField.builder().withName(fieldName)
+                    .withPropertyUri(java.net.URI.create("https://schema.metadatacenter.org/properties/pi-name")).build())
+                .build()).build());
   }
 
   @Test
