@@ -10,7 +10,6 @@ import org.metadatacenter.artifacts.model.core.fields.constraints.ControlledTerm
 import org.metadatacenter.artifacts.model.core.fields.constraints.LiteralValueConstraint;
 import org.metadatacenter.artifacts.model.core.fields.constraints.OntologyValueConstraint;
 import org.metadatacenter.artifacts.model.core.fields.constraints.ValueConstraints;
-import org.metadatacenter.artifacts.model.core.fields.constraints.ValueConstraintsActionType;
 import org.metadatacenter.cedar.deltafinder.change.*;
 import org.metadatacenter.model.validation.DurationPolicy;
 
@@ -543,12 +542,6 @@ public class DeltaFinder {
       if (!Objects.equals(oldTermVC.branches(), newTermVC.branches())) {
         changes.add("branches changed");
         destructive |= !newOffersAnyTerm && (oldOffersAnyTerm || !newTermVC.branches().containsAll(oldTermVC.branches()));
-      }
-      if (!Objects.equals(oldTermVC.actions(), newTermVC.actions())) {
-        changes.add("actions changed");
-        // A new deletion takes a term out of the allowed terms
-        destructive |= newTermVC.actions().stream().anyMatch(action ->
-            action.action() == ValueConstraintsActionType.DELETE && !oldTermVC.actions().contains(action));
       }
     }
 

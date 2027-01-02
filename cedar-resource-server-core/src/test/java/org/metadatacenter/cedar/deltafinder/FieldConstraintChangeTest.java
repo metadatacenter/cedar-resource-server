@@ -19,7 +19,7 @@ import org.metadatacenter.artifacts.model.core.TextField;
 import org.metadatacenter.artifacts.model.core.fields.TemporalGranularity;
 import org.metadatacenter.artifacts.model.core.fields.XsdNumericDatatype;
 import org.metadatacenter.artifacts.model.core.fields.XsdTemporalDatatype;
-import org.metadatacenter.artifacts.model.core.fields.constraints.ValueConstraintsActionType;
+import org.metadatacenter.artifacts.model.core.fields.constraints.OntologyValueConstraint;
 import org.metadatacenter.artifacts.model.core.fields.constraints.ValueType;
 import org.metadatacenter.artifacts.model.reader.JsonArtifactReader;
 import org.metadatacenter.artifacts.model.renderer.JsonArtifactRenderer;
@@ -182,9 +182,8 @@ public class FieldConstraintChangeTest {
             ControlledTermField.builder().withName("Disease")
                 .withOntologyValueConstraint(DOID, "DOID", "Human Disease Ontology").build(),
             ControlledTermField.builder().withName("Disease")
-                .withOntologyValueConstraint(DOID, "DOID", "Human Disease Ontology")
-                .withValueConstraintsAction(CANCER, "DOID", ValueType.ONTOLOGY_CLASS, ValueConstraintsActionType.DELETE,
-                    DOID, 0).build()),
+                .withOntologyValueConstraint(new OntologyValueConstraint(DOID, "DOID", "Human Disease Ontology",
+                    Optional.empty()).withExclusions(List.of(CANCER))).build()),
         Arguments.of("a multi-instance field whose minimum count rises",
             repeatedNotes().withMinItems(1).build(),
             repeatedNotes().withMinItems(2).build()),
