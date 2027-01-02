@@ -144,7 +144,7 @@ public class ValueConstraintCommandTest {
       Response unknown = refused(400, null, () -> write.prepare(CedarResourceType.FIELD,
           "type: text-field\nname: Identifier\ndescripton: misspelled\n", true, enabled, null));
       String message = body(unknown).path("message").asText();
-      Assertions.assertTrue(message.contains("unknown key") && message.contains("descripton"), message);
+      Assertions.assertTrue(message.contains("Unknown key") && message.contains("descripton"), message);
 
       Response explicitNull = refused(400, null, () -> write.prepare(CedarResourceType.TEMPLATE,
           "type: template\nname: Specimen\nid: null\n", true, enabled, null));

@@ -196,8 +196,8 @@ public class CommandFileSystemResourceTest {
 
     Assertions.assertEquals(200, json.statusCode(), json.body());
     Assertions.assertEquals("\"1\"", json.headers().firstValue("ETag").orElse(null));
-    Assertions.assertEquals("\"1-yaml\"", yaml.headers().firstValue("ETag").orElse(null));
-    Assertions.assertEquals("\"1-yaml-compact-v2\"", compact.headers().firstValue("ETag").orElse(null));
+    Assertions.assertEquals("\"1-yaml-v2\"", yaml.headers().firstValue("ETag").orElse(null));
+    Assertions.assertEquals("\"1-yaml-compact-v3\"", compact.headers().firstValue("ETag").orElse(null));
     Assertions.assertTrue(yaml.headers().firstValue("Vary").orElse("").contains("Accept"));
     // Each validator labels a body, and each body is the form its label names.
     Assertions.assertEquals(sourceDocument(), JsonMapper.STRICT_MAPPER.readTree(json.body()));

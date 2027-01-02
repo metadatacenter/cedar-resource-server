@@ -932,7 +932,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
           .build();
     }
     String yamlEtag = representationEtag(canonicalEtag,
-        compactRepresentation ? "yaml-compact-v2" : "yaml");
+        ArtifactYamlTranscoder.representation(compactRepresentation));
     response.setHeader(HttpHeaders.ETAG, yamlEtag);
     return CedarResponse.ok()
         .header(HttpHeaders.ETAG, yamlEtag)
@@ -1119,7 +1119,7 @@ public abstract class AbstractResourceServerResource extends CedarMicroserviceRe
     if (Response.Status.Family.familyOf(negotiated.getStatus()) == Response.Status.Family.SUCCESSFUL) {
       String representation = null;
       if (ArtifactYamlTranscoder.isYaml(negotiated.getMediaType())) {
-        representation = "yaml";
+        representation = ArtifactYamlTranscoder.representation(false);
       } else if (!(jsonResponse.getEntity() instanceof JsonNode)) {
         // Resource-server writes return the graph record, not the stored artifact bytes served by
         // GET. Keep its validator distinct while retaining the artifact revision for If-Match.

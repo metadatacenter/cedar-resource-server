@@ -15,7 +15,7 @@ info:
     required precondition returns 428; a stale or malformed validator returns 412. `If-Match: *`
     accepts whichever revision currently exists and therefore deliberately gives up lost-update
     protection. Comma-separated strong validators are also accepted. Representation suffixes such
-    as `"7-json"`, `"7-yaml"`, and `"7-resource-record"` identify different bytes of the same
+    as `"7-json"`, `"7-yaml-v2"`, and `"7-resource-record"` identify different bytes of the same
     stored revision and are valid write preconditions.
 
     Listings page by `limit` and `offset`. The limit defaults to 100 and may be at most 500; a
@@ -12458,7 +12458,6 @@ components:
           - publishedStatusRequired
           - referenceCheckUnavailable
           - referenceOperandCopyUnavailable
-          - rejected-alias
           - roundTripFailed
           - snapshot-mismatch
           - successorExists
