@@ -104,6 +104,14 @@ components:
           description: |
             Vocabulary or code-system acronyms (such as NCIT, HP, LOINC) cited by a value constraint or field,
             including whole-ontology and unexpanded rules above 1,000 terms. Omitted when none are recorded.
+        ruleKinds:
+          type: array
+          items:
+            type: string
+            enum: [enumerated, branch, ontology, reference, intersection]
+          description: |
+            All rule kinds recorded for a value constraint in search results, regardless of the active rule
+            filter. Omitted when none are recorded.
         answersExpanded:
           type: boolean
           description: |

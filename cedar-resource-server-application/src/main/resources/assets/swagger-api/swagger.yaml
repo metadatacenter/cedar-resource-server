@@ -14013,6 +14013,19 @@ components:
           - template
           - instance
           - value-constraint
+        ruleKinds:
+          type: array
+          description: |
+            All rule kinds recorded for a value constraint in search results, regardless of the active rule
+            filter. Omitted when none are recorded.
+          items:
+            type: string
+            enum:
+            - enumerated
+            - branch
+            - ontology
+            - reference
+            - intersection
         schema:description:
           type: string
           nullable: true

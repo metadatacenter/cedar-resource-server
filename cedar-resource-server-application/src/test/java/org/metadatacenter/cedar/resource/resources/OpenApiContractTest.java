@@ -237,6 +237,8 @@ class OpenApiContractTest {
     JsonNode summaryProps = spec.at("/components/schemas/ResourceSummary/properties");
     assertEquals("array", summaryProps.at("/termSources/type").asText());
     assertEquals("string", summaryProps.at("/termSources/items/type").asText());
+    assertEquals("array", summaryProps.at("/ruleKinds/type").asText());
+    assertEquals("string", summaryProps.at("/ruleKinds/items/type").asText());
     assertEquals("boolean", summaryProps.at("/answersExpanded/type").asText());
     assertFalse(summaryProps.at("/valueCount/description").asText().contains("graph-backed views"));
     assertTrue(summaryProps.at("/valueCount/description").asText().contains("1,000"));

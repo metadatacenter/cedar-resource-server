@@ -1564,12 +1564,13 @@ public class IndexedSearchOpenSearchIT {
     refresh();
 
     for (String route : List.of("/search?", "/search-deep?", "/search-deep?continuation=start&")) {
-      // Case-insensitive term_source matches unexpanded whole-ontology constraints and projects termSources/answersExpanded/valueCount.
+      // Case-insensitive term_source matches unexpanded whole-ontology constraints and returns their rule metadata.
       JsonNode ncit = get(route + "q=" + enc(tag) + "&term_source=ncit&limit=10", user1Auth);
       assertEquals(Set.of(vcWholeNcit), resourceIds(ncit));
       JsonNode hit = ncit.path("resources").get(0);
       assertEquals(List.of("NCIT"),
           java.util.stream.StreamSupport.stream(hit.path("termSources").spliterator(), false).map(JsonNode::asText).toList());
+      assertEquals("ontology", hit.at("/ruleKinds/0").asText());
       assertFalse(hit.path("answersExpanded").asBoolean(true));
       assertEquals(25_000, hit.path("valueCount").asInt());
 

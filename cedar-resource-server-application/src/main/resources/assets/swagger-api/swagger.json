@@ -18873,6 +18873,14 @@
             "type" : "string",
             "enum" : [ "folder", "field", "element", "template", "instance", "value-constraint" ]
           },
+          "ruleKinds" : {
+            "type" : "array",
+            "description" : "All rule kinds recorded for a value constraint in search results, regardless of the active rule\nfilter. Omitted when none are recorded.\n",
+            "items" : {
+              "type" : "string",
+              "enum" : [ "enumerated", "branch", "ontology", "reference", "intersection" ]
+            }
+          },
           "schema:description" : {
             "type" : "string",
             "nullable" : true
